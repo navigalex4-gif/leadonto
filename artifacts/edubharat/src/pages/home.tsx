@@ -279,7 +279,7 @@ export default function Home() {
       <div className="home-shell min-w-0 overflow-hidden bg-[#FFFDF9]">
         
         {/* HERO */}
-        <section className="home-hero relative isolate overflow-hidden pb-12 pt-6 sm:pb-16 sm:pt-10 lg:pb-20 lg:pt-12" aria-labelledby="hero-title">
+        <section className="home-hero relative isolate overflow-hidden pb-10 pt-4 sm:pb-16 sm:pt-10 lg:pb-20 lg:pt-12" aria-labelledby="hero-title">
           <div className="pointer-events-none absolute -right-20 -top-32 -z-10 h-[34rem] w-[34rem] rounded-full bg-orange-500/25 blur-3xl" />
           <div className="pointer-events-none absolute -left-32 top-8 -z-10 h-[30rem] w-[30rem] rounded-full bg-violet-500/20 blur-3xl" />
           

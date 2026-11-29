@@ -2436,8 +2436,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/30" : "border-green-200/70 bg-green-50/10"}`}>
             <CardContent className="pt-3 pb-3 space-y-2 flex min-h-0 flex-col">
-              {/* ── TOP MIC & VOICE CONTROLS (ALWAYS AT TOP OF PAGE) ── */}
-              <div className="sticky top-12 z-20 rounded-2xl border-2 border-orange-200/90 bg-white/95 p-3 shadow-sm backdrop-blur-xs">
+              {/* ── TOP MIC & VOICE CONTROLS (ALWAYS AT TOP OF LIVE WORKSPACE) ── */}
+              <div className="relative z-10 rounded-2xl border-2 border-orange-200/90 bg-white p-3 shadow-sm">
                 {liveChat ? (
                   /* Live Call HUD */
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">

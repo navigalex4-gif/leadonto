@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1400,7 +1401,27 @@ function RozgarSamacharContent() {
                     <div className="rounded-xl bg-muted/40 p-3"><p className="text-muted-foreground">Salary</p><p className="font-semibold text-secondary">{profile.salaryExpectation || "Not set"}</p></div>
                     <div className="rounded-xl bg-muted/40 p-3 col-span-2"><p className="text-muted-foreground">Skills</p><p className="font-semibold text-secondary truncate">{profile.skills || "Not set"}</p></div>
                   </div>
-                  <Button variant="outline" className="w-full rounded-full font-semibold" onClick={() => setShowProfile(true)}>Refine profile for better results</Button>
+                  <div className="space-y-2">
+                    <Button
+                      variant="outline"
+                      className="w-full h-auto py-2 px-3 rounded-xl font-semibold whitespace-normal text-center leading-snug text-xs"
+                      onClick={() => setShowProfile(true)}
+                    >
+                      Refine profile for better results
+                    </Button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Link href="/resume-intelligence">
+                        <Button variant="ghost" size="sm" className="w-full h-9 text-xs font-bold text-primary hover:bg-primary/10">
+                          Check Resume →
+                        </Button>
+                      </Link>
+                      <Link href="/interview-ace">
+                        <Button variant="ghost" size="sm" className="w-full h-9 text-xs font-bold text-secondary hover:bg-muted">
+                          Mock Interview →
+                        </Button>
+                      </Link>
+                    </div>
+                  </div>
                 </CardContent>
               </Card>
             )}
