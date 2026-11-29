@@ -236,18 +236,13 @@ export default function Home() {
     `IN हिंदी · தமிழ் · తెలుగు · বাংলা · मराठी + ${INDIAN_LANGUAGES.length - 5} MORE`,
   );
   
-  const configuredTitle = useContent(
-    "home.hero.title",
-    "Speak English with confidence. Get ready for your interview. Find the right job.",
-  );
-  
+  const heroTitle = "Speak English with confidence. Get ready for your interview. Find the right job.";
+
   const configuredSubtitle = useContent(
     "home.hero.subheadline",
     "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes.",
   );
   // Migrate the former default text without discarding custom admin content.
-  const heroTitle = configuredTitle === "Speak confidently. Get interview-ready. Find your next job."
-    ? "Speak English with confidence. Get ready for your interview. Find the right job." : configuredTitle;
   const heroSubtitle = configuredSubtitle === "Practise speaking English with an AI teacher who helps in Hindi, Tamil, Telugu, and 10+ Indian languages whenever you get stuck. No classes, no judgement — start your 15-minute free trial right now."
     ? "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes." : configuredSubtitle;
   const ctaPrimary = useContent("home.hero.startCta", "Start Free");
