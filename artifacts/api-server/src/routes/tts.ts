@@ -8,13 +8,80 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-38-latest-v4";
-const GEMINI_TTS_MODELS = [
+const TTS_BUILD = "gemini-auto-latest-v1";
+const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
   "gemini-3.1-flash-tts-preview",
   "gemini-2.5-flash-preview-tts",
 ] as const;
+
+const MODEL_DISCOVERY_TTL_MS = 6 * 60 * 60 * 1000;
+let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = null;
+let discoveryInFlight: Promise<string[]> | null = null;
+
+function scoreTtsModel(name: string): number {
+  const verMatch = name.match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  const major = verMatch ? parseInt(verMatch[1]!, 10) : 0;
+  const minor = verMatch?.[2] ? parseInt(verMatch[2], 10) : 0;
+  let score = major * 1000 + minor * 100;
+
+  if (!/-(?:preview|exp)(?:-|$)/i.test(name)) score += 30;
+  if (/-flash-tts/i.test(name)) score += 15;
+  else if (/-pro-tts/i.test(name)) score += 10;
+  else if (/-flash-lite-tts/i.test(name)) score += 6;
+  else if (/flash/i.test(name)) score += 12;
+
+  return score;
+}
+
+async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
+  const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
+  const buildList = (discovered: string[]) => {
+    const merged = [...(pinned ? [pinned] : []), ...discovered, ...FALLBACK_GEMINI_TTS_MODELS];
+    return [...new Set(merged)];
+  };
+
+  const now = Date.now();
+  if (discoveredTtsModelsCache && now - discoveredTtsModelsCache.fetchedAt < MODEL_DISCOVERY_TTL_MS) {
+    return buildList(discoveredTtsModelsCache.models);
+  }
+
+  if (keys.length === 0) return buildList([]);
+
+  if (!discoveryInFlight) {
+    discoveryInFlight = (async () => {
+      for (const apiKey of keys) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`;
+          const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+          if (!res.ok) continue;
+          const data = (await res.json().catch(() => null)) as { models?: Array<{ name?: string; supportedGenerationMethods?: string[] }> } | null;
+          const ttsModels = (data?.models ?? [])
+            .filter((m) =>
+              m.supportedGenerationMethods?.includes("generateContent")
+              && /^models\/gemini-.*-tts/i.test(m.name ?? ""),
+            )
+            .map((m) => m.name!.replace(/^models\//i, ""))
+            .sort((a, b) => scoreTtsModel(b) - scoreTtsModel(a));
+
+          if (ttsModels.length > 0) {
+            discoveredTtsModelsCache = { models: ttsModels, fetchedAt: Date.now() };
+            return ttsModels;
+          }
+        } catch {
+          // Try next key or fall back to static list
+        }
+      }
+      return [];
+    })().finally(() => {
+      discoveryInFlight = null;
+    });
+  }
+
+  const discovered = await discoveryInFlight;
+  return buildList(discovered);
+}
 
 
 // Cache generated Gemini audio in RAM so teacher intros & handoffs cost 0 credits and return in <5ms
@@ -184,13 +251,14 @@ async function generateGemini(
   voice: string,
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
+  const models = await getLatestGeminiTtsModels(keys);
   const failures: string[] = [];
   const invalidKeys = new Set<string>();
   // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
   const transcriptPrompt = text;
 
   // Try all configured API keys on the top model first before downgrading to fallback TTS models.
-  for (const model of GEMINI_TTS_MODELS) {
+  for (const model of models) {
     for (const apiKey of keys) {
       if (invalidKeys.has(apiKey)) continue;
       const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -355,11 +423,12 @@ router.post("/tts", async (req, res) => {
   res.status(503).json({ error: "All TTS providers failed", details: failures });
 });
 
-router.get("/tts/voices", (_req, res) => {
+router.get("/tts/voices", async (_req, res) => {
+  const models = await getLatestGeminiTtsModels(getCandidateApiKeys());
   res.json({
     build: TTS_BUILD,
-    provider: "gemini-38-latest-first",
-    models: [...GEMINI_TTS_MODELS],
+    provider: "gemini-auto-latest",
+    models,
     characters: CHARACTER_VOICE,
     edgePersonas: EDGE_PERSONA_CONFIG,
   });
