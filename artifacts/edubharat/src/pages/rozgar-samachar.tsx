@@ -977,9 +977,8 @@ function RozgarSamacharContent() {
   const [gateCity, setGateCity] = useState("");
   const [gateGoal, setGateGoal] = useState("Private Job");
   const [gateExp, setGateExp] = useState("Fresher");
-  // Gate shows whenever real profile is incomplete — ignore localStorage flag
+  // Gate shows only if location isn't set yet (name is optional)
   const hasValidProfile = !!(
-    profile.name && profile.name.trim().length > 1 && profile.name !== "Anonymous" &&
     profile.location && profile.location.trim().length > 1
   );
   const needsGate = !hasValidProfile;
@@ -1176,12 +1175,13 @@ function RozgarSamacharContent() {
   // ── Profile gate ─────────────────────────────────────────────────────────────
   if (needsGate) {
     const handleGateSubmit = () => {
-      if (!gateName.trim() || !gateCity) return;
+      if (!gateCity) return;
+      const optionalName = gateName.trim();
       // Persist to local component state
-      setProfile(p => ({ ...p, name: gateName.trim(), location: gateCity, careerGoal: gateGoal, status: gateExp }));
+      setProfile(p => ({ ...p, name: optionalName || "Learner", location: gateCity, careerGoal: gateGoal, status: gateExp }));
       // Persist to durable student profile store (survives page refresh)
       void updateStudentProfile({
-        name: gateName.trim(),
+        ...(optionalName ? { name: optionalName } : {}),
         preferredCity: gateCity,
         location: gateCity,
         careerGoal: gateGoal,
@@ -1210,8 +1210,8 @@ function RozgarSamacharContent() {
           <Card id="rozgar-profile-gate" className="border-teal-100 shadow-md rounded-2xl">
             <CardContent className="pt-6 space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="gate-name" className="text-xs font-bold text-secondary">Your Name <span className="text-red-500">*</span></label>
-                <Input id="gate-name" value={gateName} onChange={e => setGateName(e.target.value)} placeholder="e.g. Rahul Sharma" className="h-11 rounded-xl" />
+                <label htmlFor="gate-name" className="text-xs font-bold text-secondary">Your Name <span className="text-muted-foreground font-normal">(Optional)</span></label>
+                <Input id="gate-name" value={gateName} onChange={e => setGateName(e.target.value)} placeholder="e.g. Rahul Sharma (optional)" className="h-11 rounded-xl" />
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="gate-city" className="text-xs font-bold text-secondary">State / City <span className="text-red-500">*</span></label>
@@ -1236,7 +1236,7 @@ function RozgarSamacharContent() {
               </div>
               <Button
                 className="w-full h-11 font-bold rounded-xl mt-2"
-                disabled={!gateName.trim() || !gateCity}
+                disabled={!gateCity}
                 onClick={handleGateSubmit}
               >
                 <Briefcase className="w-4 h-4 mr-2" />

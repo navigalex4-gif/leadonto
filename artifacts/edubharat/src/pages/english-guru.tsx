@@ -793,6 +793,16 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const [wotdOpen, setWotdOpen] = useState(false);
   const [showRoadmap, setShowRoadmap] = useState(false);
   const [showSessionSummary, setShowSessionSummary] = useState(false);
+  const [autoMic, setAutoMic] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("edubharat_guru_auto_mic");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+  const autoMicRef = useRef(autoMic);
+  useEffect(() => { autoMicRef.current = autoMic; }, [autoMic]);
   const sessionStartRef = useRef<number>(Date.now());
   const [levelCheckQuestionIdx, setLevelCheckQuestionIdx] = useState<number | null>(null);
   const wotdAwardedRef = useRef(false);
@@ -2174,6 +2184,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       if (!speech.finishCurrentSpeech()) {
         speech.stop();
       }
+    } else if (autoMicRef.current) {
+      // Auto Mic ON: enter hands-free live loop (pauses mic when AI speaks, reopens when AI finishes)
+      void toggleLiveChat();
     } else {
       void speechRef.current.prepareMicrophone().then((ok) => {
         if (!ok) {
@@ -2192,7 +2205,29 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         });
       });
     }
-  }, [liveChat, speech, togglePauseLiveChat, handleConvSend, toast]);
+  }, [liveChat, speech, toggleLiveChat, togglePauseLiveChat, handleConvSend, toast]);
+
+  const toggleAutoMic = useCallback(() => {
+    unlockAudio();
+    const next = !autoMicRef.current;
+    autoMicRef.current = next;
+    setAutoMic(next);
+    try { localStorage.setItem("edubharat_guru_auto_mic", next ? "1" : "0"); } catch { /* ignore */ }
+    if (next) {
+      if (!liveChat) {
+        void toggleLiveChat();
+      } else if (livePaused) {
+        togglePauseLiveChat();
+      }
+    } else if (liveChat && !livePaused) {
+      livePausedRef.current = true;
+      setLivePaused(true);
+      cancelActiveTurn();
+      setConvFlowState("idle");
+    } else if (!liveChat && speech.isListening) {
+      speech.stop();
+    }
+  }, [liveChat, livePaused, speech, toggleLiveChat, togglePauseLiveChat, cancelActiveTurn]);
 
   const handleLanguageSelect = useCallback((nextLang: string) => {
     const normalized = normalizeHelperLanguage(nextLang);
@@ -2487,6 +2522,19 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       <Button
                         type="button"
                         size="sm"
+                        variant={autoMic ? "secondary" : "outline"}
+                        onClick={toggleAutoMic}
+                        className={`font-bold text-xs h-10 px-3 rounded-xl ${
+                          autoMic
+                            ? "bg-green-100 text-green-900 hover:bg-green-200 border border-green-300"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {autoMic ? "ऑटो माइक: ON" : "ऑटो माइक: OFF"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
                         variant="outline"
                         onClick={togglePauseLiveChat}
                         className="font-bold text-xs h-10 px-3 rounded-xl"
@@ -2505,7 +2553,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     </div>
                   </div>
                 ) : (
-                  /* Standard Mode: Teacher Avatar + Big Top Mic + Input + Live Call Toggle */
+                  /* Standard Mode: Teacher Avatar + Big Top Mic + Auto Mic ON/OFF + Input + Live Call Toggle */
                   <div className="flex flex-col gap-2.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -2543,12 +2591,27 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         )}
                       </Button>
 
+                      <button
+                        type="button"
+                        onClick={toggleAutoMic}
+                        disabled={!speech.isSupported}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 h-11 text-xs font-bold transition-colors sm:ml-auto ${
+                          autoMic
+                            ? "border-green-300 bg-green-100 text-green-900 hover:bg-green-200"
+                            : "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                        title="Toggle automatic mic on/off between AI replies"
+                      >
+                        <span className={`h-2 w-2 rounded-full ${autoMic ? "bg-green-600 animate-pulse" : "bg-slate-400"}`} />
+                        <span>{autoMic ? "ऑटो माइक: ON · Auto Mic ON" : "ऑटो माइक: OFF · Auto Mic OFF"}</span>
+                      </button>
+
                       <Button
                         type="button"
                         size="sm"
                         onClick={toggleLiveChat}
                         disabled={!speech.isSupported}
-                        className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs sm:ml-auto"
+                        className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs"
                       >
                         <Radio className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
                         <span>Live Call</span>

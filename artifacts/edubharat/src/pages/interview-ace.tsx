@@ -3413,13 +3413,17 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
              <span className="max-w-full sm:max-w-[20rem] text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1" title={speech.error}>{speech.error}</span>
            )}
           <Button
-            variant="ghost"
+            variant={autoListenEnabled ? "secondary" : "outline"}
             size="sm"
             onClick={toggleRecording}
             disabled={!speech.isSupported}
-            className="text-slate-600 hover:text-slate-800 hover:bg-slate-100 text-xs min-h-[38px] shrink-0"
+            className={`text-xs min-h-[38px] shrink-0 rounded-full font-bold ${
+              autoListenEnabled
+                ? "bg-green-100 text-green-900 hover:bg-green-200 border border-green-300"
+                : "text-slate-600 hover:text-slate-800 hover:bg-slate-100"
+            }`}
           >
-            {autoListenEnabled ? "Pause mic" : "Resume mic"}
+            {autoListenEnabled ? "ऑटो माइक: ON · Auto Mic ON" : "ऑटो माइक: OFF · Auto Mic OFF"}
           </Button>
 
            <Button

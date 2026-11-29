@@ -8,12 +8,12 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "edge-fast-mp3-v3";
+const TTS_BUILD = "gemini-38-latest-v4";
 const GEMINI_TTS_MODELS = [
-  "gemini-2.5-flash-preview-tts",
-  "gemini-3.8-flash-lite-tts",
   "gemini-3.8-flash-tts",
+  "gemini-3.8-flash-lite-tts",
   "gemini-3.1-flash-tts-preview",
+  "gemini-2.5-flash-preview-tts",
 ] as const;
 
 
@@ -277,7 +277,8 @@ router.post("/tts", async (req, res) => {
   const geminiVoice = CHARACTER_VOICE[character] ?? (voiceGender === "male" ? "Puck" : "Kore");
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
-  const cacheKey = `${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${cleaned}`;
+  const preferEdge = req.query.provider === "edge";
+  const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel);
@@ -285,7 +286,6 @@ router.post("/tts", async (req, res) => {
   }
 
   const failures: string[] = [];
-  const preferGemini = req.query.provider === "gemini";
 
   const tryEdge = async () => {
     const generated = await generateEdge(cleaned, language, voiceGender, character);
@@ -308,14 +308,14 @@ router.post("/tts", async (req, res) => {
     sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel);
   };
 
-  if (preferGemini) {
-    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+  if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   } else {
-    // 1. PRIMARY: EDGE NEURAL MP3 (~400-800ms, ~12KB MP3, zero prompt leakage, zero quota exhaustion)
-    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    // 2. FALLBACK: GEMINI TTS (bare text only)
+    // 1. PRIMARY: LATEST GEMINI TTS (gemini-3.8-flash-tts -> 3.8-flash-lite-tts -> 3.1-flash-tts-preview -> 2.5-flash-preview-tts)
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    // 2. FALLBACK: EDGE NEURAL MP3 (only if all Gemini TTS models are rate-limited/unavailable)
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   }
 
   res.status(503).json({ error: "All TTS providers failed", details: failures });
@@ -324,7 +324,7 @@ router.post("/tts", async (req, res) => {
 router.get("/tts/voices", (_req, res) => {
   res.json({
     build: TTS_BUILD,
-    provider: "edge-fast-mp3-first",
+    provider: "gemini-38-latest-first",
     models: [...GEMINI_TTS_MODELS],
     characters: CHARACTER_VOICE,
     edgePersonas: EDGE_PERSONA_CONFIG,
