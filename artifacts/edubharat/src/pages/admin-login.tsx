@@ -36,14 +36,14 @@ export default function AdminLogin() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-muted/30 px-4">
-      <Card className="w-full max-w-sm shadow-xl border-none">
+    <div className="min-h-[calc(100svh-4rem)] flex items-center justify-center bg-gradient-to-br from-indigo-50 via-white to-orange-50 px-4 py-8">
+      <Card className="w-full max-w-sm rounded-2xl border border-indigo-100 bg-white shadow-lg shadow-indigo-100/70">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-secondary/10 flex items-center justify-center">
-            <Lock className="w-6 h-6 text-secondary" />
+          <div className="mx-auto mb-2 w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center">
+            <Lock className="w-6 h-6 text-indigo-700" />
           </div>
           <CardTitle className="text-2xl font-bold">Admin Login</CardTitle>
-          <CardDescription>Lead Onto admin panel access</CardDescription>
+          <CardDescription>Secure access to the Lead Onto dashboard</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -73,7 +73,7 @@ export default function AdminLogin() {
                 required
               />
             </div>
-            <Button type="submit" className="w-full" disabled={loading || !username || !password}>
+            <Button type="submit" className="w-full min-h-11" disabled={loading || !username || !password}>
               {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Signing in…</> : "Sign In"}
             </Button>
           </form>

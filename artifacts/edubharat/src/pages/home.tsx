@@ -29,7 +29,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=office",
     name: "Office & Meetings",
-    description: "Give a status update, disagree politely, ask for a deadline extension, present to a client on a video call.",
+    description: "Speak up in meetings and handle workplace conversations.",
     icon: MessageCircle,
     iconClass: "bg-orange-100 text-orange-700",
     cardClass: "border-orange-200/70 bg-orange-50/60 hover:border-orange-400",
@@ -38,7 +38,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/interview-ace",
     name: "Job Interviews",
-    description: "Mock HR and technical rounds. 'Tell me about yourself', salary negotiation, and follow-up questions.",
+    description: "Practise HR, technical rounds and salary discussions.",
     icon: Mic2,
     iconClass: "bg-blue-100 text-blue-700",
     cardClass: "border-blue-200/70 bg-blue-50/60 hover:border-blue-400",
@@ -47,7 +47,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=customer",
     name: "Customer & BPO Calls",
-    description: "Handle an angry customer, explain a refund policy, de-escalate — with accent clarity.",
+    description: "Handle customer questions, complaints and refunds.",
     icon: PhoneCall,
     iconClass: "bg-violet-100 text-violet-700",
     cardClass: "border-violet-200/70 bg-violet-50/60 hover:border-violet-400",
@@ -56,7 +56,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=ielts",
     name: "IELTS & PTE Speaking",
-    description: "IELTS-style speaking questions or PTE-style speaking exercises with AI practice feedback.",
+    description: "Practise examiner-style questions and speaking exercises.",
     icon: GraduationCap,
     iconClass: "bg-teal-100 text-teal-700",
     cardClass: "border-teal-200/70 bg-teal-50/60 hover:border-teal-400",
@@ -65,7 +65,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=campus",
     name: "College & Campus",
-    description: "Group discussions, viva, presentations, and placement-week interviews.",
+    description: "Prepare for group discussions, viva and placements.",
     icon: Building2,
     iconClass: "bg-amber-100 text-amber-700",
     cardClass: "border-amber-200/70 bg-amber-50/60 hover:border-amber-400",
@@ -74,7 +74,7 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=daily",
     name: "Daily Conversation",
-    description: "Small talk, social events, travel, and conversations where you are expected to have opinions.",
+    description: "Build fluency for travel, small talk and everyday life.",
     icon: Route,
     iconClass: "bg-rose-100 text-rose-700",
     cardClass: "border-rose-200/70 bg-rose-50/60 hover:border-rose-400",
@@ -413,33 +413,36 @@ export default function Home() {
         </section>
 
         {/* USE CASES */}
-        <section className="py-6 sm:py-9 bg-muted/20">
+        <section className="relative overflow-hidden bg-gradient-to-b from-indigo-50/70 to-white py-7 sm:py-10" aria-labelledby="practice-title">
           <div className="container mx-auto max-w-6xl px-4 sm:px-6">
-            <div className="max-w-2xl mb-4">
-              <p className="mb-4 text-[10px] font-extrabold uppercase tracking-widest text-primary">What are you practising for?</p>
-              <h2 className="text-xl font-extrabold tracking-tight text-secondary sm:text-2xl">
-                Practise real-life situations
-              </h2>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Choose what you want to practise.
-              </p>
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="mb-1.5 text-[11px] font-extrabold uppercase tracking-widest text-indigo-700">Find your practice</p>
+                <h2 id="practice-title" className="text-xl font-extrabold tracking-tight text-secondary sm:text-2xl">
+                  Practise real-life situations
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">Pick a goal. Start a conversation.</p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-100"><Mic2 className="h-3.5 w-3.5" /> 6 practice areas</span>
             </div>
-
-            <div className="grid gap-4 grid-cols-2 lg:grid-cols-3">
-              {PRODUCT_SHOWCASE.map(({ href, name, description, icon: Icon, iconClass, linkClass }) => (
+            <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 lg:grid-cols-3 sm:gap-3">
+              {PRODUCT_SHOWCASE.map(({ href, name, description, icon: Icon, iconClass, cardClass, linkClass }) => (
                 <Link
                   key={name}
-                  href={href}
-                  className={`group flex min-w-0 flex-col rounded-xl border p-3 transition-all hover:border-orange-300 hover:shadow-sm bg-white`}
+                  href={withAcquisition(href)}
+                  className={`group relative flex min-w-0 flex-col overflow-hidden rounded-2xl border p-3 sm:p-4 transition-all hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${cardClass}`}
                   onClick={() => trackFunnel("cta_clicked", { cta: `product_${name.toLowerCase().replace(/ /g, '_')}`, placement: "home_usecases" })}
                 >
-                  <span className={`flex h-9 w-9 items-center justify-center rounded-xl mb-2 ${iconClass}`}>
-                    <Icon className="h-5 w-5" />
-                  </span>
-                  <h3 className="text-sm font-extrabold leading-tight text-secondary">{name}</h3>
-                  <p className="mt-1.5 text-xs leading-snug text-muted-foreground">{description}</p>
-                  <span className={`mt-auto inline-flex items-center gap-1 pt-2 text-xs font-bold ${linkClass}`}>
-                    Practise <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${iconClass}`}>
+                      <Icon className="h-5 w-5 sm:h-6 sm:w-6" />
+                    </span>
+                    <ArrowRight aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1 ${linkClass}`} />
+                  </div>
+                  <h3 className="text-sm font-extrabold leading-tight text-secondary sm:text-base">{name}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{description}</p>
+                  <span className={`mt-auto flex items-center gap-1.5 pt-3 text-xs font-extrabold ${linkClass}`}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" /> Start practice
                   </span>
                 </Link>
               ))}
