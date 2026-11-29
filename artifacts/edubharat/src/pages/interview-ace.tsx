@@ -631,7 +631,7 @@ function nextPracticeActionFor(report: InterviewReport, roleLabel: string): stri
   return actions[lowestKey ?? "communication"] ?? actions.communication!;
 }
 
-function parseReportJson(text: string, durationMin: number): InterviewReport | null {
+function parseReportJson(text: string, durationMin: number, candidateAnswers: string[]): InterviewReport | null {
   let cleaned = text.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
   // If the model wrapped the JSON in prose, keep only the outermost {...} block
   // so a stray sentence before/after the object doesn't break JSON.parse.
@@ -650,7 +650,7 @@ function parseReportJson(text: string, durationMin: number): InterviewReport | n
     const competencies: Partial<Record<CompetencyKey, CompetencyRating>> = {};
     for (const c of coveredCompetencies(durationMin)) {
       const entry = rawComp[c.key] as Record<string, unknown> | undefined;
-      if (entry && typeof entry.rating === "number" && entry.rating >= 1 && entry.rating <= 5 && typeof entry.comment === "string" && entry.comment.trim() && typeof entry.evidence === "string" && entry.evidence.trim()) {
+      if (entry && typeof entry.rating === "number" && entry.rating >= 1 && entry.rating <= 5 && typeof entry.comment === "string" && entry.comment.trim() && typeof entry.evidence === "string" && entry.evidence.trim() && candidateAnswers.some(answer => answer.toLowerCase().replace(/\s+/g, " ").includes(String(entry.evidence).trim().toLowerCase().replace(/\s+/g, " ")))) {
         competencies[c.key] = parseCompetencyRating(entry);
       }
     }
@@ -1138,6 +1138,7 @@ function InterviewAceContent() {
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [cameraResolution, setCameraResolution] = useState("");
   const [candidateVideoExpanded, setCandidateVideoExpanded] = useState(false);
   const [landscapeMode, setLandscapeMode] = useState(false);
 
@@ -1410,6 +1411,10 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       }, 200);
       setCameraOn(true);
       setCameraError(false);
+      const track = stream.getVideoTracks()[0];
+      const settings = track?.getSettings();
+      setCameraResolution(settings?.width && settings?.height ? `${settings.width} × ${settings.height}` : "Preview active");
+      track?.addEventListener("ended", () => { if (webcamStreamRef.current === stream) { setCameraOn(false); setCameraError(true); setCameraResolution(""); } });
     } catch {
       setCameraError(true);
       setCameraOn(false);
@@ -1421,6 +1426,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     webcamStreamRef.current = null;
     if (webcamRef.current) webcamRef.current.srcObject = null;
     setCameraOn(false);
+    setCameraResolution("");
   }, []);
 
   const toggleLandscapeMode = useCallback(async () => {
@@ -2236,7 +2242,7 @@ HIRING DECISION CALIBRATION: A ten-minute practice interview cannot establish th
         { endpoint: "/api/ai/stream?provider=quality", maxTokens: 2000, timeoutMs: 20_000 }
       );
 
-      const parsed = parseReportJson(reportText, duration) ?? neutralReport(duration);
+      const parsed = parseReportJson(reportText, duration, answered.map(q => q.answer ?? "")) ?? neutralReport(duration);
 
       // Per-question feedback is ALWAYS fetched in a separate, focused call.
       // Keeping it out of the main report keeps that JSON small, so the overall
@@ -2587,7 +2593,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 return (
                   <div className={`w-full max-w-md justify-center inline-flex items-center gap-3 sm:gap-4 px-3 sm:px-6 py-4 rounded-2xl border-2 ${style.badge}`}>
                     <div className="text-left leading-none">
-                      <span className={`text-4xl sm:text-5xl font-extrabold ${style.text}`}>{report.weightedScore.toFixed(1)}</span>
+                      <span className={`text-4xl sm:text-5xl font-extrabold ${style.text}`}>{Object.keys(report.competencies ?? {}).length ? report.weightedScore.toFixed(1) : "N/A"}</span>
                       <span className={`text-lg sm:text-xl font-bold ${style.text}`}> / 5.0</span>
                     </div>
                     <div className="text-left border-l-2 pl-4">
@@ -2618,7 +2624,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground mt-3 max-w-xl mx-auto">
-                      Practice simulation only — this result is not a hiring decision, accuracy claim, or job guarantee.
+                      Practice simulation only. Camera is a local self-preview: check lighting and framing yourself. Video, vocal confidence and personality traits are not automatically scored. Untested competencies are excluded.
                     </p>
                   </div>
                 );
@@ -3038,6 +3044,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             <div className="absolute bottom-1.5 left-1.5 right-1.5 sm:right-auto max-w-[94px] sm:max-w-[136px] truncate text-[10px] sm:text-xs font-bold text-white bg-black/65 rounded-full px-2 py-0.5 text-center sm:text-left">
               {candidateDisplayName}
             </div>
+            {cameraOn && <span className="absolute top-1 left-1 rounded bg-black/70 px-1 text-[9px] text-white" title="Local preview only; not scored">{cameraResolution}</span>}
             <button
               type="button"
               className="absolute top-1.5 right-1.5 z-10 inline-flex min-h-[26px] items-center bg-black/65 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full hover:bg-black/80 transition-colors"
