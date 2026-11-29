@@ -238,7 +238,7 @@ export default function Home() {
   
   const configuredTitle = useContent(
     "home.hero.title",
-    "Speak confidently. Get interview-ready. Find your next job.",
+    "Speak English with confidence. Get ready for your interview. Find the right job.",
   );
   
   const configuredSubtitle = useContent(
@@ -246,8 +246,8 @@ export default function Home() {
     "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes.",
   );
   // Migrate the former default text without discarding custom admin content.
-  const heroTitle = configuredTitle === "Speak English with confidence. Get ready for your interview. Find the right job."
-    ? "Speak confidently. Get interview-ready. Find your next job." : configuredTitle;
+  const heroTitle = configuredTitle === "Speak confidently. Get interview-ready. Find your next job."
+    ? "Speak English with confidence. Get ready for your interview. Find the right job." : configuredTitle;
   const heroSubtitle = configuredSubtitle === "Practise speaking English with an AI teacher who helps in Hindi, Tamil, Telugu, and 10+ Indian languages whenever you get stuck. No classes, no judgement — start your 15-minute free trial right now."
     ? "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes." : configuredSubtitle;
   const ctaPrimary = useContent("home.hero.startCta", "Start Free");
