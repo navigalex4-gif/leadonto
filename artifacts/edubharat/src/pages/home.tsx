@@ -236,7 +236,7 @@ export default function Home() {
     `IN हिंदी · தமிழ் · తెలుగు · বাংলা · मराठी + ${INDIAN_LANGUAGES.length - 5} MORE`,
   );
   
-  const heroTitle = "Speak English with confidence. Get ready for your interview. Find the right job.";
+  const heroTitle = "Know the words but freeze when speaking? Find your flow in 10 seconds.";
 
   const configuredSubtitle = useContent(
     "home.hero.subheadline",
