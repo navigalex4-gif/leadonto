@@ -381,11 +381,43 @@ export const SCENARIOS: Scenario[] = [
     id: "office",
     hi: "नौकरी और दफ़्तर",
     en: "Job & Office",
-    firstLine: "Tell me about your daily work or studies. What do you do?",
+    firstLine: "Good morning. Could you give us a quick update on your work or studies?",
     replies: [
-      { en: "I work in an office.", phonetic: "आई वर्क इन एन ऑफ़िस", native: "मैं दफ़्तर में काम करता हूँ।" },
+      { en: "I have completed my main task.", phonetic: "आई हैव कम्प्लीटेड माय मेन टास्क", native: "मैंने अपना मुख्य काम पूरा कर लिया है।" },
       { en: "I have a meeting at ten.", phonetic: "आई हैव अ मीटिंग एट टेन", native: "मेरी दस बजे मीटिंग है।" },
       { en: "Could you please repeat that?", phonetic: "कुड यू प्लीज़ रिपीट दैट", native: "क्या आप इसे दोहरा सकते हैं?" },
+    ],
+  },
+  {
+    id: "customer",
+    hi: "ग्राहक सेवा और बीपीओ",
+    en: "Customer & BPO Calls",
+    firstLine: "Hello, I ordered a product last week and it still hasn't arrived. Can you help me?",
+    replies: [
+      { en: "I'm sorry for the delay.", phonetic: "आइम सॉरी फ़ॉर द डिले", native: "देरी के लिए क्षमा करें।" },
+      { en: "May I have your order number?", phonetic: "मे आई हैव योर ऑर्डर नंबर", native: "क्या आप अपना ऑर्डर नंबर बता सकते हैं?" },
+      { en: "Let me check the status for you.", phonetic: "लेट मी चेक द स्टेटस फ़ॉर यू", native: "मैं आपके लिए स्थिति जाँचता हूँ।" },
+    ],
+  },
+  {
+    id: "ielts",
+    hi: "आईईएलटीएस और पीटीई",
+    en: "IELTS & PTE Speaking",
+    firstLine: "Would you like to practise IELTS Speaking or PTE Speaking today?",
+    replies: [
+      { en: "IELTS Speaking, please.", phonetic: "आईईएलटीएस स्पीकिंग प्लीज़", native: "आईईएलटीएस बोलने का अभ्यास।" },
+      { en: "PTE Speaking, please.", phonetic: "पीटीई स्पीकिंग प्लीज़", native: "पीटीई बोलने का अभ्यास।" },
+    ],
+  },
+  {
+    id: "campus",
+    hi: "कॉलेज और कैंपस",
+    en: "College & Campus",
+    firstLine: "Let's practise for college. Would you prefer a group discussion, presentation, viva or campus interview?",
+    replies: [
+      { en: "I'd like to practise a group discussion.", phonetic: "आइड लाइक टू प्रैक्टिस अ ग्रुप डिस्कशन", native: "मैं समूह चर्चा का अभ्यास करना चाहता हूँ।" },
+      { en: "Let's practise a presentation.", phonetic: "लेट्स प्रैक्टिस अ प्रेज़ेंटेशन", native: "प्रस्तुति का अभ्यास करें।" },
+      { en: "I'd like a campus interview.", phonetic: "आइड लाइक अ कैंपस इंटरव्यू", native: "मैं कैंपस साक्षात्कार का अभ्यास करना चाहता हूँ।" },
     ],
   },
   {

@@ -826,6 +826,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const requestedPractice = new URLSearchParams(window.location.search);
   const requestedLang = requestedPractice.get("lang");
   const requestedGoal = requestedPractice.get("goal");
+  const scenarioRef = useRef<Scenario | undefined>(SCENARIOS.find(s => s.id === requestedGoal));
 
   const [uiLang, setUiLang] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get("lang");
@@ -876,6 +877,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     if (convHistory.length === 0) {
       const goalParam = (requestedGoal || "intro").toLowerCase();
       const match = SCENARIOS.find(s => s.id === goalParam || goalParam.includes(s.id) || s.en.toLowerCase().includes(goalParam)) ?? SCENARIOS[0]!;
+      scenarioRef.current = match;
       setConvHistory([{ role: "ai", text: match.firstLine }]);
       setSuggestions(match.replies);
       askedQuestionsRef.current = [match.firstLine];
@@ -1617,7 +1619,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
                  }\n`
                : ""
            }\n${teacherShort}:`,
-           `You are ${teacherShort}, a warm, experienced Indian English coach on a live voice call with ${coachStudentName} (${level} English level). ${embedded && requestedGoal ? `The learner chose to practise ${requestedGoal}; naturally use that context for examples and questions. ` : ""}${tutor.teachingStyle}. ${ENERGETIC_TUTOR_DIRECTION} ${TUTOR_SPEAKING_STYLES[tutor.id] ?? ""} ${languageGuidance}${nativeScriptQuality}
+           `You are ${teacherShort}, a warm, experienced Indian English coach on a live voice call with ${coachStudentName} (${level} English level). ${scenarioRef.current ? `Current practice: ${scenarioRef.current.en}. Stay in this scenario across turns unless the learner explicitly changes topic. ${scenarioRef.current.id === "customer" ? "Role-play the customer; let the learner act as the agent, then give brief feedback on their responses. " : scenarioRef.current.id === "ielts" ? "First establish whether IELTS or PTE is preferred. For IELTS, ask one examiner-style question at a time across introductory, cue-card and discussion practice. For PTE, use read-aloud, repeat-sentence or spoken-response practice. Give formative feedback, not official scores; do not invent images or claim acoustic assessment without audio evidence. " : scenarioRef.current.id === "campus" ? "Follow the learner’s choice of group discussion, viva, presentation or campus interview, ask realistic follow-ups, and give brief feedback. " : scenarioRef.current.id === "office" ? "Role-play team meetings, updates, professional requests and workplace conversations. " : ""}` : ""}${tutor.teachingStyle}. ${ENERGETIC_TUTOR_DIRECTION} ${TUTOR_SPEAKING_STYLES[tutor.id] ?? ""} ${languageGuidance}${nativeScriptQuality}
 
 The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.
 When using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}
@@ -1706,7 +1708,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         ) {
           const nativeRetry = await stream(
             `${recentHistory}\n${teacherShort}:`,
-            `You are ${teacherShort}, a warm Indian English coach. The learner's selected helper language is ${responseHelperLanguage}. The speech transcript may contain a different Indian script; still answer in the selected helper language. Answer the actual latest message now. Return two complete, useful sentences in natural ${responseHelperLanguage} using its standard native script. Be specific and practical, not vague. Do not say only that you understand, do not ask what the learner means unless the message is genuinely unintelligible, and do not switch to English before addressing the learner in ${responseHelperLanguage}. You may add one short English practice example after the native-language answer. Never use another Indian language, transliteration, isolated script letters, markdown, or bullet points.`,
+            `You are ${teacherShort}, a warm Indian English coach. Current practice: ${scenarioRef.current?.en ?? "general conversation"}. Stay relevant to that scenario. The learner's selected helper language is ${responseHelperLanguage}. The speech transcript may contain a different Indian script; still answer in the selected helper language. Answer the actual latest message now. Return two complete, useful sentences in natural ${responseHelperLanguage} using its standard native script. Be specific and practical, not vague. Do not say only that you understand, do not ask what the learner means unless the message is genuinely unintelligible, and do not switch to English before addressing the learner in ${responseHelperLanguage}. You may add one short English practice example after the native-language answer. Never use another Indian language, transliteration, isolated script letters, markdown, or bullet points.`,
             undefined,
             {
               endpoint: "/api/ai/conversation?fast=1",
@@ -2816,6 +2818,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     <div className="mt-3">
                       <ScenarioChips
                         onPick={(scenario: Scenario) => {
+                          scenarioRef.current = scenario;
                           setSuggestions(scenario.replies);
                           setConvHistory([{ role: "ai", text: scenario.firstLine }]);
                           setConvFlowState("ai-speaking");

@@ -504,15 +504,16 @@ router.post("/auth/logout", (req, res) => {
 
 // POST /api/auth/admin-login — username + password login for admin/local accounts.
 // ADMIN_USERNAME is optional (defaults to "admin"). Configure either the
-// SHA-256 ADMIN_PASSWORD_HASH or ADMIN_PASSWORD as a Replit secret.
+// SHA-256 ADMIN_PASSWORD_HASH or ADMIN_PASSWORD as a private server environment variable.
 router.post("/auth/admin-login", async (req, res) => {
   try {
     const { username, password } = req.body as { username?: string; password?: string };
     const adminUser = process.env["ADMIN_USERNAME"]?.trim() || "admin";
-    const configuredHash = process.env["ADMIN_PASSWORD_HASH"]?.trim();
+    const configuredHash = process.env["ADMIN_PASSWORD_HASH"]?.trim().toLowerCase();
     const configuredPassword = process.env["ADMIN_PASSWORD"];
-    if (!configuredHash && !configuredPassword) {
-      res.status(503).json({ error: "Admin login is not configured." });
+    if ((!configuredHash && !configuredPassword) || (configuredHash && !/^[a-f0-9]{64}$/.test(configuredHash))) {
+      req.log?.error?.("Admin login requires a valid ADMIN_PASSWORD_HASH or ADMIN_PASSWORD server variable");
+      res.status(503).json({ error: "Admin login is not configured. Contact the site administrator." });
       return;
     }
 

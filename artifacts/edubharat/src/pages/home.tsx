@@ -56,14 +56,14 @@ const PRODUCT_SHOWCASE = [
   {
     href: "/english-guru/app?goal=ielts",
     name: "IELTS & PTE Speaking",
-    description: "Full examiner-format Part 1, 2 and 3 with band-wise feedback on fluency and pronunciation.",
+    description: "IELTS-style speaking questions or PTE-style speaking exercises with AI practice feedback.",
     icon: GraduationCap,
     iconClass: "bg-teal-100 text-teal-700",
     cardClass: "border-teal-200/70 bg-teal-50/60 hover:border-teal-400",
     linkClass: "text-teal-700",
   },
   {
-    href: "/tools-pro",
+    href: "/english-guru/app?goal=campus",
     name: "College & Campus",
     description: "Group discussions, viva, presentations, and placement-week interviews.",
     icon: Building2,
@@ -72,7 +72,7 @@ const PRODUCT_SHOWCASE = [
     linkClass: "text-amber-700",
   },
   {
-    href: "/learning-journey",
+    href: "/english-guru/app?goal=daily",
     name: "Daily Conversation",
     description: "Small talk, social events, travel, and conversations where you are expected to have opinions.",
     icon: Route,
