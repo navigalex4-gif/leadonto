@@ -969,9 +969,13 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     const el = convScrollRef.current;
     if (!el) return;
-    // Keep the newest learner/tutor turn pinned to the top.
-    el.scrollTop = 0;
-  }, [convHistory, aiText, isStreaming]);
+    // Keep the active conversation visible even when the page itself scrolls.
+    if (!convHistory.length && !isStreaming && !speech.interimTranscript) return;
+    const frame = requestAnimationFrame(() => {
+      el.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [convHistory.length, isStreaming, Boolean(speech.interimTranscript)]);
 
   useEffect(() => {
     if (liveChat && liveElapsedSeconds > 0 && liveElapsedSeconds % 60 === 0) {
@@ -2774,7 +2778,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               )}
 
               {/* ── FRESH LATEST CONVERSATION (ALWAYS AT TOP) ── */}
-              <div className="flex flex-col gap-3 pt-2">
+              <div ref={convScrollRef} className="flex flex-col gap-3 pt-2 scroll-mt-28">
                 {/* 1. Real-time User Speech Transcription (if currently speaking) */}
                 {speech.interimTranscript && (
                   <div className="flex justify-end">
@@ -2840,7 +2844,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     <div className="rounded-2xl border-2 border-orange-200/90 bg-orange-50/40 p-3 sm:p-3.5 shadow-xs">
                       <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
                         <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-800">
-                          ⭐ ताज़ा सवाल · Latest Question ({tutor.name})
+                          ⭐ ताज़ा सवाल · Latest conversation ({tutor.name})
                         </span>
                         {latestMsg.role === "ai" && (
                           <span className="text-[10px] text-slate-500 font-semibold">
@@ -2904,7 +2908,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         const originalIndex = convHistory.length - 2 - i;
                         if (msg.role === "user") {
                           return (
-                            <div key={i} className="flex flex-col items-end gap-0.5">
+                            <div key={originalIndex} className="flex flex-col items-end gap-0.5">
                               <div className="max-w-[90%] rounded-2xl bg-slate-700 px-3.5 py-2 text-xs text-white">
                                 {msg.text}
                               </div>
