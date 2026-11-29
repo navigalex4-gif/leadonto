@@ -130,14 +130,53 @@ function pcmToWav(pcm: Buffer): Buffer {
 }
 
 function getCandidateApiKeys(): string[] {
-  const keys = [
+  const raw = [
     process.env["GEMINI_API_KEY"],
     process.env["GEMINI API KEY"],
     process.env["GOOGLE_API_KEY"],
-  ]
+    process.env["GEMINI_FALLBACK_API_KEY"],
+    process.env["GEMINI_TTS_FALLBACK_API_KEY"],
+    ...(process.env["GEMINI_API_KEYS"]?.split(",") ?? []),
+  ];
+  const keys = raw
     .map((k) => (k ?? "").replace(/^["'\s]+|["'\s]+$/g, ""))
     .filter((k) => k.length > 20);
   return [...new Set(keys)];
+}
+
+async function callGeminiTtsEndpoint(
+  endpointUrl: string,
+  transcriptPrompt: string,
+  voice: string,
+  model: string,
+): Promise<Buffer> {
+  const response = await fetch(endpointUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: transcriptPrompt }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+
+  const payload = (await response.json().catch(() => null)) as any;
+  if (!response.ok) {
+    const msg = payload?.error?.message ?? `${model} HTTP ${response.status}`;
+    throw new Error(msg);
+  }
+
+  const encoded = payload?.candidates?.[0]?.content?.parts?.find((p: any) => p?.inlineData?.data)?.inlineData?.data;
+  if (!encoded) throw new Error(`${model} returned no inlineData`);
+
+  const audio = pcmToWav(Buffer.from(encoded, "base64"));
+  if (audio.length <= 100) throw new Error(`${model} returned empty audio`);
+  return audio;
 }
 
 async function generateGemini(
@@ -146,44 +185,39 @@ async function generateGemini(
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
   const failures: string[] = [];
+  const invalidKeys = new Set<string>();
   // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
   const transcriptPrompt = text;
 
-  for (const apiKey of keys) {
-    for (const model of GEMINI_TTS_MODELS) {
+  // Try all configured API keys on the top model first before downgrading to fallback TTS models.
+  for (const model of GEMINI_TTS_MODELS) {
+    for (const apiKey of keys) {
+      if (invalidKeys.has(apiKey)) continue;
+      const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: transcriptPrompt }] }],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
-              },
-            },
-          }),
-          signal: AbortSignal.timeout(12_000),
-        });
-
-        const payload = (await response.json().catch(() => null)) as any;
-        if (!response.ok) {
-          const msg = payload?.error?.message ?? `${model} HTTP ${response.status}`;
-          throw new Error(msg);
-        }
-
-        const encoded = payload?.candidates?.[0]?.content?.parts?.find((p: any) => p?.inlineData?.data)?.inlineData?.data;
-        if (!encoded) throw new Error(`${model} returned no inlineData`);
-
-        const audio = pcmToWav(Buffer.from(encoded, "base64"));
-        if (audio.length > 100) return { audio, model };
+        const audio = await callGeminiTtsEndpoint(glUrl, transcriptPrompt, voice, model);
+        return { audio, model };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         failures.push(`${model}: ${msg}`);
-        // Only skip remaining models for this key if the key itself is invalid (NOT on 429 quota, because each model has its own separate quota!)
-        if (/API key not valid|API_KEY_INVALID/i.test(msg)) break;
+
+        // Google Cloud / Vertex Express keys (`AQ.`) may require aiplatform.googleapis.com.
+        if (apiKey.startsWith("AQ.") && /API key not valid|API_KEY_INVALID|not supported|permission|403|404/i.test(msg)) {
+          const vertexUrl = `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          try {
+            const audio = await callGeminiTtsEndpoint(vertexUrl, transcriptPrompt, voice, model);
+            return { audio, model };
+          } catch (vertexErr) {
+            const vMsg = vertexErr instanceof Error ? vertexErr.message : String(vertexErr);
+            failures.push(`${model} (vertex): ${vMsg}`);
+            if (/API key not valid|API_KEY_INVALID/i.test(vMsg)) invalidKeys.add(apiKey);
+            continue;
+          }
+        }
+
+        if (/API key not valid|API_KEY_INVALID/i.test(msg)) {
+          invalidKeys.add(apiKey);
+        }
       }
     }
   }
