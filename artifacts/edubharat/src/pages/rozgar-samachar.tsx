@@ -1409,14 +1409,14 @@ function RozgarSamacharContent() {
                     >
                       Refine profile for better results
                     </Button>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <Link href="/resume-intelligence">
-                        <Button variant="ghost" size="sm" className="w-full h-9 text-xs font-bold text-primary hover:bg-primary/10">
+                    <div className="flex flex-col gap-1.5">
+                      <Link href="/resume-intelligence" className="block">
+                        <Button variant="outline" size="sm" className="w-full h-auto py-2 px-3 rounded-xl text-xs font-bold border-orange-200 bg-orange-50/80 text-orange-800 hover:bg-orange-100 whitespace-normal text-center justify-center">
                           Check Resume →
                         </Button>
                       </Link>
-                      <Link href="/interview-ace">
-                        <Button variant="ghost" size="sm" className="w-full h-9 text-xs font-bold text-secondary hover:bg-muted">
+                      <Link href="/interview-ace" className="block">
+                        <Button variant="outline" size="sm" className="w-full h-auto py-2 px-3 rounded-xl text-xs font-bold border-slate-200 bg-white text-slate-800 hover:bg-slate-50 whitespace-normal text-center justify-center">
                           Mock Interview →
                         </Button>
                       </Link>

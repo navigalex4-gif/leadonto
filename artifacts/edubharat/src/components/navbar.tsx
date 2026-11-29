@@ -266,12 +266,12 @@ export function Navbar() {
             {!isB2BRoute && !user && (
               <Link
                 href={`/login?returnTo=${encodeURIComponent(location)}`}
-                className="leadonto-sign-in inline-flex min-h-9 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-bold text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
+                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
                 aria-label="Sign in"
                 title="Sign in"
               >
-                <LogIn className="h-3.5 w-3.5 text-[#17204d]" />
-                <span>Sign in</span>
+                <LogIn className="h-3.5 w-3.5 shrink-0 !text-[#17204d]" />
+                <span className="!text-[#17204d] whitespace-nowrap">Sign in</span>
               </Link>
             )}
             <button
