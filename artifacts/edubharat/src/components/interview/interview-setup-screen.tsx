@@ -78,23 +78,23 @@ export function InterviewSetupScreen({
       style={{ fontFamily: GURU_FONT }}
     >
       {/* ── HEADER ── */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-3 sm:px-6 py-2.5 shadow-xs backdrop-blur-sm">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-3 sm:px-6 py-2 shadow-xs backdrop-blur-sm">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <GuruHomeButton variant="pill" isDirty={false} />
-            <span className="text-xs sm:text-sm font-extrabold text-[#12163A]">
-              Interview Ace · सेटअप
+          <div className="flex items-center gap-2 min-w-0">
+            <GuruHomeButton variant="pill" isDirty={false} className="min-h-10 shrink-0" />
+            <span className="text-xs sm:text-sm font-extrabold text-[#12163A] truncate whitespace-nowrap">
+              Interview Ace<span className="hidden sm:inline"> · सेटअप</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenLanguageSheet}
-              className="min-h-[36px] px-3 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 flex items-center gap-1.5 shadow-2xs active:scale-95 transition-all"
+              className="min-h-10 px-3 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800 flex items-center gap-1.5 shadow-2xs active:scale-95 transition-all whitespace-nowrap"
               aria-label="भाषा चुनें · Language Preferences"
             >
-              <Globe className="h-3.5 w-3.5 text-orange-600" />
+              <Globe className="h-3.5 w-3.5 text-orange-600 shrink-0" />
               <span>{LANGUAGE_NATIVE_NAMES[helperLanguage] || helperLanguage}</span>
             </button>
           </div>
@@ -120,16 +120,16 @@ export function InterviewSetupScreen({
 
           {/* STEP 1: Select Job Role */}
           <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
                   1
                 </div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[#12163A]">
                   नौकरी चुनें · Select Job Role
                 </h3>
               </div>
-              <span className="text-xs text-slate-400 font-semibold">
+              <span className="text-xs text-slate-500 font-semibold truncate max-w-[160px]">
                 {selectedType ? currentRoleMeta.label.split("·")[0]?.trim() : "कोई एक चुनें"}
               </span>
             </div>
@@ -182,7 +182,7 @@ export function InterviewSetupScreen({
               <button
                 type="button"
                 onClick={() => setShowAllRoles((prev) => !prev)}
-                className="mt-3.5 inline-flex min-h-[40px] items-center gap-1 text-xs font-bold text-orange-700 hover:text-orange-800 hover:underline"
+                className="mt-3.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-orange-700 hover:bg-orange-50 hover:text-orange-800 hover:underline"
               >
                 <span>
                   {showAllRoles
@@ -281,9 +281,9 @@ export function InterviewSetupScreen({
 
           {/* STEP 3: Interviewer Selection */}
           <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between gap-2 mb-4">
               <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
                   3
                 </div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[#12163A]">
@@ -293,7 +293,7 @@ export function InterviewSetupScreen({
               <button
                 type="button"
                 onClick={() => setShowCoachPicker(true)}
-                className="text-xs font-bold text-orange-700 hover:underline"
+                className="inline-flex min-h-10 items-center rounded-lg px-2.5 text-xs font-bold text-orange-700 hover:bg-orange-50 hover:underline"
               >
                 बदलें · Change
               </button>
@@ -320,7 +320,7 @@ export function InterviewSetupScreen({
               <button
                 type="button"
                 onClick={() => setShowCoachPicker(true)}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 active:scale-95"
+                className="min-h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 active:scale-95 shrink-0"
               >
                 बदलें
               </button>
@@ -431,7 +431,8 @@ export function InterviewSetupScreen({
               <button
                 type="button"
                 onClick={() => setShowCoachPicker(false)}
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-slate-700"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Close"
               >
                 ✕
               </button>

@@ -2943,47 +2943,48 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
     <div className={`fixed inset-0 bg-slate-50 text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
 
       {/* ── Top HUD ──────────────────────────────────────────────────────── */}
-      <div className="shrink-0 flex items-center justify-between px-3 sm:px-4 py-2 bg-white border-b border-slate-200 shadow-sm z-10 gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="shrink-0 flex items-center justify-between px-2.5 sm:px-4 py-1.5 sm:py-2 bg-white border-b border-slate-200 shadow-sm z-10 gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           <GuruHomeButton
             variant="pill"
             isDirty={questions.length > 0}
+            className="shrink-0 min-h-10 px-2.5"
             onLeave={() => {
               endingRef.current = true;
               speech.stop();
               synth.stop();
             }}
           />
-          <span className="text-slate-800 text-xs sm:text-sm font-bold truncate">{displayCoachName}</span>
-          <span className="text-slate-500 text-xs truncate hidden sm:inline">· {typeMeta.icon} {typeMeta.label} · {experience}</span>
+          <span className="text-slate-800 text-xs sm:text-sm font-bold truncate min-w-0">{displayCoachName}</span>
+          <span className="text-slate-500 text-xs truncate hidden md:inline">· {typeMeta.icon} {typeMeta.label} · {experience}</span>
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowLangSheet(true)}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 min-h-[32px]"
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 min-h-10 shrink-0"
             aria-label="Choose helper language"
           >
             🌐 <span className="hidden sm:inline">{helperLanguage}</span>
           </button>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-900 border border-orange-200">
+          <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-900 border border-orange-200 shrink-0">
             ब्लॉक {Math.min(5, Math.floor(elapsedSeconds / interviewBlockSeconds(duration)) + 1)} / 5
           </span>
-          <div className="flex items-center gap-1.5 text-slate-700 text-sm font-bold shrink-0">
-            <Timer className="w-4 h-4 text-orange-400" />
+          <div className="flex items-center gap-1 text-slate-700 text-xs sm:text-sm font-bold shrink-0 whitespace-nowrap">
+            <Timer className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 shrink-0" />
             <span className={elapsedSeconds >= duration * 60 - 30 ? "text-red-500 font-extrabold" : ""}>
-              {formatTime(elapsedSeconds)} / {duration}:00
+              {formatTime(elapsedSeconds)}<span className="hidden sm:inline"> / {duration}:00</span>
             </span>
           </div>
-            <button
-              type="button"
-              onClick={() => void toggleLandscapeMode()}
-              className="ml-1 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
-              aria-label={landscapeMode ? "Switch to portrait view" : "Switch to landscape view"}
-            >
-              <RotateCw className="h-3 w-3" />
-              <span className="hidden sm:inline">{landscapeMode ? "Portrait" : "Landscape"}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => void toggleLandscapeMode()}
+            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 min-h-9 shrink-0"
+            aria-label={landscapeMode ? "Switch to portrait view" : "Switch to landscape view"}
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">{landscapeMode ? "Portrait" : "Landscape"}</span>
+          </button>
         </div>
       </div>
 
@@ -2994,29 +2995,30 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           style={{ width: `${Math.min(100, (elapsedSeconds / (duration * 60)) * 100)}%` }}
         />
       </div>
-      <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-1.5 text-[10px] sm:text-xs z-10">
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4 py-1 text-[11px] sm:text-xs z-10">
         <div className="flex items-center gap-1.5 min-w-0">
           <Target className="w-3.5 h-3.5 text-primary shrink-0" />
-          <span className="font-bold text-slate-700">Interview progress {interviewProgress}%</span>
+          <span className="sm:hidden inline-flex items-center px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 font-bold text-[10px]">
+            ब्लॉक {Math.min(5, Math.floor(elapsedSeconds / interviewBlockSeconds(duration)) + 1)}/5
+          </span>
+          <span className="font-bold text-slate-700 truncate">Progress {interviewProgress}%</span>
         </div>
-        <div className="flex items-center gap-1.5 text-emerald-700 shrink-0" aria-live="polite">
-          <Flame className="w-3.5 h-3.5" />
-          <span className="font-bold">Evidence momentum: {completedAnswerRewards}</span>
-          <span className="hidden sm:inline">completed · +{completedAnswerRewards * XP_VALUES.message} XP</span>
+        <div className="flex items-center gap-1 text-emerald-700 shrink-0" aria-live="polite">
+          <Flame className="w-3.5 h-3.5 shrink-0" />
+          <span className="font-bold">+{completedAnswerRewards * XP_VALUES.message} XP</span>
+          <span className="hidden sm:inline font-semibold text-slate-500">· {completedAnswerRewards} answered</span>
         </div>
       </div>
 
-      {/* ── Main video area — Meet-style stage: the candidate is the main
-          video and the interviewer stays visible in a picture-in-picture tile. ── */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-3 sm:px-4 pt-3 gap-2">
-        <div className="relative flex-1 min-h-[150px] rounded-2xl bg-gradient-to-br from-sky-50 via-white to-orange-50 border border-slate-200 shadow-md overflow-hidden">
+      {/* ── Main stage + current question ── */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-2.5 sm:px-4 pt-2 sm:pt-3 gap-2">
+        <div className="relative shrink-0 sm:flex-1 h-[156px] sm:min-h-[190px] rounded-2xl bg-gradient-to-br from-sky-50 via-white to-orange-50 border border-slate-200 shadow-sm overflow-hidden">
 
-           {/* Candidate camera — compact bottom-right picture-in-picture so
-               the centered interviewer remains the visual focus. */}
-           <div className={`absolute right-3 bottom-3 z-20 aspect-square rounded-xl bg-black border border-slate-300 shadow-xl overflow-hidden transition-[width,height] duration-200 ${
+           {/* Candidate camera — tidy bottom-right picture-in-picture */}
+           <div className={`absolute right-2 sm:right-3 bottom-2 sm:bottom-3 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-lg overflow-hidden transition-[width,height] duration-200 ${
              candidateVideoExpanded
-                ? "w-[32%] sm:w-[min(42vw,360px)]"
-                : "w-[28%] sm:w-40"
+                ? "w-[136px] h-[136px] sm:w-[min(42vw,360px)] sm:aspect-square sm:h-auto"
+                : "w-[106px] h-[106px] sm:w-40 sm:aspect-square sm:h-auto"
            }`}>
             {cameraOn ? (
               <video
@@ -3029,26 +3031,25 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 onLoadedMetadata={e => { (e.target as HTMLVideoElement).play().catch(() => {}); }}
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-400">
-                <VideoOff className="w-10 h-10 text-gray-500" />
-                <span className="text-sm text-slate-400">{cameraError ? "No camera" : "Camera off"}</span>
+              <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 px-1">
+                <VideoOff className="w-5 h-5 sm:w-8 sm:h-8 text-slate-400" />
+                <span className="text-[10px] sm:text-xs text-slate-400 leading-tight">{cameraError ? "No cam" : "Cam off"}</span>
               </div>
             )}
-            <div className="absolute bottom-3 left-3 text-xs font-bold text-white bg-black/55 rounded-full px-2.5 py-1">
+            <div className="absolute bottom-1.5 left-1.5 right-1.5 sm:right-auto max-w-[94px] sm:max-w-[136px] truncate text-[10px] sm:text-xs font-bold text-white bg-black/65 rounded-full px-2 py-0.5 text-center sm:text-left">
               {candidateDisplayName}
             </div>
             <button
-               className="absolute top-2 right-2 z-10"
+              type="button"
+              className="absolute top-1.5 right-1.5 z-10 inline-flex min-h-[26px] items-center bg-black/65 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full hover:bg-black/80 transition-colors"
               onClick={cameraOn ? stopWebcam : () => void startWebcam()}
               title={cameraOn ? "Turn off camera" : "Enable camera (optional)"}
             >
-              <span className="bg-black/55 text-white text-[10px] px-2 py-1 rounded-full hover:bg-black/75 transition-colors">
-                {cameraOn ? "📷 Off" : "📷 Enable"}
-              </span>
+              {cameraOn ? "Off" : "Cam"}
             </button>
              <button
                type="button"
-               className="absolute top-2 left-2 z-10 rounded-full bg-black/60 p-1.5 text-white hover:bg-black/80 transition-colors"
+               className="hidden sm:flex absolute top-2 left-2 z-10 rounded-full bg-black/60 p-1.5 text-white hover:bg-black/80 transition-colors"
                onClick={() => setCandidateVideoExpanded(value => !value)}
                title={candidateVideoExpanded ? "Minimize candidate video" : "Enlarge candidate video"}
                aria-label={candidateVideoExpanded ? "Minimize candidate video" : "Enlarge candidate video"}
@@ -3058,7 +3059,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer picture-in-picture */}
-           <div className="absolute left-3 top-3 bottom-3 right-[36%] sm:left-1/2 sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-white/95 border border-slate-200 shadow-xl flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
+           <div className="absolute left-2 sm:left-1/2 top-2 sm:top-3 bottom-2 sm:bottom-3 right-[118px] sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-white/95 border border-slate-200 shadow-md flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
              {(synth.isSpeaking || coachSpeaking) && (
                <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2 py-0.5 text-[9px] font-bold text-white shadow-xs animate-pulse">
@@ -3123,18 +3124,17 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
         </div>
 
-        {/* Current question — light card, reduced text size, scrolls internally
-            if a question is very long. */}
+        {/* Current question — readable card with wrapped actions and STAR method */}
         {currentQ && (
           <div className="shrink-0 pb-1">
-            <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2 max-w-2xl mx-auto text-center max-h-[18vh] overflow-y-auto shadow-sm">
+            <div className="bg-white border border-slate-200 rounded-2xl px-3.5 sm:px-4 py-2.5 max-w-2xl mx-auto text-center sm:max-h-[24vh] sm:overflow-y-auto shadow-sm">
               <div className="mb-1 flex flex-wrap items-center justify-center gap-1.5">
-                <p className="text-slate-500 text-[9px] font-bold uppercase tracking-widest">
+                <p className="text-slate-500 text-[10px] font-bold uppercase tracking-widest">
                   Question {currentIdx + 1} of {questions.length}
                 </p>
                 {isRecording && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                       answerSeconds < 45
                         ? "bg-amber-50 text-amber-700"
                         : answerSeconds <= 90
@@ -3143,37 +3143,39 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                     }`}
                     aria-label={`Answer time ${answerSeconds} seconds`}
                   >
-                    <span className={`h-1 w-1 rounded-full ${answerSeconds >= 45 && answerSeconds <= 90 ? "bg-green-500" : "bg-amber-500"} animate-pulse`} />
+                    <span className={`h-1.5 w-1.5 rounded-full ${answerSeconds >= 45 && answerSeconds <= 90 ? "bg-green-500" : "bg-amber-500"} animate-pulse`} />
                     {answerSeconds}s
                     {answerSeconds >= 45 && answerSeconds <= 90 && " · good pace"}
                     {answerSeconds > 90 && " · wrap up"}
                   </span>
                 )}
               </div>
-              <p className="text-slate-800 text-xs sm:text-sm font-semibold leading-snug">{currentQ.question}</p>
-              <div className="mt-1.5 flex items-center justify-center gap-3">
+              <p className="text-slate-900 text-sm sm:text-base font-bold leading-snug">{currentQ.question}</p>
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                 <button
-                  className="text-primary/70 hover:text-primary text-[11px] flex items-center gap-1"
+                  type="button"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full bg-slate-100 hover:bg-slate-200 px-3 py-1 text-xs font-semibold text-primary"
                   onClick={() => speakCoach(currentQ.question, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: coach.gender === "male" ? 0.88 : 1.08 })}
                 >
-                  <Volume2 className="w-3 h-3" /> Repeat
+                  <Volume2 className="w-3.5 h-3.5" /> Repeat
                 </button>
                 <button
                   type="button"
-                  className="text-blue-700 hover:text-blue-800 text-[11px] flex items-center gap-1 font-semibold"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full bg-blue-50 hover:bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700"
                   onClick={() => void handleTranslateQuestion(currentQ.question)}
                   disabled={translatingQuestion}
                   aria-expanded={Boolean(questionTranslation)}
                 >
-                  <Globe className="w-3 h-3" />
-                  {translatingQuestion ? "अनुवाद हो रहा है…" : questionTranslation ? "अनुवाद छुपाएं" : `${helperLanguage} में समझें`}
+                  <Globe className="w-3.5 h-3.5" />
+                  {translatingQuestion ? "अनुवाद…" : questionTranslation ? "अनुवाद छुपाएं" : `${helperLanguage} में समझें`}
                 </button>
                 <button
-                  className="text-amber-700 hover:text-amber-800 text-[11px] flex items-center gap-1 font-semibold"
+                  type="button"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full bg-amber-50 hover:bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800"
                   onClick={() => void openHint()}
                   aria-expanded={hintOpen}
                 >
-                  <Lightbulb className="w-3 h-3" /> Need a hint?
+                  <Lightbulb className="w-3.5 h-3.5" /> Hint
                 </button>
               </div>
 
@@ -3222,19 +3224,19 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 </div>
               )}
 
-              {/* STAR Answer Framework Guide Card (Canvas Board 11) */}
+              {/* STAR Answer Framework Guide Card */}
               <div className="mt-2.5 rounded-xl border border-blue-200/90 bg-blue-50/70 p-2 text-left">
-                <div className="flex items-center justify-between text-[11px] text-blue-950 font-bold gap-1">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-[11px] text-blue-950 font-bold gap-1.5">
                   <span className="text-[10px] font-extrabold text-blue-800 uppercase tracking-wider shrink-0">
                     STAR उत्तर विधि:
                   </span>
-                  <div className="flex items-center gap-1.5 overflow-x-auto text-[10px] sm:text-[11px] font-medium">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold">
                     <span>1 स्थिति (Situation)</span>
-                    <span className="text-blue-400">➔</span>
+                    <span className="hidden sm:inline text-blue-400">➔</span>
                     <span>2 काम (Task)</span>
-                    <span className="text-blue-400">➔</span>
+                    <span className="hidden sm:inline text-blue-400">➔</span>
                     <span>3 ऐक्शन (Action)</span>
-                    <span className="text-blue-400">➔</span>
+                    <span className="hidden sm:inline text-blue-400">➔</span>
                     <span>4 नतीजा (Result)</span>
                   </div>
                 </div>
@@ -3245,7 +3247,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
       </div>
 
       {/* ── Bottom answer + controls ─────────────────────────────────────── */}
-      <div className="shrink-0 bg-white border-t border-slate-200 px-4 pt-2 pb-2 space-y-2 shadow-[0_-4px_16px_rgba(15,23,42,0.05)]">
+      <div className="shrink-0 bg-white border-t border-slate-200 px-3 sm:px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] space-y-2 shadow-[0_-4px_16px_rgba(15,23,42,0.05)]">
         {/* Micro-feedback for the answer just given. Collapsible, and never
             blocks moving to the next question. */}
         {(feedbackLoading || microFeedback) && (
@@ -3359,12 +3361,12 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
            }}
         />
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           {/* Mic status & manual tap controls */}
            {isRecording ? (
              <>
                <div
-                 className={`flex h-9 min-w-28 items-center justify-center gap-1 overflow-hidden rounded-full border px-3 ${
+                 className={`flex h-11 min-w-28 items-center justify-center gap-1 overflow-hidden rounded-full border px-3 ${
                    speech.status === "processing"
                      ? "border-blue-300 bg-blue-50"
                      : speech.status === "warming"
@@ -3391,9 +3393,9 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                    type="button"
                    size="sm"
                    onClick={() => speech.finishCurrentSpeech()}
-                   className="min-h-[38px] rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-3.5 shrink-0"
+                   className="min-h-11 rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-3.5 shrink-0"
                  >
-                   बोल लिया · Done Speaking
+                   बोल लिया · Send
                  </Button>
                )}
              </>
@@ -3403,10 +3405,10 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                size="sm"
                onClick={toggleRecording}
                disabled={!speech.isSupported}
-               className="min-h-[38px] rounded-full bg-orange-600 hover:bg-orange-700 text-white px-4 text-xs font-bold shrink-0"
+               className="min-h-11 rounded-full bg-orange-600 hover:bg-orange-700 text-white px-3.5 text-xs font-bold shrink-0"
              >
                <Mic className="w-3.5 h-3.5 mr-1.5" />
-               {speech.isSupported ? "माइक चालू करें · Tap to Speak" : "No mic"}
+               {speech.isSupported ? "माइक चालू · Speak" : "No mic"}
              </Button>
            )}
            {speech.error && (
@@ -3417,20 +3419,20 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             size="sm"
             onClick={toggleRecording}
             disabled={!speech.isSupported}
-            className={`text-xs min-h-[38px] shrink-0 rounded-full font-bold ${
+            className={`text-xs min-h-11 shrink-0 rounded-full font-bold px-3 ${
               autoListenEnabled
                 ? "bg-green-100 text-green-900 hover:bg-green-200 border border-green-300"
                 : "text-slate-600 hover:text-slate-800 hover:bg-slate-100"
             }`}
           >
-            {autoListenEnabled ? "ऑटो माइक: ON · Auto Mic ON" : "ऑटो माइक: OFF · Auto Mic OFF"}
+            {autoListenEnabled ? "ऑटो माइक: ON" : "ऑटो माइक: OFF"}
           </Button>
 
            <Button
              variant="ghost"
              size="sm"
              onClick={cameraOn ? stopWebcam : () => void startWebcam()}
-             className="text-slate-600 hover:text-slate-800 hover:bg-slate-100 text-xs min-h-[38px] shrink-0"
+             className="hidden sm:inline-flex text-slate-600 hover:text-slate-800 hover:bg-slate-100 text-xs min-h-11 shrink-0"
              title={cameraOn ? "Turn camera off" : "Turn camera on"}
            >
              {cameraOn ? "Camera off" : "Camera on"}
@@ -3440,7 +3442,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             <Button
               variant="outline"
               size="sm"
-              className="text-amber-700 border-amber-300 hover:bg-amber-50 text-xs min-h-[38px] shrink-0"
+              className="text-amber-700 border-amber-300 hover:bg-amber-50 text-xs min-h-11 shrink-0"
               onClick={async () => {
                 const ok = await speech.prepareMicrophone();
                 if (!ok) {
@@ -3470,7 +3472,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           {/* Submit answer */}
           <Button
             size="sm"
-            className="font-bold bg-primary hover:bg-primary/90 shrink-0"
+            className="min-h-11 px-4 font-bold bg-[#EA580C] hover:bg-[#C2410C] text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:opacity-100 shrink-0 rounded-xl"
             disabled={!answer.trim() || isStreaming || coachSpeaking || coachThinking}
             onClick={submitAnswer}
           >
@@ -3482,7 +3484,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           {/* End call — red hang-up button */}
           <button
             onClick={endEarly}
-            className="w-10 h-10 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 flex items-center justify-center shadow-lg shadow-red-900/20 transition-all shrink-0"
+            className="w-11 h-11 rounded-full bg-red-600 hover:bg-red-700 active:scale-95 flex items-center justify-center shadow-lg shadow-red-900/20 transition-all shrink-0"
             title="End Interview"
           >
             <PhoneOff className="w-4 h-4 text-white" />

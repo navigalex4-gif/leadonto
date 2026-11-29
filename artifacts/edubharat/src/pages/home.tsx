@@ -178,7 +178,7 @@ function PrimaryLink({
     <Link
       href={withAcquisition(href)}
       onClick={onClick}
-      className={`inline-flex min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-[#F97316] px-6 sm:px-7 text-sm sm:text-base font-extrabold text-white shadow-lg shadow-orange-500/25 transition-all hover:-translate-y-0.5 hover:bg-[#EA580C] hover:shadow-orange-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] focus-visible:ring-offset-2 ${className}`}
+      className={`inline-flex min-h-12 sm:min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-[#F97316] px-6 sm:px-7 text-sm sm:text-base font-extrabold text-white shadow-lg shadow-orange-500/25 transition-all hover:-translate-y-0.5 hover:bg-[#EA580C] hover:shadow-orange-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] focus-visible:ring-offset-2 ${className}`}
     >
       {children}
     </Link>
@@ -200,7 +200,7 @@ function SecondaryLink({
     <Link
       href={withAcquisition(href)}
       onClick={onClick}
-      className={`inline-flex min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl border-2 border-indigo-200 bg-white/95 px-6 text-sm sm:text-base font-extrabold text-indigo-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${className}`}
+      className={`inline-flex min-h-12 sm:min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl border-2 border-indigo-200 bg-white/95 px-6 text-sm sm:text-base font-extrabold text-indigo-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${className}`}
     >
       {children}
     </Link>
@@ -279,33 +279,33 @@ export default function Home() {
       <div className="home-shell min-w-0 overflow-hidden bg-[#FFFDF9]">
         
         {/* HERO */}
-        <section className="home-hero relative isolate overflow-hidden pb-10 pt-4 sm:pb-16 sm:pt-10 lg:pb-20 lg:pt-12" aria-labelledby="hero-title">
+        <section className="home-hero relative isolate overflow-hidden pb-8 pt-3 sm:pb-16 sm:pt-10 lg:pb-20 lg:pt-12" aria-labelledby="hero-title">
           <div className="pointer-events-none absolute -right-20 -top-32 -z-10 h-[34rem] w-[34rem] rounded-full bg-orange-500/25 blur-3xl" />
           <div className="pointer-events-none absolute -left-32 top-8 -z-10 h-[30rem] w-[30rem] rounded-full bg-violet-500/20 blur-3xl" />
           
-          <div className="container mx-auto grid max-w-7xl items-center gap-16 px-5 sm:px-8 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="container mx-auto grid max-w-7xl items-center gap-12 lg:gap-16 px-4 sm:px-8 lg:grid-cols-[1.1fr_0.9fr]">
             <div className="home-reveal max-w-2xl">
-              <p className="mb-6 inline-flex rounded-full bg-white/10 px-4 py-2 text-[10px] font-extrabold uppercase tracking-widest text-orange-200 ring-1 ring-inset ring-white/20 backdrop-blur">
+              <p className="mb-3 sm:mb-6 inline-flex rounded-full bg-white/10 px-3 sm:px-4 py-1.5 sm:py-2 text-[10px] font-extrabold uppercase tracking-widest text-orange-200 ring-1 ring-inset ring-white/20 backdrop-blur">
                 {heroEyebrow}
               </p>
               <h1
                 id="hero-title"
-                className="text-[clamp(2.35rem,5vw,3.75rem)] font-extrabold leading-[1.03] tracking-[-0.04em] text-white"
+                className="text-[clamp(1.85rem,5vw,3.75rem)] font-extrabold leading-[1.08] sm:leading-[1.03] tracking-[-0.03em] sm:tracking-[-0.04em] text-white"
               >
                 {heroTitle}
               </h1>
-              <p className="mt-6 max-w-xl text-lg leading-relaxed text-white/80">
+              <p className="mt-3 sm:mt-6 max-w-xl text-sm sm:text-lg leading-relaxed text-white/80">
                 {heroSubtitle}
               </p>
 
-              <ul className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-3 text-xs font-bold text-white/90 sm:text-sm">
-                <li className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2"><Check className="h-4 w-4 text-emerald-300" /> 15 minutes free</li>
-                <li className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2"><Check className="h-4 w-4 text-emerald-300" /> No signup</li>
-                <li className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2"><Check className="h-4 w-4 text-emerald-300" /> No card</li>
-                <li className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2"><Zap className="h-4 w-4 text-emerald-300" /> Works on 3G</li>
+              <ul className="mt-4 sm:mt-8 flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] sm:text-sm font-bold text-white/90">
+                <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 sm:px-3 py-1 sm:py-2"><Check className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300" /> 15 minutes free</li>
+                <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 sm:px-3 py-1 sm:py-2"><Check className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300" /> No signup</li>
+                <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 sm:px-3 py-1 sm:py-2"><Check className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300" /> No card</li>
+                <li className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 sm:px-3 py-1 sm:py-2"><Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300" /> Works on 3G</li>
               </ul>
 
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <div className="mt-5 sm:mt-8 flex flex-col gap-2.5 sm:gap-3 sm:flex-row sm:flex-wrap">
                 <PrimaryLink
                   href="/english-guru/app"
                   onClick={() => {

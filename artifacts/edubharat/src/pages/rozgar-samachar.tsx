@@ -341,7 +341,7 @@ function JobCard({
       {/* Actions */}
       <div className="flex items-center gap-2 px-4 pb-4">
         <a href={item.link} target="_blank" rel="noreferrer" className="flex-1">
-          <Button variant="default" size="sm" className="w-full text-xs font-semibold h-9 rounded-lg">
+          <Button variant="default" size="sm" className="w-full text-xs font-semibold min-h-11 rounded-lg">
             <ExternalLink className="w-3.5 h-3.5 mr-1.5" />Apply / View
           </Button>
         </a>
@@ -1148,7 +1148,7 @@ function RozgarSamacharContent() {
   const filterSheet = (
     <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
       <SheetTrigger asChild>
-        <Button variant="outline" size="sm" className="lg:hidden rounded-full font-semibold">
+        <Button variant="outline" size="sm" className="lg:hidden w-full sm:w-auto min-h-10 px-3.5 rounded-full font-semibold">
           <SlidersHorizontal className="w-4 h-4 mr-1.5" />
           Filters
           {activeCount > 0 && (
@@ -1273,39 +1273,43 @@ function RozgarSamacharContent() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {hasValidProfile && <Badge variant="outline" className="text-xs rounded-full px-3 py-1">Profile ready</Badge>}
-            <Button variant="ghost" size="sm" className="h-8 text-xs px-3 rounded-full" onClick={() => setShowProfile(!showProfile)}>
-              <Settings className="w-3 h-3 mr-1" />Profile
+            <Button variant="outline" size="sm" className="min-h-10 text-xs px-3 rounded-full" onClick={() => setShowProfile(!showProfile)}>
+              <Settings className="w-3.5 h-3.5 mr-1" />Profile
             </Button>
           </div>
         </div>
         <MobilePrimaryCTA label="Browse Jobs Now" onClick={() => document.querySelector<HTMLElement>(".rozgar-theme .grid.flex-1")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
 
-        {/* ── Reference-style compact filter row ── */}
-        <div className="-mx-4 flex items-center gap-2 overflow-x-auto border-b bg-white/95 px-4 py-2">
-          <span className="max-w-[96px] shrink-0 truncate text-xs font-semibold text-secondary">{profile.name}</span>
-          <span className="shrink-0 text-muted-foreground/40">•</span>
-          <div className="relative shrink-0">
-            <MapPin className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+        {/* ── Responsive filter grid (2-col on mobile without horizontal scroll -> inline wrap on tablet/desktop) ── */}
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 rounded-2xl border bg-white/95 p-2.5 sm:px-3 sm:py-2 shadow-2xs">
+          {profile.name?.trim() && (
+            <div className="col-span-2 sm:col-span-1 flex items-center gap-1.5 sm:max-w-[120px]">
+              <span className="truncate text-xs font-semibold text-secondary">{profile.name.trim()}</span>
+              <span className="hidden sm:inline text-muted-foreground/40">•</span>
+            </div>
+          )}
+          <div className="relative col-span-2 sm:col-span-1 sm:w-[132px]">
+            <MapPin className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={filters.city}
               onChange={e => updateFilters({ city: e.target.value })}
               placeholder="City"
-              className="h-8 w-[112px] rounded-full pl-7 text-xs"
+              className="h-10 w-full rounded-full pl-8 text-xs"
             />
           </div>
           <Select value={filters.workMode} onValueChange={v => updateFilters({ workMode: v as FilterState["workMode"] })}>
-            <SelectTrigger className="h-8 w-[78px] shrink-0 rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-10 w-full sm:w-[104px] rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>{WORK_MODES.map(mode => <SelectItem key={mode.value} value={mode.value}>{mode.label}</SelectItem>)}</SelectContent>
           </Select>
           <Select value={filters.sector} onValueChange={v => updateFilters({ sector: v as FilterState["sector"] })}>
-            <SelectTrigger className="h-8 w-[88px] shrink-0 rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-10 w-full sm:w-[112px] rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>{SECTORS.map(sector => <SelectItem key={sector.value} value={sector.value}>{sector.label}</SelectItem>)}</SelectContent>
           </Select>
           <Select value={filters.experience} onValueChange={v => updateFilters({ experience: v as FilterState["experience"] })}>
-            <SelectTrigger className="h-8 w-[88px] shrink-0 rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-10 w-full sm:w-[112px] rounded-full px-3 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>{EXPERIENCES.map(experience => <SelectItem key={experience.value} value={experience.value}>{experience.label}</SelectItem>)}</SelectContent>
           </Select>
-          <div className="ml-auto shrink-0">{filterSheet}</div>
+          <div className="flex justify-end sm:ml-auto shrink-0">{filterSheet}</div>
         </div>
 
         <div className="grid flex-1 min-h-0 gap-4 lg:grid-cols-[210px_1fr]">
@@ -1404,19 +1408,19 @@ function RozgarSamacharContent() {
                   <div className="space-y-2">
                     <Button
                       variant="outline"
-                      className="w-full h-auto py-2 px-3 rounded-xl font-semibold whitespace-normal text-center leading-snug text-xs"
+                      className="w-full min-h-10 py-2 px-3 rounded-xl font-semibold whitespace-normal text-center leading-snug text-xs"
                       onClick={() => setShowProfile(true)}
                     >
                       Refine profile for better results
                     </Button>
-                    <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-col gap-2">
                       <Link href="/resume-intelligence" className="block">
-                        <Button variant="outline" size="sm" className="w-full h-auto py-2 px-3 rounded-xl text-xs font-bold border-orange-200 bg-orange-50/80 text-orange-800 hover:bg-orange-100 whitespace-normal text-center justify-center">
+                        <Button variant="outline" size="sm" className="w-full min-h-10 py-2 px-3 rounded-xl text-xs font-bold border-orange-200 bg-orange-50/80 text-orange-800 hover:bg-orange-100 whitespace-normal text-center justify-center">
                           Check Resume →
                         </Button>
                       </Link>
                       <Link href="/interview-ace" className="block">
-                        <Button variant="outline" size="sm" className="w-full h-auto py-2 px-3 rounded-xl text-xs font-bold border-slate-200 bg-white text-slate-800 hover:bg-slate-50 whitespace-normal text-center justify-center">
+                        <Button variant="outline" size="sm" className="w-full min-h-10 py-2 px-3 rounded-xl text-xs font-bold border-slate-200 bg-white text-slate-800 hover:bg-slate-50 whitespace-normal text-center justify-center">
                           Mock Interview →
                         </Button>
                       </Link>
@@ -1449,8 +1453,8 @@ function RozgarSamacharContent() {
 
           {/* ── Right feed ── */}
           <section className="flex min-h-0 flex-col rounded-2xl border shadow-sm overflow-hidden bg-card">
-            {/* Tab bar */}
-            <div className="flex items-center gap-1 px-4 pt-4 border-b overflow-x-auto">
+            {/* Tab bar (clean 3-col fit on mobile -> flex on tablet/desktop, zero overflow) */}
+            <div className="grid grid-cols-3 sm:flex sm:items-center gap-1 px-2 sm:px-4 pt-2 sm:pt-3 border-b bg-slate-50/40">
               {[
                 { id: "jobs", label: "Jobs Feed", icon: Search },
                 { id: "feed", label: "Career Feed", icon: Newspaper },
@@ -1459,14 +1463,14 @@ function RozgarSamacharContent() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                  className={`px-4 py-2 text-sm font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                    activeTab === tab.id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-secondary"
+                  className={`min-h-11 px-2 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-lg border-b-2 transition-colors flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 whitespace-nowrap ${
+                    activeTab === tab.id ? "border-primary text-primary bg-white sm:bg-transparent" : "border-transparent text-muted-foreground hover:text-secondary"
                   }`}
                 >
-                  <tab.icon className="w-3.5 h-3.5" />
-                  {tab.label}
+                  <tab.icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tab.label}</span>
                   {tab.id === "saved" && savedCount > 0 && (
-                    <span className="bg-primary text-primary-foreground text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
+                    <span className="bg-primary text-primary-foreground text-[10px] font-bold rounded-full w-4 h-4 shrink-0 flex items-center justify-center">
                       {savedCount > 9 ? "9+" : savedCount}
                     </span>
                   )}

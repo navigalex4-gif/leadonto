@@ -105,7 +105,7 @@ export function OverviewTab() {
             Today's goal: complete one focused session to keep your streak alive.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => navigate("/english-guru")}>
+        <Button variant="outline" size="sm" className="min-h-10 px-3" onClick={() => navigate("/english-guru")}>
           <Calendar className="w-3.5 h-3.5 mr-1.5" />Today's Session
         </Button>
       </div>
@@ -127,13 +127,17 @@ export function OverviewTab() {
             <Badge variant="secondary" className="ml-auto text-xs font-normal">{averageSkill}% average</Badge>
           </CardTitle>
         </CardHeader>
-        <CardContent className="px-5 pb-5">
+        <CardContent className="px-3 sm:px-5 pb-5">
           <div className="flex flex-col sm:flex-row items-center gap-6">
-            <div className="w-full sm:w-72 h-72">
+            <div className="w-full sm:w-80 h-64 sm:h-72 overflow-visible">
               <ResponsiveContainer width="100%" height="100%">
-                <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
+                <RadarChart cx="50%" cy="50%" outerRadius="56%" margin={{ top: 14, right: 34, bottom: 14, left: 34 }} data={radarData}>
                   <PolarGrid />
-                  <PolarAngleAxis dataKey="subject" tick={{ fontSize: 10 }} />
+                  <PolarAngleAxis
+                    dataKey="subject"
+                    tick={{ fontSize: 10, fill: "#334155", fontWeight: 600 }}
+                    tickFormatter={(v: string) => (v === "Interview Readiness" ? "Interview" : v)}
+                  />
                   <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
                   <Radar name="You" dataKey="A" stroke="#f97316" fill="#f97316" fillOpacity={0.25} />
                 </RadarChart>

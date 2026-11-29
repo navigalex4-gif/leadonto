@@ -2294,50 +2294,71 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }
 
   return (
-    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-20 md:pb-8 ${embedded ? "" : "max-w-6xl"}`}>
-      {/* ── CLEAN SINGLE TOP BAR (Home, Teacher, Helper Language, Level, Free Minutes) ── */}
-      <div className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2.5 sm:px-3 py-1.5 shadow-xs backdrop-blur-sm">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <GuruHomeButton
-            variant="pill"
-            isDirty={convHistory.length > 0 || liveChat}
-            onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
-            className="min-h-[38px] px-2.5"
-          />
-          <button
-            type="button"
-            onClick={() => setShowTutorPicker(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50/70 hover:bg-orange-100 px-2.5 py-1 text-xs font-bold text-slate-900 min-h-[38px] transition-colors"
-            title="शिक्षक बदलें · Choose AI Teacher"
-          >
-            <img src={tutor.imageSrc} alt={tutor.name} className="w-6 h-6 rounded-full object-cover object-top border border-orange-300" />
-            <span className="truncate max-w-[90px] sm:max-w-none">{tutor.name}</span>
-            <span className="text-[10px] text-orange-700 font-semibold hidden sm:inline">· बदलें</span>
-          </button>
+    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 md:pb-8 ${embedded ? "" : "max-w-6xl"}`}>
+      {/* ── CLEAN RESPONSIVE TOP BAR (Mobile 2-row compact, Tablet & Desktop single row) ── */}
+      <div className="sticky top-0 z-30 mb-2 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 rounded-2xl border border-slate-200/90 bg-white/95 px-2.5 sm:px-3 py-1.5 shadow-xs backdrop-blur-sm">
+        <div className="flex items-center justify-between md:justify-start gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <GuruHomeButton
+              variant="pill"
+              isDirty={convHistory.length > 0 || liveChat}
+              onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
+              className="min-h-10 px-2.5 shrink-0"
+            />
+            <button
+              type="button"
+              onClick={() => setShowTutorPicker(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50/70 hover:bg-orange-100 px-2.5 py-1 text-xs font-bold text-slate-900 min-h-10 transition-colors min-w-0"
+              title="शिक्षक बदलें · Choose AI Teacher"
+            >
+              <img src={tutor.imageSrc} alt={tutor.name} className="w-6 h-6 rounded-full object-cover object-top border border-orange-300 shrink-0" />
+              <span className="truncate max-w-[88px] sm:max-w-[130px]">{tutor.name}</span>
+              <span className="text-[10px] text-orange-700 font-semibold hidden lg:inline shrink-0">· बदलें</span>
+            </button>
+          </div>
+
+          <div className="md:hidden shrink-0">
+            <Select value={uiLang} onValueChange={handleLanguageSelect}>
+              <SelectTrigger className="h-10 text-xs w-[104px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
+                <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
+                <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
+                <SelectItem value="English">🇬🇧 English</SelectItem>
+                {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
+                  <SelectItem key={l} value={l}>{l}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <Select value={uiLang} onValueChange={handleLanguageSelect}>
-            <SelectTrigger className="h-9 text-xs w-[108px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
-              <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
-              <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
-              <SelectItem value="English">🇬🇧 English</SelectItem>
-              {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
-                <SelectItem key={l} value={l}>{l}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <div className="flex items-center justify-between md:justify-end gap-1.5 flex-wrap md:flex-nowrap border-t border-slate-100 pt-1.5 md:border-t-0 md:pt-0">
+          <div className="hidden md:block shrink-0">
+            <Select value={uiLang} onValueChange={handleLanguageSelect}>
+              <SelectTrigger className="h-10 text-xs w-[100px] lg:w-[108px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
+                <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
+                <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
+                <SelectItem value="English">🇬🇧 English</SelectItem>
+                {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
+                  <SelectItem key={l} value={l}>{l}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
 
           <Select value={level} onValueChange={(v) => {
             if (v === level) return;
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="h-9 text-xs w-[96px] rounded-full border-dashed font-medium hidden sm:flex" aria-label="English level">
+            <SelectTrigger className="h-10 text-xs w-[94px] sm:w-[98px] rounded-full border-dashed font-medium shrink-0" aria-label="English level">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2350,21 +2371,21 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             variant="outline"
             size="sm"
             onClick={startLevelCheck}
-            className="h-9 rounded-full px-2.5 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50 hidden md:inline-flex"
+            className="h-10 rounded-full px-2.5 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50 shrink-0"
             title="3-question quick English level check"
           >
             Level Check
           </Button>
 
           {user ? (
-            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-[36px]">
+            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-10 shrink-0 whitespace-nowrap">
               <span>{balance ?? "…"} cr</span>
             </Link>
           ) : (
-            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold min-h-[36px] ${
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold min-h-10 shrink-0 whitespace-nowrap ${
               guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-green-50 border-green-200 text-green-800"
             }`}>
-              {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)} min free left` : "Trial ended"}
+              {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
             </span>
           )}
 
@@ -2374,9 +2395,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               variant="ghost"
               size="sm"
               onClick={() => setShowSessionSummary(true)}
-              className="h-9 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              className="h-10 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
             >
-              सत्र सारांश · Summary
+              Summary
             </Button>
           )}
         </div>
@@ -2553,23 +2574,40 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     </div>
                   </div>
                 ) : (
-                  /* Standard Mode: Teacher Avatar + Big Top Mic + Auto Mic ON/OFF + Input + Live Call Toggle */
+                  /* Standard Mode: Prominent Teacher Strip (mobile/tablet) + Crisp Responsive Mic Controls */
                   <div className="flex flex-col gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="lg:hidden flex items-center justify-between gap-2.5 pb-2 border-b border-orange-100">
                       <button
                         type="button"
                         onClick={() => setShowTutorPicker(true)}
-                        className="lg:hidden relative h-11 w-11 shrink-0 rounded-full overflow-hidden border-2 border-orange-300 shadow-2xs"
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl py-0.5 active:scale-[0.99] transition-transform"
                         title="शिक्षक बदलें · Change Teacher"
                       >
-                        <img src={tutor.imageSrc} alt={tutor.name} className="h-full w-full object-cover object-top" />
+                        <img
+                          src={tutor.imageSrc}
+                          alt={tutor.name}
+                          className="h-12 w-12 shrink-0 rounded-full object-cover object-top border-2 border-orange-300 shadow-2xs"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-slate-900 truncate">{tutor.name}</p>
+                          <p className="text-[11px] font-medium text-slate-500 truncate">{tutor.role}</p>
+                        </div>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowTutorPicker(true)}
+                        className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-800 hover:bg-orange-100 active:scale-95 transition-all"
+                      >
+                        बदलें · Teacher
+                      </button>
+                    </div>
 
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                       <Button
                         type="button"
                         onClick={handleTopMicClick}
                         disabled={!speech.isSupported}
-                        className={`font-extrabold text-sm h-11 px-4 sm:px-5 rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2 flex-1 sm:flex-none justify-center ${
+                        className={`font-extrabold text-sm h-12 sm:h-11 px-3 sm:px-4 rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2 w-full sm:flex-1 min-w-0 justify-center ${
                           speech.isListening
                             ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
                             : "bg-orange-600 hover:bg-orange-700 text-white"
@@ -2577,45 +2615,48 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       >
                         {speech.isListening ? (
                           <>
-                            <span className="relative flex h-3 w-3">
+                            <span className="relative flex h-3 w-3 shrink-0">
                               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
                               <span className="relative inline-flex rounded-full h-3 w-3 bg-white" />
                             </span>
-                            <span>🔴 बोल लिया · Tap to Send</span>
+                            <span className="truncate">🔴 बोल लिया · Tap to Send</span>
                           </>
                         ) : (
                           <>
-                            <Mic className="h-5 w-5" />
-                            <span>माइक दबाकर बोलें · Tap to Speak</span>
+                            <Mic className="h-5 w-5 shrink-0" />
+                            <span className="sm:hidden truncate">माइक चालू · Tap to Speak</span>
+                            <span className="hidden sm:inline truncate">माइक दबाकर बोलें · Tap to Speak</span>
                           </>
                         )}
                       </Button>
 
-                      <button
-                        type="button"
-                        onClick={toggleAutoMic}
-                        disabled={!speech.isSupported}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 h-11 text-xs font-bold transition-colors sm:ml-auto ${
-                          autoMic
-                            ? "border-green-300 bg-green-100 text-green-900 hover:bg-green-200"
-                            : "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
-                        }`}
-                        title="Toggle automatic mic on/off between AI replies"
-                      >
-                        <span className={`h-2 w-2 rounded-full ${autoMic ? "bg-green-600 animate-pulse" : "bg-slate-400"}`} />
-                        <span>{autoMic ? "ऑटो माइक: ON · Auto Mic ON" : "ऑटो माइक: OFF · Auto Mic OFF"}</span>
-                      </button>
+                      <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={toggleAutoMic}
+                          disabled={!speech.isSupported}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 h-11 text-xs font-bold transition-colors w-full sm:w-auto whitespace-nowrap ${
+                            autoMic
+                              ? "border-green-300 bg-green-100 text-green-900 hover:bg-green-200"
+                              : "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                          title="Toggle automatic mic on/off between AI replies"
+                        >
+                          <span className={`h-2 w-2 rounded-full shrink-0 ${autoMic ? "bg-green-600 animate-pulse" : "bg-slate-400"}`} />
+                          <span>{autoMic ? "ऑटो माइक: ON" : "ऑटो माइक: OFF"}</span>
+                        </button>
 
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={toggleLiveChat}
-                        disabled={!speech.isSupported}
-                        className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs"
-                      >
-                        <Radio className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
-                        <span>Live Call</span>
-                      </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={toggleLiveChat}
+                          disabled={!speech.isSupported}
+                          className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs w-full sm:w-auto whitespace-nowrap"
+                        >
+                          <Radio className="w-3.5 h-3.5 mr-1.5 animate-pulse shrink-0" />
+                          <span>Live Call</span>
+                        </Button>
+                      </div>
                     </div>
 
                     {/* Visual voice state & Teacher is thinking indicator */}
@@ -2675,15 +2716,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       </Button>
                     </div>
 
-                    <p className="text-[11px] text-slate-500">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                       {user ? (
-                        <>Uses <span className="font-semibold text-slate-700">1 credit per 12 min</span> · Balance: <span className="font-semibold text-slate-700">{balance ?? "…"}</span> · <Link href="/buy-credits" className="text-orange-600 font-semibold hover:underline">Top up</Link></>
+                        <><span>Uses <strong className="text-slate-700">1 credit / 12 min</strong> · Balance: <strong className="text-slate-700">{balance ?? "…"}</strong></span> <Link href="/buy-credits" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Top up</Link></>
                       ) : guestLiveLeft > 0 ? (
-                        <><span className="font-semibold text-green-700">{Math.ceil(guestLiveLeft / 60)} min free left</span> · <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="text-orange-600 font-semibold hover:underline">Sign in free to save progress</Link></>
+                        <><span className="font-semibold text-green-700">{Math.ceil(guestLiveLeft / 60)} min free left</span> <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Sign in free to save progress</Link></>
                       ) : (
-                        <>Free trial used up · <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="text-orange-600 font-semibold hover:underline">Create free account (20 credits)</Link></>
+                        <><span>Free trial used up</span> <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Create free account (20 cr)</Link></>
                       )}
-                    </p>
+                    </div>
                   </div>
                 )}
 
@@ -2706,7 +2747,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           }
                         }
                       })}
-                      className="h-8 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
+                      className="min-h-10 px-3 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
                     >
                       Retry Mic
                     </Button>
@@ -2784,8 +2825,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   const latestMsg = convHistory[latestIdx]!;
                   return (
                     <div className="rounded-2xl border-2 border-orange-200/90 bg-orange-50/40 p-3 sm:p-3.5 shadow-xs">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-800">
                           ⭐ ताज़ा सवाल · Latest Question ({tutor.name})
                         </span>
                         {latestMsg.role === "ai" && (
@@ -2889,15 +2930,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               {convHistory.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                   <span className="text-xs font-semibold text-muted-foreground mr-1">Save chat:</span>
-                  <Button variant="outline" size="sm" className="text-xs h-8 rounded-lg"
+                  <Button variant="outline" size="sm" className="text-xs min-h-10 px-3 rounded-lg"
                     onClick={() => exportConversationPdf(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
                     <FileDown className="w-3.5 h-3.5 mr-1.5" />PDF
                   </Button>
-                  <Button variant="outline" size="sm" className="text-xs h-8 rounded-lg"
+                  <Button variant="outline" size="sm" className="text-xs min-h-10 px-3 rounded-lg"
                     onClick={() => exportConversationWord(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
                     <FileText className="w-3.5 h-3.5 mr-1.5" />Word
                   </Button>
-                  <Button variant="ghost" size="sm" className="ml-auto h-8 text-xs text-slate-500 hover:text-slate-800"
+                  <Button variant="ghost" size="sm" className="ml-auto min-h-10 px-3 text-xs text-slate-600 hover:text-slate-900"
                     onClick={() => {
                       setConvHistory([]);
                       lastSubstantiveTutorQuestionRef.current = "";
@@ -2920,7 +2961,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           </Card>
           </section>
 
-          {!embedded && (
+          {!embedded && liveChat && (
             <div className="mt-2">
               <VoiceControlBar
                 state={

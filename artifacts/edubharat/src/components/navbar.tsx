@@ -32,10 +32,10 @@ import { Button } from "@/components/ui/button";
 
 /** Main learner-facing tabs kept uncluttered in desktop navbar; full product suite lives in Footer & mobile drawer. */
 const NAV_TABS = [
-  { href: "/english-guru/app", label: "Speak English", icon: Mic },
-  { href: "/interview-ace", label: "Interview Practice", icon: MessageCircle },
-  { href: "/rozgar-samachar", label: "Jobs", icon: Newspaper },
-  { href: "/progress", label: "My Progress", icon: BarChart2 },
+  { href: "/english-guru/app", label: "Speak English", shortLabel: "Speak", icon: Mic },
+  { href: "/interview-ace", label: "Interview Practice", shortLabel: "Interview", icon: MessageCircle },
+  { href: "/rozgar-samachar", label: "Jobs", shortLabel: "Jobs", icon: Newspaper },
+  { href: "/progress", label: "My Progress", shortLabel: "Progress", icon: BarChart2 },
 ] as const;
 
 const PRODUCT_LINKS = [
@@ -140,19 +140,19 @@ export function Navbar() {
   return (
     <>
       <nav className="leadonto-navbar w-full max-w-full border-b sticky top-0 z-50 overflow-visible bg-white text-[#17204d]">
-        <div className="container relative mx-auto flex w-full min-w-0 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-4 h-11 md:h-10 overflow-visible">
+        <div className="container relative mx-auto flex w-full min-w-0 max-w-6xl items-center gap-1.5 px-3 sm:gap-2.5 sm:px-4 h-12 md:h-13 overflow-visible">
           {/* Logo */}
           <Link
             href="/"
-            className="font-display font-extrabold text-base sm:text-lg text-primary tracking-tight shrink-0"
+            className="font-display inline-flex min-h-10 items-center font-extrabold text-base sm:text-lg text-primary tracking-tight shrink-0"
           >
             Lead Onto
           </Link>
 
-          {/* Clean beginner-friendly desktop navigation */}
+          {/* Clean beginner-friendly tablet & desktop navigation */}
           {!isB2BRoute && (
-            <div className="hidden md:flex items-center gap-1 ml-3">
-              {NAV_TABS.map(({ href, label, icon: Icon }) => {
+            <div className="hidden md:flex items-center gap-0.5 lg:gap-1 ml-1 lg:ml-3 min-w-0">
+              {NAV_TABS.map(({ href, label, shortLabel, icon: Icon }) => {
                 const active =
                   href === "/english-guru/app"
                     ? pathOnly.startsWith("/english-guru")
@@ -161,14 +161,15 @@ export function Navbar() {
                   <Link
                     key={href}
                     href={linkFor(href)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-2 lg:px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                       active
                         ? "bg-primary/10 text-primary"
                         : "text-secondary/85 hover:bg-muted/60 hover:text-secondary"
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
-                    {label}
+                    <span className="lg:hidden">{shortLabel}</span>
+                    <span className="hidden lg:inline">{label}</span>
                   </Link>
                 );
               })}
@@ -178,14 +179,14 @@ export function Navbar() {
           {/* Spacer */}
           <div className="flex-1" />
 
-          {/* Right actions (desktop) */}
+          {/* Right actions (tablet & desktop) */}
           {!isB2BRoute && (
-            <div className="hidden md:flex items-center gap-2 shrink-0">
+            <div className="hidden md:flex items-center gap-1.5 lg:gap-2 shrink-0">
               {user?.isAdmin && (
                 <Link
                   href="/admin"
                   title="Admin Panel"
-                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 hover:bg-violet-100 whitespace-nowrap"
+                  className="inline-flex min-h-10 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 hover:bg-violet-100 whitespace-nowrap"
                 >
                   <Shield className="h-3 w-3" />
                   Admin
@@ -196,7 +197,7 @@ export function Navbar() {
                 <Link
                   href="/buy-credits"
                   title="Your credits"
-                  className="leadonto-credit inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 hover:bg-amber-100 whitespace-nowrap"
+                  className="leadonto-credit inline-flex min-h-10 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 hover:bg-amber-100 whitespace-nowrap"
                 >
                   <Coins className="h-3.5 w-3.5" />
                   {balance ?? "…"}
@@ -205,14 +206,14 @@ export function Navbar() {
 
               <Link
                 href="/english-guru/app"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-[#C2410C] whitespace-nowrap"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#F97316] px-3 lg:px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-[#C2410C] whitespace-nowrap"
               >
                 Start Free
               </Link>
 
               {user ? (
                 <div className="flex items-center gap-1.5">
-                  <Link href="/profile" className="flex items-center gap-1.5 transition-opacity hover:opacity-80">
+                  <Link href="/profile" className="flex min-h-10 items-center gap-1.5 transition-opacity hover:opacity-80">
                     {user.picture ? (
                       <img
                         src={user.picture}
@@ -226,23 +227,23 @@ export function Navbar() {
                         <User className="h-3 w-3 text-primary" />
                       </div>
                     )}
-                    <span className="max-w-[90px] truncate text-xs font-semibold text-secondary">
+                    <span className="hidden lg:inline max-w-[90px] truncate text-xs font-semibold text-secondary">
                       {user.name ?? user.email}
                     </span>
                   </Link>
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs font-semibold text-muted-foreground hover:text-destructive whitespace-nowrap"
+                    className="h-10 px-2.5 text-xs font-semibold text-muted-foreground hover:text-destructive whitespace-nowrap"
                     onClick={logout}
                   >
-                    <LogOut className="mr-1 h-3 w-3" />
-                    Sign out
+                    <LogOut className="mr-1 h-3.5 w-3.5" />
+                    <span className="hidden lg:inline">Sign out</span>
                   </Button>
                 </div>
               ) : (
                 <Link href={`/login?returnTo=${encodeURIComponent(location)}`}>
-                  <Button variant="outline" size="sm" className="leadonto-sign-in h-8 px-3 text-xs font-semibold whitespace-nowrap">
+                  <Button variant="outline" size="sm" className="leadonto-sign-in h-10 px-3 text-xs font-semibold whitespace-nowrap">
                     <LogIn className="mr-1 h-3.5 w-3.5" />
                     Sign in
                   </Button>
@@ -252,21 +253,21 @@ export function Navbar() {
           )}
 
           {/* Mobile right side */}
-          <div className="flex items-center gap-0.5 ml-auto md:hidden">
+          <div className="flex items-center gap-1.5 ml-auto md:hidden">
             {!isB2BRoute && authenticated && (
               <Link
                 href="/credits"
-                className="leadonto-credit inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700"
+                className="leadonto-credit inline-flex min-h-10 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700"
                 title="Your credits"
               >
-                <Coins className="h-3 w-3" />
+                <Coins className="h-3.5 w-3.5" />
                 {balance ?? "…"}
               </Link>
             )}
             {!isB2BRoute && !user && (
               <Link
                 href={`/login?returnTo=${encodeURIComponent(location)}`}
-                className="inline-flex min-h-9 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
+                className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
                 aria-label="Sign in"
                 title="Sign in"
               >
@@ -276,7 +277,7 @@ export function Navbar() {
             )}
             <button
               onClick={() => setOpen((o) => !o)}
-              className="flex min-h-10 min-w-10 items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-[#17204d] shadow-sm transition-colors hover:bg-slate-100"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-[#17204d] shadow-sm transition-colors hover:bg-slate-100"
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
               aria-controls="mobile-navigation-drawer"
@@ -302,9 +303,10 @@ export function Navbar() {
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
+        aria-hidden={!open}
         aria-label="Mobile navigation"
         className={`fixed right-0 top-0 z-50 flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-2xl transition-transform duration-300 ease-in-out md:hidden ${
-          open ? "translate-x-0" : "translate-x-full"
+          open ? "translate-x-0 pointer-events-auto visible" : "translate-x-full pointer-events-none invisible"
         }`}
       >
         <div className="flex h-14 items-center justify-between border-b px-5">
@@ -490,7 +492,7 @@ export function Navbar() {
             </div>
           ) : (
             <Link href={`/login?returnTo=${encodeURIComponent(location)}`} className="block">
-              <Button className="w-full font-bold">
+              <Button className="w-full min-h-11 font-bold">
                 <LogIn className="mr-2 h-4 w-4" />
                 Sign In
               </Button>

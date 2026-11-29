@@ -33,7 +33,7 @@ function Footer() {
 
   return (
     <footer className="mt-auto bg-secondary text-secondary-foreground">
-      <div className="container mx-auto px-4 py-8">
+      <div className="container mx-auto px-4 pt-8 pb-24 md:pb-8">
         <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2 md:grid-cols-4">
           {/* Brand */}
           <div className="sm:col-span-2 md:col-span-1">
@@ -49,10 +49,10 @@ function Footer() {
           {/* Products */}
           <div>
             <h3 className="mb-3 text-xs font-bold uppercase tracking-widest text-secondary-foreground/40">Products</h3>
-            <ul className="space-y-2">
+            <ul className="space-y-0.5 md:space-y-1.5">
               {PRODUCT_LINKS.map(({ href, label }) => (
                 <li key={href}>
-                  <Link href={href} className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                  <Link href={href} className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                     {label}
                   </Link>
                 </li>
@@ -63,7 +63,7 @@ function Footer() {
           {/* For */}
           <div>
             <h3 className="mb-3 text-xs font-bold uppercase tracking-widest text-secondary-foreground/40">For</h3>
-            <ul className="space-y-2">
+            <ul className="space-y-0.5 md:space-y-1.5">
               {FOR_LINKS.map(({ href, label }) => (
                 <li key={href}>
                   <Link
@@ -76,7 +76,7 @@ function Footer() {
                         navigate("/credits");
                       }
                     }}
-                    className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary"
+                    className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary"
                   >
                     {label}
                   </Link>
@@ -85,7 +85,7 @@ function Footer() {
               <li>
                 <Link
                   href="/b2b/login"
-                  className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary"
+                  className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary"
                 >
                   B2B Portal
                 </Link>
@@ -96,39 +96,39 @@ function Footer() {
           {/* Company */}
           <div>
             <h3 className="mb-3 text-xs font-bold uppercase tracking-widest text-secondary-foreground/40">Company</h3>
-            <ul className="space-y-2">
+            <ul className="space-y-0.5 md:space-y-1.5">
               <li>
-                <Link href="/about-us" className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <Link href="/about-us" className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   About Us
                 </Link>
               </li>
               <li>
-                <Link href="/contact-us" className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <Link href="/contact-us" className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   Contact Us
                 </Link>
               </li>
               <li>
-                <a href={`mailto:${contactEmail}`} className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <a href={`mailto:${contactEmail}`} className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   {contactEmail}
                 </a>
               </li>
               <li>
-                <a href={`tel:+91${contactPhone}`} className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <a href={`tel:+91${contactPhone}`} className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   {contactPhone}
                 </a>
               </li>
               <li>
-                <Link href="/terms" className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <Link href="/terms" className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   Terms &amp; Conditions
                 </Link>
               </li>
               <li>
-                <Link href="/privacy-policy" className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <Link href="/privacy-policy" className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   Privacy Policy
                 </Link>
               </li>
               <li>
-                <Link href="/shipping-refund" className="text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
+                <Link href="/shipping-refund" className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary">
                   Shipping &amp; Refund
                 </Link>
               </li>
@@ -172,8 +172,8 @@ export function Layout({
         id="main-content"
         className={
           compact
-            ? "leadonto-main leadonto-main--compact flex min-h-0 min-w-0 flex-1 animate-in flex-col overflow-x-hidden overflow-y-auto fade-in duration-300"
-            : `leadonto-main flex flex-1 animate-in flex-col fade-in duration-300${showMobileCtaSpace ? " pb-[4.5rem] md:pb-0" : ""}`
+            ? "leadonto-main leadonto-main--compact flex min-h-0 min-w-0 flex-1 animate-in flex-col overflow-x-hidden overflow-y-auto pb-20 md:pb-0 fade-in duration-300"
+            : `leadonto-main flex flex-1 animate-in flex-col fade-in duration-300${showMobileCtaSpace ? " pb-6 md:pb-0" : ""}`
         }
       >
         {children}

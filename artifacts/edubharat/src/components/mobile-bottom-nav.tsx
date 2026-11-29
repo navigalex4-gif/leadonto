@@ -21,7 +21,7 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-sm shadow-[0_-4px_16px_rgba(15,23,42,0.06)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm shadow-[0_-4px_16px_rgba(15,23,42,0.06)] md:hidden"
     >
       {TABS.map(({ href, label, Icon }) => {
         const active =
@@ -33,7 +33,7 @@ export function MobileBottomNav() {
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1 text-[10px] font-bold transition-colors active:scale-95 ${
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1 text-[10px] font-bold transition-colors active:scale-95 ${
               active ? "text-[#F97316]" : "text-slate-600 hover:text-slate-900"
             }`}
           >

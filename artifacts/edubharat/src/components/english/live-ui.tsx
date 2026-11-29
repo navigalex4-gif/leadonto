@@ -191,13 +191,13 @@ export function SuggestedReplyChips({
         <Sparkles className="h-3.5 w-3.5" />
         क्या बोलें? <span className="font-semibold text-green-800/80">/ What to say</span>
       </p>
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         {replies.map((r, i) => (
-          <div key={i} className="flex items-center gap-2 rounded-xl border border-green-200 bg-white px-2.5 py-2">
+          <div key={i} className="flex items-center gap-2 rounded-xl border border-green-200 bg-white px-2.5 py-1.5">
             <button
               type="button"
               onClick={() => onPick(r.en)}
-              className="min-w-0 flex-1 text-left"
+              className="min-w-0 min-h-[44px] flex-1 py-1 text-left"
               aria-label={`Say: ${r.en}`}
             >
               <span className="block truncate text-sm font-bold text-secondary">{r.en}</span>
@@ -211,7 +211,7 @@ export function SuggestedReplyChips({
               type="button"
               onClick={() => onListen(r.en)}
               aria-label={`Listen to ${r.en}`}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700 hover:bg-green-200"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700 hover:bg-green-200 active:scale-95 transition-transform"
             >
               <Volume2 className="h-4 w-4" />
             </button>
@@ -246,20 +246,20 @@ export function TutorBubble({
   learnedWords: string[];
 }) {
   return (
-    <div className="min-w-0 max-w-[90%]">
-      <div className="rounded-2xl bg-muted px-4 py-2.5 text-sm leading-relaxed text-secondary whitespace-pre-wrap break-words">
+    <div className="min-w-0 w-full sm:max-w-[92%]">
+      <div className="rounded-2xl bg-muted px-3.5 sm:px-4 py-2.5 text-sm leading-relaxed text-secondary whitespace-pre-wrap break-words">
         <WordPowerText
           text={showNative ? text : keepOnlyNativeScript(text, nativeLanguage) || text}
           onWordClick={onWordClick}
           learnedWords={learnedWords}
         />
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-1">
-        <MiniAction icon={<Play className="h-3 w-3" />} label="Play" onClick={onPlay} />
-        <MiniAction icon={<Play className="h-3 w-3" />} label="Slow" onClick={onSlow} />
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <MiniAction icon={<Play className="h-3.5 w-3.5" />} label="Play" onClick={onPlay} />
+        <MiniAction icon={<Play className="h-3.5 w-3.5" />} label="Slow" onClick={onSlow} />
         {nativeLanguage !== "English" && (
           <MiniAction
-            icon={<ArrowRight className="h-3 w-3" />}
+            icon={<ArrowRight className="h-3.5 w-3.5" />}
             label={showNative ? "Hide translation" : "Show translation"}
             onClick={onToggleNative}
             active={showNative}
@@ -286,8 +286,8 @@ function MiniAction({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-        active ? "bg-secondary text-white" : "text-muted-foreground hover:bg-muted"
+      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors active:scale-95 ${
+        active ? "border-secondary bg-secondary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-muted"
       }`}
     >
       {icon}
