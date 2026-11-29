@@ -577,16 +577,16 @@ function deriveScores(
   }
   const weightedScore = weightedScoreFor(ratings, durationMin);
   const overallScore = Math.round(weightedScore * 20);
-  const recommendation = recommendationForWeighted(weightedScore).label;
+  const recommendation = Object.keys(ratings).length < coveredCompetencies(durationMin).length ? "Hold" as const : recommendationForWeighted(weightedScore).label;
   const pct = (key: CompetencyKey) =>
-    typeof ratings[key] === "number" ? ratings[key]! * 20 : overallScore;
+    typeof ratings[key] === "number" ? ratings[key]! * 20 : 0;
   return {
     weightedScore,
     overallScore,
     recommendation,
     communicationScore: pct("communication"),
     grammarScore: pct("communication"),
-    confidenceScore: pct("ownership"),
+    confidenceScore: 0,
     technicalScore: pct("domainKnowledge"),
   };
 }
@@ -595,15 +595,13 @@ function deriveScores(
  *  automated scoring is interrupted, so the user still sees a coherent result. */
 function neutralReport(durationMin: number): InterviewReport {
   const competencies: Partial<Record<CompetencyKey, CompetencyRating>> = {};
-  for (const c of coveredCompetencies(durationMin)) {
-        competencies[c.key] = { rating: 3, comment: "Not assessed reliably because automated scoring was interrupted; this rating is indicative only." };
-  }
+
   return {
     ...deriveScores(competencies, durationMin),
-    roleFit: "Promising candidate with room to grow.",
-    hiringSummary: "Automated scoring was interrupted, so this report contains only indicative ratings and should not be used as a hiring decision.",
+    roleFit: "Insufficient evidence to assess role fit.",
+    hiringSummary: "Automated scoring was interrupted, so this report contains no reliable ratings and should not be used as a hiring decision.",
     evidenceQuality: "Low",
-    evidenceLimitations: ["The transcript could not be scored reliably, so the competency ratings are neutral placeholders rather than observed performance."],
+    evidenceLimitations: ["The transcript could not be scored reliably, so no competency ratings were established."],
     bestFitRole: "",
     verdictReason: "Automated scoring was interrupted, so this is an indicative result — please review the detailed feedback below.",
     competencies,
@@ -651,10 +649,10 @@ function parseReportJson(text: string, durationMin: number): InterviewReport | n
     // evidence for one area.
     const competencies: Partial<Record<CompetencyKey, CompetencyRating>> = {};
     for (const c of coveredCompetencies(durationMin)) {
-      competencies[c.key] =
-        rawComp[c.key] !== undefined
-          ? parseCompetencyRating(rawComp[c.key])
-           : { rating: 3, comment: "No direct evidence was captured for this competency; the neutral rating must not be read as observed performance." };
+      const entry = rawComp[c.key] as Record<string, unknown> | undefined;
+      if (entry && typeof entry.rating === "number" && entry.rating >= 1 && entry.rating <= 5 && typeof entry.comment === "string" && entry.comment.trim() && typeof entry.evidence === "string" && entry.evidence.trim()) {
+        competencies[c.key] = parseCompetencyRating(entry);
+      }
     }
     const concerns = Array.isArray(parsed["concerns"])
       ? parsed["concerns"].map(String)
@@ -1834,6 +1832,7 @@ STYLE — important:
   - A brief listening acknowledgement has already been spoken while the answer was being processed. Do not add another stock acknowledgement; move naturally into the question with a short bridge only when it fits.
   - SESSION VARIATION TOKEN: ${questionVariationRef.current}. The explicit turn blueprint already maps this token to a scenario, stakeholder, constraint, lens and question shape. Use that combination while staying relevant to the role and actual answer.
   - HUMAN MOMENT FOR THIS TURN: ${INTERVIEW_BEHAVIOR_MOMENTS[Math.floor(Math.random() * INTERVIEW_BEHAVIOR_MOMENTS.length)]}
+ - When an answer is vague, probe a concrete decision, trade-off, personal contribution or measurable result. Introduce realistic time, resource or stakeholder constraints appropriate to the role, without hostility. Do not reveal model answers during the interview. Ask a clarifying question if transcription is ambiguous.
  - Ask EXACTLY ONE fresh question. Make it sound like a real follow-up in the conversation, not a questionnaire or checklist. Use one short sentence of about 8–18 simple words, with one clear idea only. Never join questions with "and", "or", or multiple question marks.
 - Do not summarise the whole answer, restate the prompt, announce the competency, or say "moving on to the next section."
  - The interview must feel DIVERSIFIED across the whole scorecard — functional/role knowledge, problem-solving, adaptability, ownership & work ethic, collaboration and IT skills, plus their background — not a chain of similar questions. Do NOT keep asking only about functional/domain knowledge; keep moving across the different areas. Across sessions, vary the scenario, stakeholder, constraint, time horizon and requested outcome while keeping the same scorecard area.
@@ -2182,7 +2181,7 @@ Next: <the interview question only>`,
         })
         .join("\n");
       const compJsonKeys = covered
-        .map((c) => `    "${c.key}": {"rating": 1-5, "comment": "one concise sentence citing specific evidence from the transcript"}`)
+        .map((c) => `    "${c.key}": {"rating": 1-5 or null, "comment": "specific observed evidence or not assessed", "evidence": "verbatim candidate answer excerpt or empty string"}`)
         .join(",\n");
 
       const reportText = await stream(
@@ -2198,7 +2197,7 @@ CALIBRATION — read carefully: ${calibrationFor(experience)}
 Rate each competency on this 1-5 scale, calibrated to the experience level above:
 1 = Considerable improvement, 2 = Moderate improvement, 3 = Meets expectations, 4 = Exceeds expectations, 5 = Outstanding.
 
-Score ALL of these competencies for this candidate — every parameter must be rated:
+Assess these competencies; omit ratings when direct evidence is insufficient:
 ${compLines}
 
 Full interview transcript:
@@ -2223,7 +2222,7 @@ ${compJsonKeys}
   "verdictReason": "1-2 honest sentences summarising your hiring recommendation for THIS role at THIS experience level and why"
 }
 
-Rate EVERY competency above from evidence in the transcript, calibrated to the experience level — do not leave any unrated. Communication Skills and Personality & Disposition are judged from HOW the candidate expressed every answer (tone, energy, clarity), not from dedicated questions; you cannot see the candidate, so judge personality from vocal energy and content only and never invent visual details like body language, dress or eye contact. Educational Background comes from their introduction. If a competency was only lightly tested in this interview, infer conservatively from the overall conversation and say so in its comment rather than guessing high. Evaluate role-relevant clarity, reasoning, relevance, professionalism, problem-solving and knowledge — not accent, nationality, regional pronunciation, or minor grammar slips. A non-native or Indian accent must never reduce a score when the answer is understandable; grammar matters only when it materially obscures meaning. Be fair, specific and honest — never inflate a candidate who lacks the core functional knowledge for the role. When naming the best-fit role, weigh the candidate's stated interests, motivation and strengths (including the early getting-to-know-you answers), not only their functional depth. Use Indian and globally common hiring standards.
+Rate only competencies with direct candidate-answer evidence. Use null for untested areas. The evaluator receives text only: do not infer vocal tone, energy, confidence, body language or eye contact. Evaluate role-relevant clarity, reasoning, relevance, professionalism, problem-solving and knowledge — not accent, nationality, regional pronunciation, or minor grammar slips. A non-native or Indian accent must never reduce a score when the answer is understandable; grammar matters only when it materially obscures meaning. Be fair, specific and honest — never inflate a candidate who lacks the core functional knowledge for the role. When naming the best-fit role, weigh the candidate's stated interests, motivation and strengths (including the early getting-to-know-you answers), not only their functional depth. Use Indian and globally common hiring standards.
 
 IMPORTANT REPORT GENUINENESS RULES: This is a transcript-based coaching simulation, not a lie detector, background check, or final hiring decision. Never claim that a candidate is honest, dishonest, genuine, deceptive, or culturally fit as a fact. "Authenticity signals" must describe observable answer behaviour only: specific examples, ownership, measurable outcomes, consistency, reflection, or appropriate uncertainty. "Evidence limitations" must name what was not demonstrated. Low evidence quality is appropriate when there are too few answers, vague answers, heavy transcription uncertainty, or a short interview. Do not convert confidence, fluency, accent, eye contact, personality style, or speaking speed into an honesty judgement. Keep hiring recommendations conditional and explain what a human panel should verify.
 
@@ -2321,7 +2320,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       setReport(parsed);
       setIsGeneratingReport(false);
-      await saveSession(parsed, updatedAnswered);
+      if (Object.keys(parsed.competencies ?? {}).length === coveredCompetencies(duration).length) await saveSession(parsed, updatedAnswered);
     };
 
     void generate();
@@ -2405,7 +2404,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
       `Role: ${label} | Experience: ${experience} | Duration: ${durationMin} min`,
       `Date: ${new Date().toLocaleDateString("en-IN")}`,
       report ? `Total Weighted Score: ${report.weightedScore.toFixed(1)} / 5.0 (${report.overallScore}%) — ${report.recommendation}` : `Overall Score: ${avgScore}% — ${grade(avgScore).label}`,
-      report ? `Result: ${verdictFor(report.overallScore).label}${report.verdictReason ? ` — ${report.verdictReason}` : ""}` : `Result: ${verdictFor(avgScore).label}`,
+      report ? `Result: ${Object.keys(report.competencies ?? {}).length < COMPETENCIES.length ? "Insufficient evidence" : verdictFor(report.overallScore).label}${report.verdictReason ? ` — ${report.verdictReason}` : ""}` : `Result: ${verdictFor(avgScore).label}`,
       report?.hiringSummary ? `Hiring Summary: ${report.hiringSummary}` : "",
       report?.evidenceQuality ? `Evidence Quality: ${report.evidenceQuality} (transcript-based; not a lie detector)` : "",
       report ? `Role Fit: ${report.roleFit}` : "",
@@ -2600,7 +2599,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 );
               })()}
               {(() => {
-                const v = verdictFor(report.overallScore);
+                const v = Object.keys(report.competencies ?? {}).length < COMPETENCIES.length ? {label: "Insufficient evidence", selected: false} : verdictFor(report.overallScore);
                 return (
                   <div className="mt-4">
                     <div className={`max-w-full inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-full font-bold text-sm border-2 ${v.selected ? "bg-green-100 text-green-800 border-green-300" : "bg-red-100 text-red-800 border-red-300"}`}>
