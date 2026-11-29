@@ -88,7 +88,7 @@ export function OverviewTab() {
         title="Your journey starts here"
         description="Complete a few English Guru or Interview Ace sessions to unlock your personalised analytics."
         actionLabel="Start Learning"
-        actionHref="/english-guru"
+        actionHref="/english-guru/app"
       />
     );
   }

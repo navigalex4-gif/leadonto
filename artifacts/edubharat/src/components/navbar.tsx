@@ -30,18 +30,24 @@ import { useAuth } from "@/lib/use-auth";
 import { useCredits } from "@/lib/use-credits";
 import { Button } from "@/components/ui/button";
 
-/** Every student-facing product stays discoverable from the public navigation. */
+/** Main learner-facing tabs kept uncluttered in desktop navbar; full product suite lives in Footer & mobile drawer. */
+const NAV_TABS = [
+  { href: "/english-guru/app", label: "Speak English", icon: Mic },
+  { href: "/interview-ace", label: "Interview Practice", icon: MessageCircle },
+  { href: "/rozgar-samachar", label: "Jobs", icon: Newspaper },
+  { href: "/progress", label: "My Progress", icon: BarChart2 },
+] as const;
+
 const PRODUCT_LINKS = [
-  { href: "/english-guru", label: "English Guru", icon: BookOpen },
-  { href: "/interview-ace", label: "Interview Ace", icon: Mic },
+  { href: "/english-guru/app", label: "English Guru Live", icon: Mic },
+  { href: "/english-guru/roadmap", label: "Lessons & 7 Activities", icon: BookOpen },
+  { href: "/interview-ace", label: "Interview Ace", icon: MessageCircle },
+  { href: "/rozgar-samachar", label: "Rozgar Samachar (Jobs)", icon: Newspaper },
   { href: "/tools-pro", label: "Tools Pro", icon: Sparkles },
-  { href: "/rozgar-samachar", label: "Rozgar Samachar", icon: Newspaper },
   { href: "/resume-intelligence", label: "Resume Intelligence", icon: FileText },
   { href: "/communication-check", label: "Communication Check", icon: MessageCircle },
   { href: "/learning-journey", label: "Learning Journey", icon: Route },
 ] as const;
-
-const PRIMARY_LINKS = PRODUCT_LINKS.slice(0, 2);
 
 const SECONDARY_LINKS = [
   { href: "/for-colleges", label: "For Colleges", icon: Building2 },
@@ -143,131 +149,43 @@ export function Navbar() {
             Lead Onto
           </Link>
 
-          {/* Desktop product navigation */}
-          <div className="hidden md:flex items-center gap-1 ml-3">
-            {PRIMARY_LINKS.map(({ href, label, icon: Icon }) => (
-              <Link
-                key={href}
-                href={linkFor(href)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
-                  pathOnly === href
-                    ? "bg-primary/10 text-primary"
-                    : "text-secondary/80 hover:bg-muted/60 hover:text-secondary"
-                }`}
-              >
-                <Icon className="h-3 w-3" />
-                {label}
-              </Link>
-            ))}
-
-            <div ref={productsMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setProductsOpen((current) => !current)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
-                  PRODUCT_LINKS.some(({ href }) => pathOnly === href)
-                    ? "bg-primary/10 text-primary"
-                    : "text-secondary/80 hover:bg-muted/60 hover:text-secondary"
-                }`}
-                aria-haspopup="menu"
-                aria-expanded={productsOpen}
-              >
-                <Sparkles className="h-3 w-3" />
-                All Products
-                <span className="rounded-full bg-secondary/10 px-1 py-0 text-[8px] font-extrabold tabular-nums">
-                  {PRODUCT_LINKS.length}
-                </span>
-                <ChevronDown className={`h-3 w-3 transition-transform ${productsOpen ? "rotate-180" : ""}`} />
-              </button>
-              {productsOpen && (
-                <div
-                  className="leadonto-suite-menu absolute left-0 top-full z-50 mt-2 w-[min(21rem,calc(100vw-1.5rem))] rounded-2xl border border-[#e8dccd] bg-[#fffdf8] p-2 text-[#17204d] opacity-100 shadow-2xl ring-1 ring-black/5 backdrop-blur-none"
-                  role="menu"
-                  aria-label="All products"
-                >
-                  <div className="px-3 pb-2 pt-1">
-                    <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-primary">Product suite</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">Every tool for communication and career readiness.</p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {PRODUCT_LINKS.map(({ href, label, icon: Icon }) => (
-                      <Link
-                        key={href}
-                        href={href}
-                        role="menuitem"
-                        className={`flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors ${
-                          pathOnly === href ? "bg-orange-100 text-orange-700" : "text-[#17204d] hover:bg-orange-50 hover:text-orange-700"
-                        }`}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{label}</span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              )}
+          {/* Clean beginner-friendly desktop navigation */}
+          {!isB2BRoute && (
+            <div className="hidden md:flex items-center gap-1 ml-3">
+              {NAV_TABS.map(({ href, label, icon: Icon }) => {
+                const active =
+                  href === "/english-guru/app"
+                    ? pathOnly.startsWith("/english-guru")
+                    : pathOnly === href;
+                return (
+                  <Link
+                    key={href}
+                    href={linkFor(href)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                      active
+                        ? "bg-primary/10 text-primary"
+                        : "text-secondary/85 hover:bg-muted/60 hover:text-secondary"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    {label}
+                  </Link>
+                );
+              })}
             </div>
-
-            <span className="mx-1 h-4 w-px bg-border" />
-
-            {SECONDARY_LINKS.map(({ href, label, icon: Icon }) => (
-              <Link
-                key={href}
-                href={href}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
-                  isActive(href)
-                    ? "bg-primary/10 text-primary"
-                    : "text-secondary/80 hover:bg-muted/60 hover:text-secondary"
-                }`}
-              >
-                <Icon className="h-3 w-3" />
-                {label}
-              </Link>
-            ))}
-          </div>
+          )}
 
           {/* Spacer */}
           <div className="flex-1" />
 
           {/* Right actions (desktop) */}
           {!isB2BRoute && (
-            <div className="hidden md:flex items-center gap-1">
-              <Link
-                href="/progress"
-                title="Progress"
-                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition-colors ${
-                  isActive("/progress")
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted/60 hover:text-primary"
-                }`}
-              >
-                <BarChart2 className="h-3 w-3" />
-                Progress
-              </Link>
-
-              <Link
-                href="/history"
-                title="Saved"
-                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition-colors ${
-                  isActive("/history")
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted/60 hover:text-primary"
-                }`}
-              >
-                <Bookmark className="h-3 w-3" />
-                Saved
-                {items.length > 0 && (
-                  <span className="ml-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[8px] font-bold text-primary-foreground">
-                    {items.length > 9 ? "9+" : items.length}
-                  </span>
-                )}
-              </Link>
-
+            <div className="hidden md:flex items-center gap-2 shrink-0">
               {user?.isAdmin && (
                 <Link
                   href="/admin"
                   title="Admin Panel"
-                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 hover:bg-violet-100"
+                  className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 hover:bg-violet-100 whitespace-nowrap"
                 >
                   <Shield className="h-3 w-3" />
                   Admin
@@ -276,24 +194,31 @@ export function Navbar() {
 
               {authenticated && (
                 <Link
-                  href="/credits"
+                  href="/buy-credits"
                   title="Your credits"
-                  className="leadonto-credit inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 hover:bg-amber-100"
+                  className="leadonto-credit inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 hover:bg-amber-100 whitespace-nowrap"
                 >
-                  <Coins className="h-3 w-3" />
-                  {balance ?? "â€¦"}
+                  <Coins className="h-3.5 w-3.5" />
+                  {balance ?? "…"}
                 </Link>
               )}
 
+              <Link
+                href="/english-guru/app"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-[#C2410C] whitespace-nowrap"
+              >
+                Start Free
+              </Link>
+
               {user ? (
-                <div className="flex items-center gap-1">
-                  <Link href="/profile" className="flex items-center gap-1 transition-opacity hover:opacity-80">
+                <div className="flex items-center gap-1.5">
+                  <Link href="/profile" className="flex items-center gap-1.5 transition-opacity hover:opacity-80">
                     {user.picture ? (
                       <img
                         src={user.picture}
                         alt={user.name ?? user.email}
-                        width={24}
-                        height={24}
+                        width={26}
+                        height={26}
                         className="h-6 w-6 rounded-full border border-primary/20"
                       />
                     ) : (
@@ -301,14 +226,14 @@ export function Navbar() {
                         <User className="h-3 w-3 text-primary" />
                       </div>
                     )}
-                    <span className="max-w-[80px] truncate text-[11px] font-medium text-secondary">
+                    <span className="max-w-[90px] truncate text-xs font-semibold text-secondary">
                       {user.name ?? user.email}
                     </span>
                   </Link>
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-6 px-2 text-[11px] font-semibold text-muted-foreground hover:text-destructive"
+                    className="h-7 px-2 text-xs font-semibold text-muted-foreground hover:text-destructive whitespace-nowrap"
                     onClick={logout}
                   >
                     <LogOut className="mr-1 h-3 w-3" />
@@ -317,19 +242,12 @@ export function Navbar() {
                 </div>
               ) : (
                 <Link href={`/login?returnTo=${encodeURIComponent(location)}`}>
-                  <Button variant="outline" size="sm" className="leadonto-sign-in h-6 px-2.5 text-[11px] font-semibold">
-                    <LogIn className="mr-1 h-3 w-3" />
-                    Sign In
+                  <Button variant="outline" size="sm" className="leadonto-sign-in h-8 px-3 text-xs font-semibold whitespace-nowrap">
+                    <LogIn className="mr-1 h-3.5 w-3.5" />
+                    Sign in
                   </Button>
                 </Link>
               )}
-
-              <Link
-                href="/english-guru"
-                className="inline-flex items-center gap-1 rounded-md bg-[#F97316] px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-[#C2410C]"
-              >
-                Start Free
-              </Link>
             </div>
           )}
 

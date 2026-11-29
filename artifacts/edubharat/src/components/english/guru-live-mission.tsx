@@ -233,9 +233,9 @@ export function GuruLiveMission({
   const currentStep = steps[currentStepIdx]!;
 
   // The question to display: latest AI message if available, otherwise current step predefined
-  const displayQuestionEn = currentStep.questionEn;
-  const displayQuestionPhonetic = currentStep.questionPhonetic;
-  const displayQuestionHi = currentStep.questionHi;
+  const displayQuestionEn = latestAiTurn || currentStep.questionEn;
+  const displayQuestionPhonetic = latestAiTurn ? "" : currentStep.questionPhonetic;
+  const displayQuestionHi = latestAiTurn ? "" : currentStep.questionHi;
 
   // Replay question audio
   const handleListenQuestion = (rate = 1.0) => {

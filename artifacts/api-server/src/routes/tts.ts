@@ -8,12 +8,12 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-38-priority-v2";
+const TTS_BUILD = "edge-fast-mp3-v3";
 const GEMINI_TTS_MODELS = [
-  "gemini-3.8-flash-tts",
+  "gemini-2.5-flash-preview-tts",
   "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
   "gemini-3.1-flash-tts-preview",
-  "gemini-2.5-flash-preview-tts"
 ] as const;
 
 
@@ -45,20 +45,20 @@ const CHARACTER_VOICE: Record<string, string> = {
 };
 
 const EDGE_PERSONA_CONFIG: Record<string, { enVoice: string; hiVoice: string; pitch: string; rate: string }> = {
-  priya:       { enVoice: "en-IN-NeerjaNeural",   hiVoice: "hi-IN-SwaraNeural",    pitch: "+0Hz", rate: "-4%" },
-  maya:        { enVoice: "mr-IN-AarohiNeural",   hiVoice: "mr-IN-AarohiNeural",   pitch: "-2Hz", rate: "-5%" },
-  neha:        { enVoice: "ne-NP-HemkalaNeural",  hiVoice: "ne-NP-HemkalaNeural",  pitch: "+2Hz", rate: "-3%" },
-  ananya:      { enVoice: "gu-IN-DhwaniNeural",   hiVoice: "hi-IN-SwaraNeural",    pitch: "+4Hz", rate: "-2%" },
-  priya_coach: { enVoice: "ta-IN-PallaviNeural",  hiVoice: "mr-IN-AarohiNeural",   pitch: "+2Hz", rate: "-4%" },
-  meera_coach: { enVoice: "te-IN-ShrutiNeural",   hiVoice: "ne-NP-HemkalaNeural",  pitch: "-2Hz", rate: "-4%" },
-  rohit:       { enVoice: "en-IN-PrabhatNeural",  hiVoice: "hi-IN-MadhurNeural",   pitch: "+0Hz", rate: "-3%" },
-  arjun:       { enVoice: "mr-IN-ManoharNeural",  hiVoice: "mr-IN-ManoharNeural",  pitch: "-2Hz", rate: "-3%" },
-  rahul:       { enVoice: "ne-NP-SagarNeural",    hiVoice: "ne-NP-SagarNeural",    pitch: "+0Hz", rate: "-4%" },
-  raj:         { enVoice: "gu-IN-NiranjanNeural", hiVoice: "hi-IN-MadhurNeural",   pitch: "-6Hz", rate: "-4%" },
-  vikram:      { enVoice: "kn-IN-GaganNeural",    hiVoice: "mr-IN-ManoharNeural",  pitch: "-4Hz", rate: "-3%" },
-  kabir:       { enVoice: "bn-IN-BashkarNeural",  hiVoice: "ne-NP-SagarNeural",    pitch: "-2Hz", rate: "-3%" },
-  sanjay:      { enVoice: "ta-IN-ValluvarNeural", hiVoice: "hi-IN-MadhurNeural",   pitch: "+3Hz", rate: "-4%" },
-  aryan:       { enVoice: "te-IN-MohanNeural",    hiVoice: "mr-IN-ManoharNeural",  pitch: "+3Hz", rate: "-3%" },
+  priya:       { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+0Hz", rate: "+2%" },
+  maya:        { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "-2Hz", rate: "+0%" },
+  neha:        { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+3Hz", rate: "+3%" },
+  ananya:      { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+5Hz", rate: "+2%" },
+  priya_coach: { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+2Hz", rate: "+0%" },
+  meera_coach: { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "-3Hz", rate: "+0%" },
+  rohit:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+0Hz", rate: "+2%" },
+  arjun:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-2Hz", rate: "+2%" },
+  rahul:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+2Hz", rate: "+0%" },
+  raj:         { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-5Hz", rate: "+0%" },
+  vikram:      { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-3Hz", rate: "+2%" },
+  kabir:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-1Hz", rate: "+2%" },
+  sanjay:      { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+3Hz", rate: "+0%" },
+  aryan:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+4Hz", rate: "+2%" },
 };
 
 const EDGE_VOICES: Record<string, { female: string; male: string }> = {
@@ -146,21 +146,8 @@ async function generateGemini(
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
   const failures: string[] = [];
-  // A warm, human-sounding director's note rather than a clipped command.
-  // Gemini TTS responds better to natural language, and this phrasing keeps it
-  // from reading the instruction itself or adding greetings and sign-offs.
-  // Native-language text (Devanagari, Tamil, etc.) must be spoken in its own
-  // language and accent — English resets the voice.
-  const isNativeScript = /[ऀ-ॿঀ-৿਀-੿઀-૿଀-୿஀-௿ఀ-౿ಀ-೿ഀ-ൿ฀-๿]/.test(text);
-  const transcriptPrompt = [
-    `Speak the lines below the way a kind, patient teacher from India would say them to a student across the table — unhurried, warm, and natural.`,
-    isNativeScript
-      ? `They are written in an Indian language: say them in that language, with its own natural accent and rhythm.`
-      : `They are written in English: say them in clear, easy-to-follow Indian English.`,
-    `Speak only these lines. Don't greet first, don't explain, and don't add anything at the end — just the lines, as if continuing a conversation already in progress.`,
-    ``,
-    text,
-  ].join("\n");
+  // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
+  const transcriptPrompt = text;
 
   for (const apiKey of keys) {
     for (const model of GEMINI_TTS_MODELS) {
@@ -204,27 +191,45 @@ async function generateGemini(
   throw new Error(`Gemini TTS chain failed: ${failures.join(" | ")}`);
 }
 
+function detectScriptLanguage(text: string): string | null {
+  if (/[\u0B80-\u0BFF]/.test(text)) return "Tamil";
+  if (/[\u0C00-\u0C7F]/.test(text)) return "Telugu";
+  if (/[\u0980-\u09FF]/.test(text)) return "Bengali";
+  if (/[\u0A80-\u0AFF]/.test(text)) return "Gujarati";
+  if (/[\u0C80-\u0CFF]/.test(text)) return "Kannada";
+  if (/[\u0D00-\u0D7F]/.test(text)) return "Malayalam";
+  if (/[\u0A00-\u0A7F]/.test(text)) return "Punjabi";
+  if (/[\u0B00-\u0B7F]/.test(text)) return "Odia";
+  if (/[\u0600-\u06FF]/.test(text)) return "Urdu";
+  if (/[\u0900-\u097F]/.test(text)) return "Hindi";
+  return null;
+}
+
 async function generateEdge(
   text: string,
   language: string,
   gender: "male" | "female",
   character: string,
 ): Promise<{ audio: Buffer; voice: string }> {
-  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  const scriptLang = detectScriptLanguage(text);
   const persona = EDGE_PERSONA_CONFIG[character];
-  const langVoices = EDGE_VOICES[language] ?? EDGE_VOICES["English"]!;
+  const langVoices = EDGE_VOICES[scriptLang ?? language] ?? EDGE_VOICES["English"]!;
 
   let voice: string;
-  if (language !== "English" && language !== "Hindi" && EDGE_VOICES[language]) {
-    voice = EDGE_VOICES[language]![gender];
-  } else if (hasDevanagari || language === "Hindi") {
-    voice = persona ? persona.hiVoice : (gender === "male" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural");
+  if (scriptLang) {
+    if (scriptLang === "Hindi") {
+      voice = EDGE_VOICES[language === "Marathi" ? "Marathi" : "Hindi"]![gender];
+    } else {
+      voice = langVoices[gender];
+    }
   } else {
-    voice = persona ? persona.enVoice : (langVoices[gender] ?? (gender === "male" ? "en-IN-PrabhatNeural" : "en-IN-NeerjaNeural"));
+    // Latin / English text must use an Indian-English neural voice even when the
+    // learner's UI helper language is Hindi/Tamil/Telugu.
+    voice = persona ? persona.enVoice : (gender === "male" ? "en-IN-PrabhatNeural" : "en-IN-NeerjaNeural");
   }
 
   const pitch = persona?.pitch ?? (gender === "male" ? "-2Hz" : "+0Hz");
-  const rate = persona?.rate ?? "-4%";
+  const rate = persona?.rate ?? "+2%";
 
   const directory = await mkdtemp(path.join(tmpdir(), "leadonto-tts-"));
   const output = path.join(directory, "speech.mp3");
@@ -233,7 +238,7 @@ async function generateEdge(
     await execFileAsync(
       python,
       ["-m", "edge_tts", `--voice=${voice}`, `--pitch=${pitch}`, `--rate=${rate}`, "--text", text, `--write-media=${output}`],
-      { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 },
     );
     const audio = await readFile(output);
     if (audio.length < 100) throw new Error("Edge TTS returned empty audio");
@@ -270,8 +275,9 @@ router.post("/tts", async (req, res) => {
   const voiceGender: "male" | "female" =
     CHARACTER_GENDER[character] ?? (gender === "male" ? "male" : "female");
   const geminiVoice = CHARACTER_VOICE[character] ?? (voiceGender === "male" ? "Puck" : "Kore");
+  const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
-  const cacheKey = `${character || voiceGender}:${geminiVoice}:${cleaned}`;
+  const cacheKey = `${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel);
@@ -279,30 +285,37 @@ router.post("/tts", async (req, res) => {
   }
 
   const failures: string[] = [];
+  const preferGemini = req.query.provider === "gemini";
 
-  // 1. PRIMARY: GEMINI TTS (tries 2.5-flash-preview-tts -> 2.5-pro-preview-tts -> 3.1-flash-tts-preview)
-  try {
+  const tryEdge = async () => {
+    const generated = await generateEdge(cleaned, language, voiceGender, character);
+    if (AUDIO_CACHE.size > 400) {
+      const oldestKey = AUDIO_CACHE.keys().next().value;
+      if (oldestKey) AUDIO_CACHE.delete(oldestKey);
+    }
+    AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice });
+    sendAudio(res, generated.audio, "audio/mpeg", "edge", generated.voice);
+  };
+
+  const tryGemini = async () => {
     const generated = await generateGemini(cleaned, geminiVoice);
     const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
-    if (AUDIO_CACHE.size > 200) {
+    if (AUDIO_CACHE.size > 400) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
       if (oldestKey) AUDIO_CACHE.delete(oldestKey);
     }
     AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel });
     sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel);
-    return;
-  } catch (gemErr) {
-    failures.push(gemErr instanceof Error ? gemErr.message : String(gemErr));
-  }
+  };
 
-  // 2. FALLBACK: EDGE NEURAL PERSONA VOICES (only if all 3 Gemini TTS models are rate-limited)
-  try {
-    const generated = await generateEdge(cleaned, language, voiceGender, character);
-    res.setHeader("X-TTS-Fallback-Reason", failures.join(" ; ").replace(/[^\x20-\x7E]+/g, " ").slice(0, 400));
-    sendAudio(res, generated.audio, "audio/mpeg", "edge-fallback", generated.voice);
-    return;
-  } catch (edgeErr) {
-    failures.push(edgeErr instanceof Error ? edgeErr.message : String(edgeErr));
+  if (preferGemini) {
+    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+  } else {
+    // 1. PRIMARY: EDGE NEURAL MP3 (~400-800ms, ~12KB MP3, zero prompt leakage, zero quota exhaustion)
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    // 2. FALLBACK: GEMINI TTS (bare text only)
+    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   }
 
   res.status(503).json({ error: "All TTS providers failed", details: failures });
@@ -311,10 +324,10 @@ router.post("/tts", async (req, res) => {
 router.get("/tts/voices", (_req, res) => {
   res.json({
     build: TTS_BUILD,
-    provider: "gemini-tts-first",
+    provider: "edge-fast-mp3-first",
     models: [...GEMINI_TTS_MODELS],
     characters: CHARACTER_VOICE,
-    edgeFallbackPersonas: EDGE_PERSONA_CONFIG,
+    edgePersonas: EDGE_PERSONA_CONFIG,
   });
 });
 

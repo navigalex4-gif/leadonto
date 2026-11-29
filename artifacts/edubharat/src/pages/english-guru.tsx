@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,15 +24,18 @@ import { MobilePrimaryCTA } from "@/components/mobile-primary-cta";
 import { trackFirstValue, trackFunnel } from "@/lib/analytics";
 import { exportConversationPdf, exportConversationWord } from "@/lib/export-conversation";
 import {
-  Mic, MessageCircle, Loader2, StopCircle, ChevronRight,
+  Mic, MessageCircle, Loader2, StopCircle, ChevronRight, ChevronDown,
   Users, FileText, FileDown, XCircle, Flame, Sparkles, Trophy,
-  Radio, Play, Pause, Send, PhoneCall,
+  Radio, Play, Pause, Send, PhoneCall, BookOpen, Briefcase, AlertCircle, CheckCircle2,
 } from "lucide-react";
 import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/lib/english-tools";
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
+import { getSavedLanguageSettings, saveLanguageSettings } from "@/components/shared/language-sheet";
+
+const EnglishGuruRedesign = lazy(() => import("@/pages/english-guru-redesign"));
 import {
   VoiceControlBar,
   SuggestedReplyChips,
@@ -786,14 +789,12 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   });
   const dailyWord = wordOfTheDay(new Date(), user?.id ? `user:${user.id}` : `guest:${guestWordSeed}`);
   const [wordPopup, setWordPopup] = useState<WordPowerEntry | null>(null);
-  const [wotdOpen, setWotdOpen] = useState(() => {
-    if (embedded) return false;
-    try {
-      return localStorage.getItem("edubharat_wotd_date") !== new Date().toISOString().slice(0, 10);
-    } catch {
-      return false;
-    }
-  });
+  // Never auto-pop Word of the Day modal on first page load so live conversation is 100% immediate above the fold.
+  const [wotdOpen, setWotdOpen] = useState(false);
+  const [showRoadmap, setShowRoadmap] = useState(false);
+  const [showSessionSummary, setShowSessionSummary] = useState(false);
+  const sessionStartRef = useRef<number>(Date.now());
+  const [levelCheckQuestionIdx, setLevelCheckQuestionIdx] = useState<number | null>(null);
   const wotdAwardedRef = useRef(false);
   const closeWotd = useCallback(() => {
     setWotdOpen(false);
@@ -818,7 +819,9 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
   const [uiLang, setUiLang] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get("lang");
-    return requested ? normalizeHelperLanguage(requested) : normalizeHelperLanguage(profile.preferredLanguage);
+    if (requested) return normalizeHelperLanguage(requested);
+    const savedSheet = getSavedLanguageSettings().helpLang;
+    return normalizeHelperLanguage(savedSheet || profile.preferredLanguage);
   });
 
   const [level, setLevel] = useState(() => mapEnglishLevel(profile.englishLevel));
@@ -1575,8 +1578,23 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           response = NATIVE_TRANSLATION_CLARIFICATIONS[translationLanguage]?.[tutor.voiceGender]
             ?? "Please say the English sentence once more, and I’ll translate it clearly.";
         } else {
+          let firstSentenceStarted = false;
+          let spokenFirstText = "";
+          let streamComplete = false;
+          let tailPlanned = false;
+          let releaseTurnHook: (() => void) | null = null;
+          let firstSentenceDonePlaying = false;
+
           response = await stream(
-           `${recentHistory}${translationInstruction}${silenceInstruction}\n${teacherShort}:`,
+           `${recentHistory}${translationInstruction}${silenceInstruction}${
+             levelCheckQuestionIdx
+               ? `\n[LEVEL CHECK STEP ${levelCheckQuestionIdx}/3]: ${
+                   levelCheckQuestionIdx < 3
+                     ? `Acknowledge their answer briefly, then ask Question ${levelCheckQuestionIdx + 1} of 3 (a slightly harder everyday English question).`
+                     : `Quickly give their level (Beginner, Intermediate, or Advanced) + 1 tip in simple ${uiLang !== "English" ? uiLang + " & English" : "English"}, plus a short daily practice suggestion.`
+                 }\n`
+               : ""
+           }\n${teacherShort}:`,
            `You are ${teacherShort}, a warm, experienced Indian English coach on a live voice call with ${coachStudentName} (${level} English level). ${embedded && requestedGoal ? `The learner chose to practise ${requestedGoal}; naturally use that context for examples and questions. ` : ""}${tutor.teachingStyle}. ${ENERGETIC_TUTOR_DIRECTION} ${TUTOR_SPEAKING_STYLES[tutor.id] ?? ""} ${languageGuidance}${nativeScriptQuality}
 
 CRITICAL: NEVER introduce yourself, never say your name (e.g. "I'm Priya"), never describe yourself as an English coach, and NEVER give an introductory speech or greeting. The interface already identifies you. Start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.
@@ -1603,7 +1621,38 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 - Prefer pronounceable spoken forms for acronyms and workplace terms. Say "A I", "H R", "R B I", or "business to business" rather than rushing compressed letter strings.
 - Always finish your thought — never cut off mid-sentence.
 - If asked about news, sports, films, prices, or current events: use supplied live context when available. Without current context, say briefly that the information may have changed and avoid guessing.${webContextNote}${translationInstruction}${explicitTranslationDirective}`,
-          undefined,
+          (_chunk, partialText) => {
+            if (
+              firstSentenceStarted
+              || nativeInputDetected
+              || turnKind !== "conversation"
+              || turnGeneration !== liveTurnGenerationRef.current
+              || (liveChatRef.current && livePausedRef.current)
+            ) return;
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{14,}?[.!?।])(?:\s|$)/);
+            if (!match) return;
+            const rawFirst = match[1]?.trim() ?? "";
+            if (!rawFirst) return;
+            const firstClean = sanitizeNativeDisplay(
+              cleanSpokenReply(rawFirst, false, tutor.voiceGender, responseHelperLanguage, true),
+              false,
+            );
+            if (!firstClean || firstClean.length < 8) return;
+            firstSentenceStarted = true;
+            spokenFirstText = firstClean;
+            setConvFlowState("ai-speaking");
+            lastAiSpeechRef.current = firstClean;
+            void speakRef.current(firstClean, "English", () => {
+              firstSentenceDonePlaying = true;
+              if (streamComplete && !tailPlanned) {
+                releaseTurnHook?.();
+              }
+            }, {
+              voiceGender: tutor.voiceGender,
+              voiceStyle: tutor.voiceStyle,
+              rate: 1.0,
+            });
+          },
             {
               endpoint: "/api/ai/conversation?fast=1",
               maxTokens: nativeInputDetected ? 150 : 110,
@@ -1612,6 +1661,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               nativeInputDetected,
             },
           );
+          streamComplete = true;
+        // Attach early-stream state to closure variables checked right below after cleanResponse is formatted.
+          (handleConvPhrase as unknown as { __early?: { firstSentenceStarted: boolean; spokenFirstText: string; firstSentenceDonePlaying: () => boolean; markTailPlanned: () => void; setRelease: (fn: () => void) => void } }).__early = {
+            firstSentenceStarted,
+            spokenFirstText,
+            firstSentenceDonePlaying: () => firstSentenceDonePlaying,
+            markTailPlanned: () => { tailPlanned = true; },
+            setRelease: (fn: () => void) => { releaseTurnHook = fn; },
+          };
         }
         // A native-language turn must not silently degrade into a vague English
         // recovery. Give Claude one bounded retry with an explicit native-output
@@ -1769,6 +1827,16 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             explicitQuestionReferentRef.current = null;
           }
           setConvHistory(h => [...h, { role: "ai", text: cleanResponse }]);
+          if (levelCheckQuestionIdx !== null) {
+            if (levelCheckQuestionIdx < 3) {
+              setLevelCheckQuestionIdx(levelCheckQuestionIdx + 1);
+            } else {
+              if (/\bAdvanced\b/i.test(cleanResponse)) { setLevel("Advanced"); updateProfile({ englishLevel: "Advanced" }); }
+              else if (/\bIntermediate\b/i.test(cleanResponse)) { setLevel("Intermediate"); updateProfile({ englishLevel: "Intermediate" }); }
+              else if (/\bBeginner\b/i.test(cleanResponse)) { setLevel("Beginner"); updateProfile({ englishLevel: "Beginner" }); }
+              setLevelCheckQuestionIdx(null);
+            }
+          }
           if (cleanResponse.includes("?")) {
             askedQuestionsRef.current.push(cleanResponse);
           }
@@ -1798,17 +1866,42 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           // Use speakRef so we always call the latest speak closure even though
           // handleConvPhrase no longer has `speak` in its deps.
           lastAiSpeechRef.current = cleanResponse;
-          // Voice the reply with per-script accents: English words in the tutor's
-          // English voice, native words in a true native accent. The server splits
-           // the reply when we pass the helper language; `language: "English"` keeps
-           // the English runs on the tutor voice.
-          speakRef.current(cleanResponse, "English", releaseTurn, {
-            voiceGender: tutor.voiceGender,
-            voiceStyle: tutor.voiceStyle,
-            rate: 1.0,
-            nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
-            forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
-          });
+          const earlyState = (handleConvPhrase as unknown as { __early?: { firstSentenceStarted: boolean; spokenFirstText: string; firstSentenceDonePlaying: () => boolean; markTailPlanned: () => void; setRelease: (fn: () => void) => void } }).__early;
+          (handleConvPhrase as unknown as { __early?: unknown }).__early = undefined;
+
+          if (earlyState?.firstSentenceStarted) {
+            earlyState.setRelease(releaseTurn);
+            let tail = "";
+            if (earlyState.spokenFirstText && cleanResponse.startsWith(earlyState.spokenFirstText)) {
+              tail = cleanResponse.slice(earlyState.spokenFirstText.length).trim();
+            } else {
+              const splitIdx = cleanResponse.search(/[.!?।]\s+/);
+              if (splitIdx >= 0) tail = cleanResponse.slice(splitIdx + 1).trim();
+            }
+            if (tail.length >= 2) {
+              earlyState.markTailPlanned();
+              speakRef.current(tail, "English", releaseTurn, {
+                queueSpeech: true,
+                voiceGender: tutor.voiceGender,
+                voiceStyle: tutor.voiceStyle,
+                rate: 1.0,
+                nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
+                forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
+              });
+            } else if (earlyState.firstSentenceDonePlaying()) {
+              releaseTurn();
+            }
+          } else {
+            // Voice the reply with per-script accents: English words in the tutor's
+            // English voice, native words in a true native accent.
+            speakRef.current(cleanResponse, "English", releaseTurn, {
+              voiceGender: tutor.voiceGender,
+              voiceStyle: tutor.voiceStyle,
+              rate: 1.0,
+              nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
+              forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
+            });
+          }
         } else {
           releaseTurn();
         }
@@ -1876,6 +1969,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     // Must run before any await so Chrome still considers this a gesture-initiated play.
     unlockAudio();
     if (liveChat) {
+      const hadActivity = liveElapsedSeconds >= 5 || convHistoryRef.current.some((m) => m.role === "user");
       cancelActiveTurn();
       void endLiveBlock(liveIdRef.current ?? undefined);
       liveIdRef.current = null;
@@ -1886,6 +1980,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       livePausedRef.current = false;
       setConvFlowState("idle");
       silenceProbeCountRef.current = 0;
+      if (hadActivity) setShowSessionSummary(true);
       return;
     }
     liveTurnGenerationRef.current += 1;
@@ -1895,17 +1990,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       toast({ title: "One moment…", description: "Checking your account — please try again in a second." });
       return;
     }
-    // Ask for microphone access while still inside the Live button gesture.
-    // SpeechRecognition can otherwise fail silently in Chrome/Brave after a
-    // deployed-origin permission change, leaving only the AI's silence nudges.
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micStream.getTracks().forEach(track => track.stop());
-      } catch {
+    // Prepare microphone stream & AudioContext synchronously inside the Live button gesture
+    // so Chrome Android / Safari iOS never drop permission across async state updates.
+    if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
+      const ok = await speechRef.current.prepareMicrophone();
+      if (!ok) {
         toast({
-          title: "Microphone access is needed",
-          description: "Allow microphone access in your browser, then tap Live again.",
+          title: "माइक अनुमति आवश्यक है · Microphone needed",
+          description: "कृपया ब्राउज़र में माइक Allow करें या नीचे टाइप करें। (Allow mic access or type below.)",
           variant: "destructive",
         });
         return;
@@ -2068,21 +2160,65 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }, [convInput, handleConvPhrase]);
 
   const handleTopMicClick = useCallback(() => {
+    unlockAudio();
     if (liveChat) {
-      togglePauseLiveChat();
+      if (speech.isListening) {
+        speech.finishCurrentSpeech();
+      } else {
+        togglePauseLiveChat();
+      }
       return;
     }
     if (speech.isListening) {
-      speech.stop();
+      // Transcribe and send immediately rather than discarding the learner's recording
+      if (!speech.finishCurrentSpeech()) {
+        speech.stop();
+      }
     } else {
-      speech.start((text) => {
-        const clean = text.trim();
-        if (clean) {
-          void handleConvSend(clean);
+      void speechRef.current.prepareMicrophone().then((ok) => {
+        if (!ok) {
+          toast({
+            title: "माइक बंद है · Microphone blocked",
+            description: "ऊपर ताला (🔒) दबाकर माइक Allow करें या नीचे टाइप करें।",
+            variant: "destructive",
+          });
+          return;
         }
+        speech.start((text) => {
+          const clean = text.trim();
+          if (clean) {
+            void handleConvSend(clean);
+          }
+        });
       });
     }
-  }, [liveChat, speech, togglePauseLiveChat, handleConvSend]);
+  }, [liveChat, speech, togglePauseLiveChat, handleConvSend, toast]);
+
+  const handleLanguageSelect = useCallback((nextLang: string) => {
+    const normalized = normalizeHelperLanguage(nextLang);
+    if (normalized === uiLang) return;
+    setUiLang(normalized);
+    saveLanguageSettings({ helpLang: normalized });
+    updateProfile({ preferredLanguage: normalized });
+  }, [uiLang, updateProfile]);
+
+  const startLevelCheck = useCallback(() => {
+    unlockAudio();
+    const firstQ = "Let's check your English level in 3 quick questions. Question 1: What did you do this morning?";
+    setLevelCheckQuestionIdx(1);
+    setConvHistory((h) => [...h, { role: "ai", text: firstQ }]);
+    setSuggestions([
+      { en: "I woke up at 7 and had tea.", phonetic: "आइ वोक अप एट सेवेन एंड हैड टी", native: "मैं 7 बजे उठा और चाय पी।" },
+      { en: "I got ready and went to work.", phonetic: "आइ गॉट रेडी एंड वेंट टू वर्क", native: "मैं तैयार हुआ और काम पर गया।" },
+      { en: "I studied for one hour in the morning.", phonetic: "आइ स्टडीड फॉर वन आवर इन द मॉर्निंग", native: "मैंने सुबह एक घंटे पढ़ाई की।" },
+    ]);
+    askedQuestionsRef.current.push(firstQ);
+    void speakRef.current(firstQ, "English", undefined, {
+      voiceGender: tutor.voiceGender,
+      voiceStyle: tutor.voiceStyle,
+      rate: 1.0,
+    });
+  }, [tutor.voiceGender, tutor.voiceStyle]);
 
   if (embedded) {
     return (
@@ -2123,68 +2259,98 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }
 
   return (
-    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-full w-full min-w-0 max-w-full overflow-x-hidden lg:h-full lg:flex lg:flex-col lg:overflow-hidden container mx-auto px-3 sm:px-4 pt-1 pb-2 ${embedded ? "" : "max-w-6xl"}`}>
-      {/* ── GLOBAL HOME & NAVIGATION BAR ── */}
-      <div className="sticky top-0 z-30 mb-2 flex items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-2 shadow-xs backdrop-blur-sm">
-        <div className="flex items-center gap-2">
+    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-20 md:pb-8 ${embedded ? "" : "max-w-6xl"}`}>
+      {/* ── CLEAN SINGLE TOP BAR (Home, Teacher, Helper Language, Level, Free Minutes) ── */}
+      <div className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2.5 sm:px-3 py-1.5 shadow-xs backdrop-blur-sm">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
             isDirty={convHistory.length > 0 || liveChat}
             onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
+            className="min-h-[38px] px-2.5"
           />
-          <span className="text-xs sm:text-sm font-extrabold text-slate-800">
-            {embedded ? "English Guru Live" : "English Guru"}
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowTutorPicker(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50/70 hover:bg-orange-100 px-2.5 py-1 text-xs font-bold text-slate-900 min-h-[38px] transition-colors"
+            title="शिक्षक बदलें · Choose AI Teacher"
+          >
+            <img src={tutor.imageSrc} alt={tutor.name} className="w-6 h-6 rounded-full object-cover object-top border border-orange-300" />
+            <span className="truncate max-w-[90px] sm:max-w-none">{tutor.name}</span>
+            <span className="text-[10px] text-orange-700 font-semibold hidden sm:inline">· बदलें</span>
+          </button>
         </div>
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <Select value={uiLang} onValueChange={(v) => {
-            if (v === uiLang) return;
-            setUiLang(v);
-            updateProfile({ preferredLanguage: v });
-          }}>
-            <SelectTrigger className="h-8 text-xs w-[110px] rounded-full border-dashed" aria-label="सहायक भाषा · Native language">
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Select value={uiLang} onValueChange={handleLanguageSelect}>
+            <SelectTrigger className="h-9 text-xs w-[108px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="English">🇬🇧 English</SelectItem>
               <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
-              {INDIAN_LANGUAGES.filter(l => l !== "Hindi").map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}
+              <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
+              <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
+              <SelectItem value="English">🇬🇧 English</SelectItem>
+              {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
+                <SelectItem key={l} value={l}>{l}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
+
           <Select value={level} onValueChange={(v) => {
             if (v === level) return;
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="h-8 text-xs w-[95px] rounded-full border-dashed" aria-label="Level">
+            <SelectTrigger className="h-9 text-xs w-[96px] rounded-full border-dashed font-medium hidden sm:flex" aria-label="English level">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {["Beginner", "Intermediate", "Advanced"].map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}
             </SelectContent>
           </Select>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={startLevelCheck}
+            className="h-9 rounded-full px-2.5 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50 hidden md:inline-flex"
+            title="3-question quick English level check"
+          >
+            Level Check
+          </Button>
+
+          {user ? (
+            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-[36px]">
+              <span>{balance ?? "…"} cr</span>
+            </Link>
+          ) : (
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold min-h-[36px] ${
+              guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-green-50 border-green-200 text-green-800"
+            }`}>
+              {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)} min free left` : "Trial ended"}
+            </span>
+          )}
+
+          {convHistory.some(m => m.role === "user") && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowSessionSummary(true)}
+              className="h-9 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              सत्र सारांश · Summary
+            </Button>
+          )}
         </div>
       </div>
       {showTutorPicker && (
         <TutorSelector currentId={tutorId} onSelect={handleSelectTutor} onClose={() => setShowTutorPicker(false)} />
       )}
-      {!embedded && <div className="mb-3 flex flex-col items-center gap-1.5 md:hidden">
-        <LanguageHighlight />
-         <MobilePrimaryCTA compact label="Start Speaking Practice" onClick={() => document.getElementById("english-guru-live")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-      </div>}
-      {!embedded && <div className="mb-3 hidden flex-col items-center gap-1.5 md:flex">
-        <LanguageHighlight />
-         <Button
-           size="sm"
-            className="h-8 w-full max-w-[210px] whitespace-nowrap border border-sky-200 bg-gradient-to-r from-sky-100 via-indigo-100 to-violet-100 px-3 text-sm font-extrabold text-[#17204d] shadow-sm shadow-indigo-100 hover:from-sky-200 hover:via-indigo-200 hover:to-violet-200"
-          onClick={() => document.getElementById("english-guru-live")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-        >
-          Start Speaking Practice
-           <ChevronRight className="ml-1.5 h-4 w-4" />
-        </Button>
-      </div>}
 
-      <div className={`grid gap-3 ${embedded ? "lg:flex-1 lg:min-h-0 lg:overflow-hidden" : "lg:grid-cols-[200px_1fr] lg:flex-1 lg:min-h-0 lg:overflow-hidden"}`}>
+      <div className={`grid gap-3 ${embedded ? "" : "lg:grid-cols-[200px_1fr]"}`}>
         {/* Sidebar */}
         <aside className={`hidden order-2 space-y-2 lg:order-1 lg:flex lg:flex-col lg:overflow-y-auto lg:min-h-0 ${embedded ? "lg:hidden" : ""}`}>
           {/* Change Teacher — top of page CTA */}
@@ -2263,174 +2429,67 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           </div>
         </aside>
 
-        {/* Main content */}
-        <main className="order-1 min-w-0 overflow-x-hidden lg:order-2 lg:flex lg:min-h-0 lg:flex-col lg:overflow-y-auto max-lg:min-h-0 max-lg:overflow-y-auto">
-          {/* ── MOBILE HERO — Change Teacher at top, then student greeting + tutor ── */}
-          {!embedded && <div className="lg:hidden flex flex-col shrink-0 mb-2 gap-1.5">
-            <Button
-              variant="default"
-              className="w-full font-semibold rounded-xl h-9"
-              onClick={() => setShowTutorPicker(true)}
-            >
-              <Users className="w-4 h-4 mr-2" />Change Teacher
-            </Button>
-             <div className="flex items-center gap-2 rounded-2xl border bg-card px-2 py-1.5 shadow-sm">
-              <AnimatedAvatar
-                name={tutor.name}
-                subtitle={tutor.role}
-                isSpeaking={synth.isSpeaking}
-                isThinking={isStreaming}
-                gender={tutor.gender}
-                 size="md"
-                imageSrc={tutor.imageSrc}
-              />
-              <div className="min-w-0 flex-1">
-                 <p className="text-xs font-bold leading-tight text-secondary">{profile.name || user?.name ? `Hi, ${profile.name || user?.name} 👋` : "Hi there 👋"}</p>
-                  <p className="mt-0.5 text-[10px] font-semibold text-primary">{tutor.role}</p>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground italic">"{tutor.intro}"</p>
-                {liveChat && (
-                  <span className="flex items-center gap-1 text-xs text-green-600 font-semibold animate-pulse mt-1">
-                    <span className="w-2 h-2 rounded-full bg-green-500 inline-block" />Live ON
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>}
+        {/* Main content — Live Conversation immediately above the fold */}
+        <main className="order-1 min-w-0 flex flex-col gap-3 lg:order-2">
 
-          {/* ── STICKY PROFILE BAR — always visible at top without scrolling ── */}
-          {!embedded && <div className="sticky top-0 z-20 -mx-3 sm:-mx-4 px-3 sm:px-4 py-1 mb-2 bg-background/95 backdrop-blur-sm border-b flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-semibold text-secondary truncate">{profile.name || user?.name || "Guest"}</span>
-            <span className="text-muted-foreground/40">•</span>
-            <span className="text-xs font-medium text-muted-foreground">Native language</span>
-            <Select value={uiLang} onValueChange={(v) => {
-              if (v === uiLang) return;
-              setUiLang(v);
-              updateProfile({ preferredLanguage: v });
-              // The multilingual realtime STT path accepts the new helper
-              // language without interrupting the live conversation. uiLang
-              // reaches the AI on its next turn.
-            }}>
-              <SelectTrigger className="h-7 text-xs w-[120px] rounded-full border-dashed" aria-label="Native language">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="English">🇬🇧 English</SelectItem>
-                <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
-                {INDIAN_LANGUAGES.filter(l => l !== "Hindi").map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={level} onValueChange={(v) => {
-              if (v === level) return;
-              setLevel(v);
-              updateProfile({ englishLevel: v });
-              // Applies to the AI's next turn immediately (level is a handleConvPhrase
-              // dep, so handleConvPhraseRef is refreshed). The live session is left
-              // completely untouched — no stop, no abort — so continuity is preserved.
-            }}>
-              <SelectTrigger className="h-7 text-xs w-[110px] rounded-full border-dashed">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {["Beginner", "Intermediate", "Advanced"].map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <div className="flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50/70 py-0.5 pl-1.5 pr-2.5">
-              <span
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-[10px] font-black text-white shadow-sm"
-                title={`Level ${gam.level} — ${gam.xpIntoLevel}/${gam.xpForNextLevel} XP to next level`}
-              >
-                {gam.level}
-              </span>
-              <div className="flex flex-col gap-0.5">
-                <div
-                  className="h-1.5 w-16 overflow-hidden rounded-full bg-amber-200/70 sm:w-24"
-                  role="progressbar"
-                  aria-valuenow={Math.round(gam.levelProgress * 100)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={`XP progress toward level ${gam.level + 1}`}
-                >
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-500"
-                    style={{ width: `${Math.round(gam.levelProgress * 100)}%` }}
-                  />
-                </div>
-                <span className="text-[9px] font-semibold leading-none text-amber-700">
-                  {gam.dailyXp}/{gam.dailyGoal} XP today
-                </span>
-              </div>
-              {streak > 0 && (
-                <span className="flex items-center gap-0.5 text-[11px] font-bold text-orange-600" title={`${streak}-day practice streak`}>
-                  <Flame className="h-3.5 w-3.5" />{streak}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setWotdOpen(true)}
-                className="flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-violet-700 shadow-sm transition-colors hover:bg-white"
-                title="Open today's Word Power picture card"
-              >
-                <Sparkles className="h-3 w-3" />Word of the Day
-              </button>
-              <Link
-                href="/progress"
-                className="hidden items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-amber-700 shadow-sm transition-colors hover:bg-white sm:flex"
-                title={`${gam.unlockedBadges.length} badges earned — see all on Progress`}
-              >
-                <Trophy className="h-3 w-3" />{gam.unlockedBadges.length}
-              </Link>
-            </div>
-            {liveChat && (
-              <span className="ml-auto text-xs text-green-600 font-semibold animate-pulse flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />Live
-              </span>
-            )}
-          </div>}
-
-          {/* ── LIVE CONVERSATION — top section with its own heading ── */}
+          {/* ── LIVE CONVERSATION — top section above the fold ── */}
               <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/30" : "border-green-200/70 bg-green-50/10"}`}>
             <CardContent className="pt-3 pb-3 space-y-2 flex min-h-0 flex-col">
               {/* ── TOP MIC & VOICE CONTROLS (ALWAYS AT TOP OF PAGE) ── */}
-              <div className="sticky top-11 z-20 rounded-2xl border-2 border-orange-200/90 bg-white/95 p-3 shadow-sm backdrop-blur-xs">
+              <div className="sticky top-12 z-20 rounded-2xl border-2 border-orange-200/90 bg-white/95 p-3 shadow-sm backdrop-blur-xs">
                 {liveChat ? (
                   /* Live Call HUD */
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
                     <div className="flex items-center gap-3 w-full sm:w-auto">
-                      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-green-100 text-green-700 shadow-2xs">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-2xl bg-green-400 opacity-25" />
-                        <Mic className="h-5 w-5 animate-pulse" />
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTutorPicker(true)}
+                        className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full overflow-hidden border-2 border-green-500 shadow-2xs"
+                        title="Change Teacher"
+                      >
+                        <img src={tutor.imageSrc} alt={tutor.name} className="h-full w-full object-cover object-top" />
+                      </button>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold text-green-800">
-                            🟢 लाइव बातचीत चालू है · Live Call Active
+                            🟢 लाइव बातचीत · Live Call
                           </span>
-                          <span className="text-[11px] font-bold text-slate-600">
+                          <span className="text-[11px] font-bold text-slate-600 tabular-nums">
                             {formatLiveTime(liveElapsedSeconds)}
                           </span>
                         </div>
                         <p className="text-xs font-semibold text-slate-800 truncate mt-0.5">
                           {convFlowState === "user-speaking"
-                            ? "🎤 आपकी आवाज़ सुन रहे हैं · Listening... बोलिए!"
+                            ? "🎤 सुन रहे हैं · Listening... बोलिए!"
                             : convFlowState === "ai-thinking"
-                              ? `🤔 ${tutor.name} सोच रहे हैं... · Thinking`
+                              ? `🤔 ${tutor.name} सोच रहे हैं... · Teacher is thinking`
                               : convFlowState === "ai-speaking"
                                 ? `🔊 ${tutor.name} बोल रहे हैं... · Speaking`
                                 : livePaused
-                                  ? "⏸️ बातचीत रुकी हुई है · Paused"
+                                  ? "⏸️ रुका हुआ है · Paused"
                                   : "तैयार · Ready"}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+                      {speech.isListening && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => speech.finishCurrentSpeech()}
+                          className="font-bold text-xs h-10 px-3 rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                        >
+                          बोल लिया · Send Now
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         onClick={togglePauseLiveChat}
-                        className="font-bold text-xs h-9 px-3 rounded-xl"
+                        className="font-bold text-xs h-10 px-3 rounded-xl"
                       >
                         {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
                       </Button>
@@ -2439,21 +2498,30 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         size="sm"
                         variant="destructive"
                         onClick={toggleLiveChat}
-                        className="font-bold text-xs h-9 px-3 rounded-xl"
+                        className="font-bold text-xs h-10 px-3 rounded-xl"
                       >
                         <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
                       </Button>
                     </div>
                   </div>
                 ) : (
-                  /* Standard Mode: Big Top Mic + Input + Live Call Toggle */
+                  /* Standard Mode: Teacher Avatar + Big Top Mic + Input + Live Call Toggle */
                   <div className="flex flex-col gap-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowTutorPicker(true)}
+                        className="lg:hidden relative h-11 w-11 shrink-0 rounded-full overflow-hidden border-2 border-orange-300 shadow-2xs"
+                        title="शिक्षक बदलें · Change Teacher"
+                      >
+                        <img src={tutor.imageSrc} alt={tutor.name} className="h-full w-full object-cover object-top" />
+                      </button>
+
                       <Button
                         type="button"
                         onClick={handleTopMicClick}
                         disabled={!speech.isSupported}
-                        className={`font-extrabold text-sm h-11 px-5 rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2 ${
+                        className={`font-extrabold text-sm h-11 px-4 sm:px-5 rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2 flex-1 sm:flex-none justify-center ${
                           speech.isListening
                             ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
                             : "bg-orange-600 hover:bg-orange-700 text-white"
@@ -2465,7 +2533,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
                               <span className="relative inline-flex rounded-full h-3 w-3 bg-white" />
                             </span>
-                            <span>🔴 सुन रहे हैं... रोकें · Listening... Tap to Send</span>
+                            <span>🔴 बोल लिया · Tap to Send</span>
                           </>
                         ) : (
                           <>
@@ -2480,11 +2548,41 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         size="sm"
                         onClick={toggleLiveChat}
                         disabled={!speech.isSupported}
-                        className="font-bold text-xs h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs ml-auto"
+                        className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs sm:ml-auto"
                       >
                         <Radio className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
-                        <span>लाइव बातचीत शुरू करें · Start Live Call</span>
+                        <span>Live Call</span>
                       </Button>
+                    </div>
+
+                    {/* Visual voice state & Teacher is thinking indicator */}
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className={`inline-flex items-center gap-1.5 font-semibold ${
+                        isStreaming || convFlowState === "ai-thinking"
+                          ? "text-orange-700"
+                          : synth.isSpeaking || convFlowState === "ai-speaking"
+                            ? "text-green-700"
+                            : speech.isListening
+                              ? "text-red-600"
+                              : "text-slate-500"
+                      }`}>
+                        {isStreaming || convFlowState === "ai-thinking" ? (
+                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tutor.name} सोच रहे हैं · Teacher is thinking...</>
+                        ) : synth.isSpeaking || convFlowState === "ai-speaking" ? (
+                          <>🔊 {tutor.name} बोल रहे हैं · Speaking...</>
+                        ) : speech.status === "processing" ? (
+                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />आवाज़ समझ रहे हैं · Processing...</>
+                        ) : speech.isListening ? (
+                          <>🎤 सुन रहे हैं · बोलें या नीचे Send दबाएं</>
+                        ) : (
+                          <>👋 अंग्रेज़ी या {uiLang} में बोलें — सही जवाब तुरंत सीखें</>
+                        )}
+                      </span>
+                      {levelCheckQuestionIdx !== null && (
+                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                          Level Check {levelCheckQuestionIdx}/3
+                        </span>
+                      )}
                     </div>
 
                     {/* Quick Text / Dictation Input Bar */}
@@ -2501,13 +2599,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             if (convInput.trim()) void handleConvSend();
                           }
                         }}
-                        className="h-10 text-xs sm:text-sm bg-slate-50 border-slate-200 rounded-xl flex-1"
+                        className="h-11 text-xs sm:text-sm bg-slate-50 border-slate-200 rounded-xl flex-1"
                       />
                       <Button
                         type="button"
                         disabled={isStreaming || !convInput.trim()}
                         onClick={() => void handleConvSend()}
-                        className="h-10 px-3.5 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
+                        className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
+                        aria-label="Send message"
                       >
                         {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                       </Button>
@@ -2515,13 +2614,39 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
                     <p className="text-[11px] text-slate-500">
                       {user ? (
-                        <>Uses <span className="font-semibold text-slate-700">1 credit per 12 min</span> · Balance: <span className="font-semibold text-slate-700">{balance ?? "…"}</span> · <Link href="/credits" className="text-orange-600 font-semibold hover:underline">Top up</Link></>
+                        <>Uses <span className="font-semibold text-slate-700">1 credit per 12 min</span> · Balance: <span className="font-semibold text-slate-700">{balance ?? "…"}</span> · <Link href="/buy-credits" className="text-orange-600 font-semibold hover:underline">Top up</Link></>
                       ) : guestLiveLeft > 0 ? (
-                        <><span className="font-semibold text-green-700">{Math.ceil(guestLiveLeft / 60)} min</span> free trial · <Link href="/login?returnTo=%2Fenglish-guru" className="text-orange-600 font-semibold hover:underline">Create free account</Link> for 20 credits</>
+                        <><span className="font-semibold text-green-700">{Math.ceil(guestLiveLeft / 60)} min free left</span> · <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="text-orange-600 font-semibold hover:underline">Sign in free to save progress</Link></>
                       ) : (
-                        <>Free trial used up · <Link href="/login?returnTo=%2Fenglish-guru" className="text-orange-600 font-semibold hover:underline">Create free account</Link> to keep chatting</>
+                        <>Free trial used up · <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="text-orange-600 font-semibold hover:underline">Create free account (20 credits)</Link></>
                       )}
                     </p>
+                  </div>
+                )}
+
+                {/* Clear Bilingual Error Banner whenever Mic is Blocked or Fails */}
+                {speech.error && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                      <span className="leading-snug">{speech.error}</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void speechRef.current.prepareMicrophone().then((ok) => {
+                        if (ok) {
+                          speech.reset();
+                          if (liveChat) {
+                            speech.startContinuous((p) => handleConvPhraseRef.current?.(p));
+                          }
+                        }
+                      })}
+                      className="h-8 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
+                    >
+                      Retry Mic
+                    </Button>
                   </div>
                 )}
               </div>
@@ -2754,8 +2879,111 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </div>
           )}
 
+          {/* ── BELOW THE FOLD: Collapsible Lessons, Unit 1 Roadmap & 7 Activities ── */}
+          {!embedded && (
+            <section className="mt-3 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowRoadmap((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-slate-50 transition-colors min-h-[52px]"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700">
+                    <BookOpen className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900 truncate">
+                      पाठ, रोडमैप और 7 अभ्यास · Lessons, Roadmap & 7 Activities
+                    </p>
+                    <p className="text-xs text-slate-500 truncate">
+                      Unit 1 Path, Word Power, Grammar, Listening & Real-Life Scenarios
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown className={`h-5 w-5 shrink-0 text-slate-500 transition-transform ${showRoadmap ? "rotate-180" : ""}`} />
+              </button>
+              {showRoadmap && (
+                <div className="border-t border-slate-200 bg-[#F7F5F2] p-3 sm:p-4">
+                  <Suspense fallback={<div className="py-8 text-center text-xs text-slate-500">Loading lessons & activities...</div>}>
+                    <EnglishGuruRedesign embeddedSection />
+                  </Suspense>
+                </div>
+              )}
+            </section>
+          )}
+
         </main>
       </div>
+      {showSessionSummary && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/50 px-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-3xl border bg-white p-5 sm:p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2.5 py-0.5 text-[11px] font-bold text-green-800">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> सत्र पूरा हुआ · Session Summary
+                </p>
+                <h2 className="mt-2 text-lg sm:text-xl font-display font-extrabold text-slate-900">
+                  बहुत बढ़िया अभ्यास! · Great practice today!
+                </h2>
+              </div>
+              <button type="button" onClick={() => setShowSessionSummary(false)} className="rounded-full p-1 text-slate-400 hover:bg-slate-100" aria-label="Close">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-orange-50 border border-orange-200 p-2.5">
+                <p className="text-lg font-extrabold text-orange-700">
+                  {Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60000))} min
+                </p>
+                <p className="text-[11px] font-semibold text-slate-600">आज बोला · Spoken</p>
+              </div>
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-2.5">
+                <p className="text-lg font-extrabold text-blue-700">
+                  {convHistory.filter((m) => m.role === "user").length}
+                </p>
+                <p className="text-[11px] font-semibold text-slate-600">वाक्य · Sentences</p>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
+                <p className="text-lg font-extrabold text-amber-700">{streak || 1}</p>
+                <p className="text-[11px] font-semibold text-slate-600">दिन · Streak</p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-extrabold text-slate-800">अगला कदम चुनें · Next Recommended Step:</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Link href="/interview-ace">
+                  <Button variant="default" className="w-full h-10 rounded-xl text-xs font-bold bg-[#F97316] hover:bg-[#C2410C]">
+                    <Mic className="h-3.5 w-3.5 mr-1.5" />Mock Interview
+                  </Button>
+                </Link>
+                <Link href="/rozgar-samachar">
+                  <Button variant="outline" className="w-full h-10 rounded-xl text-xs font-bold">
+                    <Briefcase className="h-3.5 w-3.5 mr-1.5" />Matched Jobs
+                  </Button>
+                </Link>
+              </div>
+              <Link href="/progress" className="block text-center text-xs font-semibold text-blue-700 hover:underline pt-1">
+                मेरी प्रगति देखें · View My Progress →
+              </Link>
+            </div>
+
+            {!user && guestLiveLeft <= 180 && (
+              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <span className="font-bold">केवल {Math.max(0, Math.ceil(guestLiveLeft / 60))} मिनट बचे हैं:</span>{" "}
+                <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="underline font-bold">
+                  फ्री अकाउंट बनाएं और 20 क्रेडिट पाएं →
+                </Link>
+              </div>
+            )}
+
+            <div className="mt-4 flex justify-end">
+              <Button variant="ghost" onClick={() => setShowSessionSummary(false)}>Keep Practising</Button>
+            </div>
+          </div>
+        </div>
+      )}
       {showCreditGate && (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/45 px-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-3xl border bg-white p-6 shadow-2xl">

@@ -37,9 +37,9 @@ export const MOBILE_STICKY_CTA_HIDE_ON: readonly string[] = [
   "/b2b",
 ];
 
-export function shouldShowMobileStickyCTA(pathname: string): boolean {
-  const path = pathname.split("?")[0] ?? "/";
-  return !MOBILE_STICKY_CTA_HIDE_ON.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
+export function shouldShowMobileStickyCTA(_pathname: string): boolean {
+  // Mobile bottom tab navigation now covers all primary conversion routes cleanly without overlapping the screen.
+  return false;
 }
 
 export function MobileStickyCTA() {

@@ -107,6 +107,9 @@ function Router() {
         <LegacyEnglishLandingRedirect />
       </Route>
       <Route path="/english-guru/app">
+        <EnglishGuru />
+      </Route>
+      <Route path="/english-guru/roadmap">
         <EnglishGuruRedesign />
       </Route>
       <Route path="/english-guru/words">

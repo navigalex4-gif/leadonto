@@ -85,8 +85,8 @@ router.post("/analytics/events", async (req, res) => {
     });
     res.json({ ok: true });
   } catch (err) {
-    logger.error({ err }, "Failed to insert analytics event");
-    res.status(500).json({ error: "Failed to store event" });
+    logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Failed to insert analytics event (fallback skipped)");
+    res.status(202).json({ ok: false });
   }
 });
 

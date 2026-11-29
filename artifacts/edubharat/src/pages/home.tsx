@@ -34,7 +34,7 @@ import { INDIAN_LANGUAGES } from "@/lib/constants";
 
 const PRODUCT_SHOWCASE = [
   {
-    href: "/english-guru",
+    href: "/english-guru/app?goal=office",
     name: "Office & Meetings",
     description: "Give a status update, disagree politely, ask for a deadline extension, present to a client on a video call.",
     icon: MessageCircle,
@@ -52,7 +52,7 @@ const PRODUCT_SHOWCASE = [
     linkClass: "text-blue-700",
   },
   {
-    href: "/english-guru",
+    href: "/english-guru/app?goal=customer",
     name: "Customer & BPO Calls",
     description: "Handle an angry customer, explain a refund policy, de-escalate — with accent clarity.",
     icon: PhoneCall,
@@ -61,7 +61,7 @@ const PRODUCT_SHOWCASE = [
     linkClass: "text-violet-700",
   },
   {
-    href: "/english-guru",
+    href: "/english-guru/app?goal=ielts",
     name: "IELTS & PTE Speaking",
     description: "Full examiner-format Part 1, 2 and 3 with band-wise feedback on fluency and pronunciation.",
     icon: GraduationCap,
@@ -178,7 +178,7 @@ function PrimaryLink({
     <Link
       href={withAcquisition(href)}
       onClick={onClick}
-      className={`inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-[#F97316] px-8 text-base font-extrabold text-white shadow-lg shadow-orange-500/25 transition-all hover:-translate-y-0.5 hover:bg-[#EA580C] hover:shadow-orange-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] focus-visible:ring-offset-2 ${className}`}
+      className={`inline-flex min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-[#F97316] px-6 sm:px-7 text-sm sm:text-base font-extrabold text-white shadow-lg shadow-orange-500/25 transition-all hover:-translate-y-0.5 hover:bg-[#EA580C] hover:shadow-orange-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] focus-visible:ring-offset-2 ${className}`}
     >
       {children}
     </Link>
@@ -200,7 +200,7 @@ function SecondaryLink({
     <Link
       href={withAcquisition(href)}
       onClick={onClick}
-      className={`inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl border-2 border-indigo-200 bg-white/95 px-7 text-base font-extrabold text-indigo-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${className}`}
+      className={`inline-flex min-h-13 items-center justify-center gap-2 whitespace-nowrap rounded-2xl border-2 border-indigo-200 bg-white/95 px-6 text-sm sm:text-base font-extrabold text-indigo-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${className}`}
     >
       {children}
     </Link>
@@ -260,15 +260,15 @@ export default function Home() {
   
   const heroTitle = useContent(
     "home.hero.title",
-    "Know the words but freeze when speaking? Find your flow in 10 seconds.",
+    "Speak English with confidence. Get ready for your interview. Find the right job.",
   );
   
   const heroSubtitle = useContent(
     "home.hero.subheadline",
-    "Practise real conversations with an AI teacher who switches to your mother tongue the second you get stuck — then brings you right back to English. No classes. No schedule. No judgement.",
+    "Practise speaking English with an AI teacher who helps in Hindi, Tamil, Telugu, and 10+ Indian languages whenever you get stuck. No classes, no judgement — start your 15-minute free trial right now.",
   );
-  const ctaPrimary = useContent("home.hero.startCta", "Start 15 Free Minutes");
-  const ctaCheck = useContent("home.hero.checkCta", "Get My 90-Second Communication Score");
+  const ctaPrimary = useContent("home.hero.startCta", "Start Speaking Free (15 min)");
+  const ctaCheck = useContent("home.hero.checkCta", "Practice Interview");
   
   const homePlans = PLANS.filter((p) => p.id === "free" || p.id === "credits");
   const heroTutor = TUTORS.find(t => t.id === "neha") || TUTORS[0]!;
@@ -305,9 +305,9 @@ export default function Home() {
                 <li className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-2"><Zap className="h-4 w-4 text-emerald-300" /> Works on 3G</li>
               </ul>
 
-              <div className="mt-10 hidden flex-col gap-4 sm:flex sm:flex-row">
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <PrimaryLink
-                  href="/english-guru"
+                  href="/english-guru/app"
                   onClick={() => {
                     track("home_cta_clicked", { cta: "start_english_guru", placement: "hero_primary" });
                     trackFunnel("cta_clicked", { cta: "start_english_guru", placement: "hero_primary" });
@@ -318,10 +318,10 @@ export default function Home() {
                   <ArrowRight className="h-5 w-5" />
                 </PrimaryLink>
                 <SecondaryLink
-                  href="/communication-check"
+                  href="/interview-ace"
                   onClick={() => {
-                    track("home_cta_clicked", { cta: "communication_score", placement: "hero_secondary" });
-                    trackFunnel("cta_clicked", { cta: "communication_score", placement: "hero_secondary" });
+                    track("home_cta_clicked", { cta: "practice_interview", placement: "hero_secondary" });
+                    trackFunnel("cta_clicked", { cta: "practice_interview", placement: "hero_secondary" });
                   }}
                   className="w-full sm:w-auto"
                 >
@@ -370,11 +370,11 @@ export default function Home() {
           </div>
         </section>
 
-        {/* MOBILE PRIMARY CTA (in-flow, per-page) */}
+        {/* MOBILE PRIMARY CTA (in-flow quick jump) */}
         <div className="container mx-auto max-w-6xl px-5 sm:px-8">
           <MobilePrimaryCTA
-            label="Start 15 Free Minutes"
-            href={withAcquisition("/english-guru")}
+            label="Start Speaking Free (15 min)"
+            href={withAcquisition("/english-guru/app")}
             onClick={() => {
               track("home_cta_clicked", { cta: "start_english_guru", placement: "mobile_primary" });
               trackFunnel("cta_clicked", { cta: "start_english_guru", placement: "mobile_primary" });
@@ -427,37 +427,46 @@ export default function Home() {
           </div>
         </section>
 
-        {/* HOW IT WORKS */}
+        {/* 3-STEP CONNECTED LEARNING JOURNEY */}
         <section className="py-10 sm:py-16 bg-white border-y border-border/50">
           <div className="container mx-auto max-w-6xl px-5 sm:px-8">
-            <div className="text-center mb-16">
+            <div className="text-center mb-12">
+              <p className="mb-2 text-[10px] font-extrabold uppercase tracking-widest text-primary">One Connected Journey</p>
               <h2 className="text-3xl font-extrabold tracking-tight text-secondary sm:text-4xl">
-                Three taps to your first English conversation.
+                Speak. Practise Interviews. Get Hired.
               </h2>
             </div>
-            <div className="grid gap-8 md:grid-cols-3 relative">
-                <div className="absolute left-[16.666%] right-[16.666%] top-12 -z-10 hidden h-0.5 bg-gradient-to-r from-transparent via-border to-transparent md:block" />
-              <div className="text-center bg-white px-4">
-                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-100 text-2xl font-extrabold text-orange-700 shadow-sm mb-6">1</div>
-                <h3 className="text-xl font-extrabold text-secondary">Pick a teacher</h3>
-                <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
-                  Neha Ma'am for pronunciation. Maya Ma'am for business English. Arjun Sir for interviews. Each one speaks English plus Indian languages.
+            <div className="grid gap-6 md:grid-cols-3 relative">
+              <Link href="/english-guru/app" className="group rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-orange-300 hover:shadow-md">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-100 text-xl font-extrabold text-orange-700 shadow-sm mb-4">1</div>
+                <h3 className="text-lg font-extrabold text-secondary">Speak daily with AI teacher</h3>
+                <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
+                  Practise real conversations with instant Hindi, Tamil or Telugu explanations whenever you hesitate.
                 </p>
-              </div>
-              <div className="text-center bg-white px-4">
-                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100 text-2xl font-extrabold text-blue-700 shadow-sm mb-6">2</div>
-                <h3 className="text-xl font-extrabold text-secondary">Just start talking</h3>
-                <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
-                  Press the mic and speak — in English, in Hindi, or a mix. No script to follow, no lesson to finish. It is a conversation, not a test.
+                <span className="mt-4 inline-flex items-center gap-1 text-xs font-extrabold text-[#F97316] group-hover:underline">
+                  Start speaking free <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+              <Link href="/interview-ace" className="group rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-blue-300 hover:shadow-md">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-100 text-xl font-extrabold text-blue-700 shadow-sm mb-4">2</div>
+                <h3 className="text-lg font-extrabold text-secondary">Practice mock interviews</h3>
+                <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
+                  Rehearse HR, BFSI, Sales, and Tech interviews one question at a time with instant scores and sample answers.
                 </p>
-              </div>
-              <div className="text-center bg-white px-4">
-                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-2xl font-extrabold text-emerald-700 shadow-sm mb-6">3</div>
-                <h3 className="text-xl font-extrabold text-secondary">Get your score</h3>
-                <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
-                  After every session: what you said well, the exact words you stumbled on, and three sentences to practise tomorrow. Your score moves.
+                <span className="mt-4 inline-flex items-center gap-1 text-xs font-extrabold text-blue-700 group-hover:underline">
+                  Try Interview Ace <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+              <Link href="/rozgar-samachar" className="group rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-emerald-300 hover:shadow-md">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-xl font-extrabold text-emerald-700 shadow-sm mb-4">3</div>
+                <h3 className="text-lg font-extrabold text-secondary">Apply to matched jobs</h3>
+                <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
+                  Find verified job opportunities matching your communication strength and interview readiness.
                 </p>
-              </div>
+                <span className="mt-4 inline-flex items-center gap-1 text-xs font-extrabold text-emerald-700 group-hover:underline">
+                  Explore jobs <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
             </div>
           </div>
         </section>
@@ -723,7 +732,7 @@ export default function Home() {
             </p>
             <div className="mt-10 flex flex-col justify-center gap-4 sm:flex-row">
               <PrimaryLink
-                href="/english-guru"
+                href="/english-guru/app"
                 onClick={() => {
                   track("home_cta_clicked", { cta: "start_english_guru", placement: "footer" });
                   trackFunnel("cta_clicked", { cta: "start_english_guru", placement: "footer" });

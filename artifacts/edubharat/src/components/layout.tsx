@@ -1,13 +1,14 @@
 import { Link, useLocation } from "wouter";
 import { Navbar } from "./navbar";
+import { MobileBottomNav } from "./mobile-bottom-nav";
 import { MobileStickyCTA, shouldShowMobileStickyCTA } from "./mobile-sticky-cta";
 import { useContent } from "@/lib/use-content";
 
 const PRODUCT_LINKS = [
-  { href: "/english-guru", label: "English Guru" },
+  { href: "/english-guru/app", label: "English Guru Live" },
   { href: "/interview-ace", label: "Mock Interview" },
+  { href: "/rozgar-samachar", label: "Jobs (Rozgar Samachar)" },
   { href: "/tools-pro", label: "Tools Pro" },
-  { href: "/rozgar-samachar", label: "Rozgar Samachar" },
   { href: "/resume-intelligence", label: "Resume Intelligence" },
   { href: "/communication-check", label: "Communication Check" },
   { href: "/learning-journey", label: "Learning Journey" },
@@ -155,7 +156,9 @@ export function Layout({
   showFooter?: boolean;
 }) {
   const [location] = useLocation();
-  const showMobileCtaSpace = !compact && shouldShowMobileStickyCTA(location);
+  const pathOnly = location.split("?")[0] ?? "/";
+  const hasBottomNav = !["/b2b", "/admin", "/login"].some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`));
+  const showMobileCtaSpace = !compact && (shouldShowMobileStickyCTA(location) || hasBottomNav);
   return (
     <div className={compact ? "flex h-[100dvh] flex-col overflow-hidden bg-background" : "flex min-h-[100dvh] flex-col"}>
       <a
@@ -176,7 +179,9 @@ export function Layout({
         {children}
       </main>
       {showFooter && <Footer />}
-      {/* Global mobile sticky CTA — hides itself on product / admin / auth routes */}
+      {/* Persistent mobile bottom navigation bar for primary learner journey */}
+      <MobileBottomNav />
+      {/* Global mobile sticky CTA — kept for compatibility */}
       <MobileStickyCTA />
     </div>
   );

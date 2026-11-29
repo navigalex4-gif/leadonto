@@ -150,7 +150,7 @@ function applyLanguageQuality(
   const effectiveResponseLanguage = resolved.responseLanguage;
   const effectiveNativeInputDetected = resolved.nativeInputDetected;
   const requestedText = `${latestStudentText(prompt)}\n${system ?? ""}`;
-  const nativePolicy = (applyNativeLanguagePolicy(latestStudentText(prompt) + "\n\n" + COMMERCIAL_OUTPUT_QUALITY_RULE), system);
+  const nativePolicy = applyNativeLanguagePolicy(latestStudentText(prompt), system);
   const explicitLanguagePolicy =
     effectiveResponseLanguage
     && effectiveResponseLanguage !== "English"

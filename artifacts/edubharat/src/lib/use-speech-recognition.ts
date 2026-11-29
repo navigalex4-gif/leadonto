@@ -40,9 +40,59 @@ type SpeechRecognitionOptions = {
 };
 
 function getMimeType(): string {
-  if (typeof MediaRecorder === "undefined") return "";
-  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/aac"];
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
+async function acquireMicStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+      throw err;
+    }
+    // Fallback for mobile drivers/WebViews that reject custom echo/channel constraints
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+function createSafeMediaRecorder(stream: MediaStream): MediaRecorder {
+  const mimeType = getMimeType();
+  const configs: MediaRecorderOptions[] = mimeType
+    ? [{ mimeType, audioBitsPerSecond: 96_000 }, { mimeType }, {}]
+    : [{ audioBitsPerSecond: 96_000 }, {}];
+  for (const cfg of configs) {
+    try {
+      return Object.keys(cfg).length ? new MediaRecorder(stream, cfg) : new MediaRecorder(stream);
+    } catch {
+      // Try looser MediaRecorder configuration for iOS Safari / Android Chrome variants
+    }
+  }
+  return new MediaRecorder(stream);
+}
+
+function formatMicError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : "";
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  if (name === "NotAllowedError" || name === "PermissionDeniedError" || /permission|denied|not allowed/i.test(raw)) {
+    return "माइक की अनुमति बंद है — कृपया ब्राउज़र में ताला (🔒) दबाकर माइक Allow करें, या नीचे टाइप करें। (Mic permission blocked — allow Microphone in browser settings or type below.)";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError" || /not found|no device/i.test(raw)) {
+    return "कोई माइक्रोफ़ोन नहीं मिला — कृपया माइक/इयरफ़ोन जांचें या नीचे टाइप करें। (No microphone detected — check your mic or type below.)";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "माइक किसी दूसरे ऐप में व्यस्त है — कृपया बाकी कॉल/ऐप बंद करके फिर टैप करें। (Mic is busy in another app — close other audio apps and tap again.)";
+  }
+  return raw || "माइक शुरू नहीं हो पाया — कृपया फिर से टैप करें या नीचे टाइप करें। (Could not start microphone — tap again or type below.)";
 }
 
 /**
@@ -113,8 +163,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     typeof window !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== "undefined" &&
-    Boolean(window.AudioContext || (window as AnyWindow).webkitAudioContext) &&
-    Boolean(getMimeType());
+    Boolean(window.AudioContext || (window as AnyWindow).webkitAudioContext);
 
   const clearTimers = useCallback(() => {
     if (wakeTimerRef.current !== null) clearTimeout(wakeTimerRef.current);
@@ -294,8 +343,10 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       }
     } finally {
       transcribingRef.current = false;
+      liveFinalizingRef.current = false;
       if (generation === generationRef.current && shouldContinueRef.current) {
         setStatus("listening");
+        retryCaptureRef.current?.();
       }
     }
   }, [base, language]);
@@ -308,11 +359,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
   const startUtteranceRecorder = useCallback(() => {
     if (!streamRef.current || utteranceRecorderRef.current) return;
     try {
-      const mimeType = getMimeType();
-      const recorder = new MediaRecorder(
-        streamRef.current,
-        mimeType ? { mimeType, audioBitsPerSecond: 128_000 } : { audioBitsPerSecond: 128_000 },
-      );
+      const recorder = createSafeMediaRecorder(streamRef.current);
       utteranceRecorderChunksRef.current = [];
       recorder.ondataavailable = (event) => {
         if (event.data.size) utteranceRecorderChunksRef.current.push(event.data);
@@ -352,22 +399,17 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
   const prepareMicrophone = useCallback(async (): Promise<boolean> => {
     if (!isSupported) return false;
     try {
-      if (!streamRef.current) {
-        streamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-            sampleRate: { ideal: 48_000 },
-            sampleSize: { ideal: 16 },
-          },
-        });
+      if (!streamRef.current || streamRef.current.getTracks().every((t) => t.readyState !== "live")) {
+        streamRef.current = await acquireMicStream();
       }
       if (!contextRef.current) {
         const AC = window.AudioContext ?? (window as AnyWindow).webkitAudioContext;
         if (!AC) throw new Error("Audio input is not supported in this browser.");
-        contextRef.current = new AC({ latencyHint: "interactive", sampleRate: 48_000 });
+        try {
+          contextRef.current = new AC({ latencyHint: "interactive" });
+        } catch {
+          contextRef.current = new AC();
+        }
         const source = contextRef.current.createMediaStreamSource(streamRef.current);
         const analyser = contextRef.current.createAnalyser();
         analyser.fftSize = 1024;
@@ -381,7 +423,8 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     } catch (err) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
-      setError(err instanceof Error ? err.message : "Microphone access failed.");
+      setError(formatMicError(err));
+      setStatus("error");
       return false;
     }
   }, [isSupported]);
@@ -437,23 +480,18 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     captureStartingRef.current = true;
     const generation = generationRef.current;
     try {
-      if (!streamRef.current) {
-        streamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-            sampleRate: { ideal: 48_000 },
-            sampleSize: { ideal: 16 },
-          },
-        });
+      if (!streamRef.current || streamRef.current.getTracks().every((t) => t.readyState !== "live")) {
+        streamRef.current = await acquireMicStream();
       }
       if (!shouldContinueRef.current || generation !== generationRef.current) return;
       if (!contextRef.current) {
         const AC = window.AudioContext ?? (window as AnyWindow).webkitAudioContext;
         if (!AC) throw new Error("Audio input is not supported in this browser.");
-        contextRef.current = new AC({ latencyHint: "interactive", sampleRate: 48_000 });
+        try {
+          contextRef.current = new AC({ latencyHint: "interactive" });
+        } catch {
+          contextRef.current = new AC();
+        }
         const source = contextRef.current.createMediaStreamSource(streamRef.current);
         const analyser = contextRef.current.createAnalyser();
         analyser.fftSize = 1024;
@@ -471,11 +509,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       }, WARMUP_MS);
 
       if (!recorderRef.current) {
-        const mimeType = getMimeType();
-        const recorder = new MediaRecorder(
-          streamRef.current!,
-          mimeType ? { mimeType, audioBitsPerSecond: 128_000 } : { audioBitsPerSecond: 128_000 },
-        );
+        const recorder = createSafeMediaRecorder(streamRef.current!);
         recorderRef.current = recorder;
         recorder.ondataavailable = (event) => {
           if (!event.data.size) return;
@@ -604,7 +638,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     } catch (err) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
-      setError(err instanceof Error ? err.message : "Microphone access failed.");
+      setError(formatMicError(err));
       setStatus("error");
     } finally {
       captureStartingRef.current = false;
@@ -695,6 +729,32 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     setError(null);
   }, [stop]);
 
+  // Manual "Done speaking / Send now" trigger for noisy rooms or mobile users
+  const finishCurrentSpeech = useCallback(() => {
+    const recorder = recorderRef.current;
+    if (!shouldContinueRef.current || transcribingRef.current || liveFinalizingRef.current) return false;
+    const rawChunks = utteranceActiveRef.current
+      ? utteranceChunksRef.current
+      : rollingChunksRef.current;
+    const combined = [
+      ...(recordingHeaderRef.current ? [recordingHeaderRef.current] : []),
+      ...rawChunks.filter((c) => c !== recordingHeaderRef.current),
+    ];
+    if (!combined.length && !utteranceRecorderRef.current) return false;
+    liveFinalizingRef.current = true;
+    utteranceActiveRef.current = false;
+    utteranceIdRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    previewInFlightRef.current = false;
+    const mimeType = recorder?.mimeType || getMimeType() || "audio/webm";
+    const fallbackBlob = new Blob(combined, { type: mimeType });
+    utteranceChunksRef.current = [];
+    rollingChunksRef.current = [];
+    finishUtteranceRecorder(generationRef.current, fallbackBlob);
+    return true;
+  }, [finishUtteranceRecorder]);
+
   useEffect(() => stop, [stop]);
 
   // If TTS wakes the mic while an utterance is still being transcribed,
@@ -745,6 +805,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     start,
     startContinuous,
     prepareMicrophone,
+    finishCurrentSpeech,
     stop,
     reset,
     blockFor,

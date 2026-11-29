@@ -93,7 +93,7 @@ function interviewerDisplayName(name: string): string {
 }
 
 function spokenRoleLabel(label: string): string {
-  return label.replace(/\s+Interview$/i, "").trim() || label;
+  return (label.split("·")[0] ?? label).replace(/\s+Interview$/i, "").trim() || label;
 }
 
 type CompetencyRating = { rating: number; comment: string };
@@ -322,10 +322,10 @@ function humourGuidance(answer: string, seed: string, turn: number, weak: boolea
 }
 
 const INTERVIEW_OPENINGS = [
-  (name: string, role: string) => `Hello, I'm ${name}. Please introduce yourself and share one experience that prepared you for ${role} work.`,
-  (name: string, role: string) => `Hello, I'm ${name}. Tell me about your background, then describe a project, customer interaction, or responsibility relevant to ${role}.`,
-  (name: string, _role: string) => `Hello, I'm ${name}. Give me a brief introduction and one example of how you solved a problem while studying or working.`,
-  (name: string, role: string) => `Hello, I'm ${name}. Tell me what interests you about ${role} and one strength you would bring to the role.`,
+  (_name: string, role: string) => `Tell me about yourself and one thing that makes you a good fit for ${role} work.`,
+  (_name: string, role: string) => `Briefly introduce yourself and share a task or experience relevant to ${role}.`,
+  (_name: string, _role: string) => `Give me a quick self-introduction and one problem you solved recently.`,
+  (_name: string, role: string) => `Why are you interested in ${role} work, and what is your key strength?`,
 ];
 
 const AREA_FALLBACK_QUESTIONS: Record<string, string[]> = {
@@ -1200,7 +1200,7 @@ Give practical help a nervous beginner could use in the next 20 seconds. Return 
 No markdown, no extra keys.`,
         `You are a calm, encouraging interview coach in India. Be concrete and brief.`,
         undefined,
-        { endpoint: "/api/ai/stream?provider=quality", maxTokens: 400, timeoutMs: 12_000 },
+        { endpoint: "/api/ai/conversation?fast=1", maxTokens: 280, timeoutMs: 8_000 },
       );
       const cleaned = text.replace(/```json\s*/g, "").replace(/```/g, "").trim();
       const start = cleaned.indexOf("{");
@@ -1248,7 +1248,7 @@ Score accurately for an Indian job candidate. Return STRICT JSON only:
 Judge relevance to question, technical accuracy, clarity of thought, and English confidence. Do not penalise an Indian accent. No markdown.`,
         `You are a supportive, expert Indian interview coach. Give precise, constructive bilingual feedback.`,
         undefined,
-        { endpoint: "/api/ai/stream?provider=quality", maxTokens: 420, timeoutMs: 12_000 },
+        { endpoint: "/api/ai/conversation?fast=1", maxTokens: 320, timeoutMs: 9_000 },
       );
       const cleaned = text.replace(/```json\s*/g, "").replace(/```/g, "").trim();
       const start = cleaned.indexOf("{");
@@ -1278,7 +1278,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
           fluency: clamp(j.accuracy ?? j.fluency),
         });
         setStrengthOpen(true);
-        setShowFeedbackModal(true);
+        // Keep the live inline feedback card updated without forcefully modal-hijacking Question 2 mid-speech;
+        // candidates can tap "Full Feedback Card" whenever they want to inspect it.
       }
     } catch { /* feedback is optional — never block the interview */ }
     finally { setFeedbackLoading(false); }
@@ -1506,17 +1507,14 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // request, while this function is still running from the Begin button gesture.
     // Waiting until after the AI request can make Chrome/Brave reject Speech-
     // Recognition without a useful permission prompt.
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micStream.getTracks().forEach(track => track.stop());
-      } catch {
+    if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
+      const ok = await speech.prepareMicrophone();
+      if (!ok) {
         toast({
-          title: "Microphone access is needed",
-          description: "Allow microphone access for this site, then tap Begin again.",
+          title: "माइक अनुमति आवश्यक है · Microphone needed",
+          description: "कृपया ब्राउज़र में माइक Allow करें या नीचे टाइप करें। (Allow mic access or type your answers.)",
           variant: "destructive",
         });
-        return;
       }
     }
     // Don't decide guest vs. paid until auth has resolved — otherwise a signed-in
@@ -1845,10 +1843,10 @@ STYLE — important:
 - The Next line must be the question ONLY — no greeting, no preamble, no name.
 
 Output format — exactly one line, nothing else:
-Next: <the interview question only, may start with a short natural bridge>`,
-           `You are ${displayCoachName}, ${coach.role}. ${coach.style} ${coach.promptStyle} You are the domain-specialist interviewer for ${interviewRoleLabel}. Treat ${interviewRoleLabel} as the authoritative target role and ask questions grounded in its real work, tools, decisions, risks and success measures. You conduct a professional but warm, personable interview that covers a BROAD range of areas and never fixates on one topic. Speak like a real person in a live interview: use contractions, natural rhythm, short spoken phrases, and simple everyday English. React briefly to a concrete detail from the candidate's answer before the next question when it feels natural. Use full spoken forms for acronyms and business terms where possible (say "R B I", "H R", or "A I", not compressed letter strings). Introduce yourself by name only; never call yourself Sir, Ma'am, or Madam. Keep the tone focused on the interview rather than casual conversation. Avoid scripted corporate phrases, repeated praise, and report-like wording. Use light humour only when it fits; never sarcasm, never at the candidate's expense. Never use markdown or action words.`,
+Next: <the interview question only>`,
+           `You are ${displayCoachName}, ${coach.role} interviewing for ${spokenInterviewRoleLabel}. Ask one crisp, realistic follow-up question tailored to ${interviewRoleLabel}. Do not greet, do not introduce yourself, do not repeat prior topics, use everyday spoken English with spaced acronyms ("H R", "A I"), no markdown.`,
           undefined,
-            { endpoint: "/api/ai/stream?provider=quality", maxTokens: 180, timeoutMs: 10_000 }
+          { endpoint: "/api/ai/conversation?fast=1", maxTokens: 110, timeoutMs: 7_500 }
         ),
         streamDeadlinePromise,
       ]);
@@ -2859,6 +2857,24 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             {answered.map((q, i) => <QuestionReview key={i} q={q} idx={i} coachName={displayCoachName} hasReport={!!report} />)}
         </div>
 
+        {/* Connected Next Steps Funnel */}
+        <Card className="border border-orange-200 bg-orange-50/40 shadow-xs">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-orange-800">अगला कदम · Next Recommended Steps</p>
+              <p className="text-xs text-slate-600 mt-0.5">Strengthen your English fluency, explore matched vacancies, or track your scores.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/english-guru/app">
+                <Button size="sm" variant="outline" className="text-xs font-bold bg-white">Practise English</Button>
+              </Link>
+              <Link href={`/rozgar-samachar?q=${encodeURIComponent(spokenInterviewRoleLabel)}`}>
+                <Button size="sm" className="text-xs font-bold bg-[#F97316] hover:bg-[#C2410C]">See Matched Jobs →</Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Actions */}
         <div className="flex gap-2 sm:gap-3 justify-center flex-wrap pb-6">
           <Button className="w-full sm:w-auto" variant="outline" onClick={downloadReport}>
@@ -2924,7 +2940,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
   // ── Interview — Video Call Mode ────────────────────────────────────────────
   return (
-    <div className={`fixed inset-0 bg-slate-50 text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`} style={{ top: 56 }}>
+    <div className={`fixed inset-0 bg-slate-50 text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
 
       {/* ── Top HUD ──────────────────────────────────────────────────────── */}
       <div className="shrink-0 flex items-center justify-between px-3 sm:px-4 py-2 bg-white border-b border-slate-200 shadow-sm z-10 gap-2">
@@ -2941,7 +2957,15 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           <span className="text-slate-800 text-xs sm:text-sm font-bold truncate">{displayCoachName}</span>
           <span className="text-slate-500 text-xs truncate hidden sm:inline">· {typeMeta.icon} {typeMeta.label} · {experience}</span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowLangSheet(true)}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 min-h-[32px]"
+            aria-label="Choose helper language"
+          >
+            🌐 <span className="hidden sm:inline">{helperLanguage}</span>
+          </button>
           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-900 border border-orange-200">
             ब्लॉक {Math.min(5, Math.floor(elapsedSeconds / interviewBlockSeconds(duration)) + 1)} / 5
           </span>
@@ -3336,43 +3360,64 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         />
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Mic status pill */}
+          {/* Mic status & manual tap controls */}
            {isRecording ? (
-             <div
-               className={`flex h-8 min-w-24 items-center justify-center gap-1 overflow-hidden rounded-full border px-2 ${
-                 speech.status === "processing"
-                   ? "border-blue-300 bg-blue-50"
-                   : speech.status === "warming"
-                   ? "border-amber-300 bg-amber-50"
-                   : "border-green-200 bg-green-50"
-               }`}
-               aria-label="Candidate microphone level"
-             >
-               {[0.5, 0.8, 1, 0.7, 0.9, 0.6, 0.85, 0.55].map((multiplier, index) => (
-                 <span
-                   key={index}
-                   className={`block w-1 rounded-full transition-all duration-75 ${
-                     speech.status === "processing" ? "bg-blue-500" : speech.status === "warming" ? "bg-amber-500" : "bg-green-500"
-                   }`}
-                   style={{ height: `${Math.max(12, Math.round(Math.max(0.08, speech.audioLevel) * multiplier * 100))}%` }}
-                 />
-               ))}
-             </div>
+             <>
+               <div
+                 className={`flex h-9 min-w-28 items-center justify-center gap-1 overflow-hidden rounded-full border px-3 ${
+                   speech.status === "processing"
+                     ? "border-blue-300 bg-blue-50"
+                     : speech.status === "warming"
+                     ? "border-amber-300 bg-amber-50"
+                     : "border-green-200 bg-green-50"
+                 }`}
+                 aria-label="Candidate microphone level"
+               >
+                 {[0.5, 0.8, 1, 0.7, 0.9, 0.6, 0.85, 0.55].map((multiplier, index) => (
+                   <span
+                     key={index}
+                     className={`block w-1 rounded-full transition-all duration-75 ${
+                       speech.status === "processing" ? "bg-blue-500" : speech.status === "warming" ? "bg-amber-500" : "bg-green-500"
+                     }`}
+                     style={{ height: `${Math.max(12, Math.round(Math.max(0.08, speech.audioLevel) * multiplier * 100))}%` }}
+                   />
+                 ))}
+                 <span className="ml-1.5 text-[11px] font-bold text-green-800 whitespace-nowrap">
+                   {speech.status === "processing" ? "समझ रहे हैं..." : "सुन रहे हैं"}
+                 </span>
+               </div>
+               {speech.status !== "processing" && (
+                 <Button
+                   type="button"
+                   size="sm"
+                   onClick={() => speech.finishCurrentSpeech()}
+                   className="min-h-[38px] rounded-full bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-3.5 shrink-0"
+                 >
+                   बोल लिया · Done Speaking
+                 </Button>
+               )}
+             </>
            ) : (
-             <div className="flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-500">
-               <MicOff className="w-3 h-3" />
-               {speech.isSupported ? "Mic paused" : "No mic"}
-             </div>
+             <Button
+               type="button"
+               size="sm"
+               onClick={toggleRecording}
+               disabled={!speech.isSupported}
+               className="min-h-[38px] rounded-full bg-orange-600 hover:bg-orange-700 text-white px-4 text-xs font-bold shrink-0"
+             >
+               <Mic className="w-3.5 h-3.5 mr-1.5" />
+               {speech.isSupported ? "माइक चालू करें · Tap to Speak" : "No mic"}
+             </Button>
            )}
-           {isRecording && speech.error && (
-             <span className="max-w-[14rem] truncate text-xs text-red-600" title={speech.error}>{speech.error}</span>
+           {speech.error && (
+             <span className="max-w-full sm:max-w-[20rem] text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1" title={speech.error}>{speech.error}</span>
            )}
           <Button
             variant="ghost"
             size="sm"
             onClick={toggleRecording}
             disabled={!speech.isSupported}
-            className="text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-xs shrink-0"
+            className="text-slate-600 hover:text-slate-800 hover:bg-slate-100 text-xs min-h-[38px] shrink-0"
           >
             {autoListenEnabled ? "Pause mic" : "Resume mic"}
           </Button>
@@ -3381,37 +3426,32 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
              variant="ghost"
              size="sm"
              onClick={cameraOn ? stopWebcam : () => void startWebcam()}
-             className="text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-xs shrink-0"
+             className="text-slate-600 hover:text-slate-800 hover:bg-slate-100 text-xs min-h-[38px] shrink-0"
              title={cameraOn ? "Turn camera off" : "Turn camera on"}
            >
              {cameraOn ? "Camera off" : "Camera on"}
            </Button>
 
-          {isRecording && speech.error && (
+          {speech.error && (
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 text-xs shrink-0"
+              className="text-amber-700 border-amber-300 hover:bg-amber-50 text-xs min-h-[38px] shrink-0"
               onClick={async () => {
-                if (navigator.mediaDevices?.getUserMedia) {
-                  try {
-                    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    micStream.getTracks().forEach(track => track.stop());
-                  } catch {
-                    toast({
-                      title: "Microphone still unavailable",
-                      description: "Allow the microphone in browser site settings, then try again.",
-                      variant: "destructive",
-                    });
-                    return;
-                  }
+                const ok = await speech.prepareMicrophone();
+                if (!ok) {
+                  toast({
+                    title: "माइक बंद है · Microphone still unavailable",
+                    description: "ऊपर ब्राउज़र बार में माइक Allow करें या नीचे टाइप करें।",
+                    variant: "destructive",
+                  });
+                  return;
                 }
-                // Reset the hook error and let the existing auto-listen effect
-                // start one fresh recognizer. This avoids competing instances.
                 speech.reset();
+                setAutoListenEnabled(true);
                 setIsRecording(false);
                 setTimeout(() => {
-                  if (phaseRef.current === "interview" && autoListenEnabled) {
+                  if (phaseRef.current === "interview") {
                     setIsRecording(true);
                   }
                 }, 0);
@@ -3458,6 +3498,16 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           onDismiss={gam.dismissCelebration}
         />
       )}
+      <LanguageSheet
+        open={showLangSheet}
+        onClose={() => setShowLangSheet(false)}
+        showQuestionLangSetting={true}
+        onSave={(settings) => {
+          setHelperLanguage(settings.helpLang);
+          updateProfile({ preferredLanguage: settings.helpLang });
+          setQuestionTranslation(null);
+        }}
+      />
       </div>
     </div>
   );

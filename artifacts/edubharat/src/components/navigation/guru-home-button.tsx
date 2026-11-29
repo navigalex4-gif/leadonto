@@ -71,7 +71,8 @@ export function GuruHomeButton({
   if (variant === "floating") {
     buttonClasses = `${baseTouchTarget} inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/95 hover:bg-white text-slate-800 shadow-md border border-slate-200/80 backdrop-blur-sm transition-all active:scale-95 text-xs font-bold z-30`;
   } else if (variant === "header") {
-    buttonClasses = `${baseTouchTarget} inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors active:scale-95`;
+    const hasCustomText = /\btext-/.test(className);
+    buttonClasses = `${baseTouchTarget} inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 ${hasCustomText ? "" : "text-slate-800"} font-bold text-xs transition-colors active:scale-95`;
   } else if (variant === "nav-item") {
     buttonClasses = `${baseTouchTarget} flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-slate-700 hover:text-slate-950 active:scale-95 transition-colors`;
   } else {
@@ -87,7 +88,7 @@ export function GuruHomeButton({
         aria-label="होम पेज पर जाएं · Go to Home"
         className={`${buttonClasses} ${className}`}
       >
-        <Home className="h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+        <Home className="h-4 w-4 shrink-0 text-current" aria-hidden="true" />
         {variant === "nav-item" ? (
           <span className="text-[10px] font-bold leading-tight tracking-tight">होम · Home</span>
         ) : (

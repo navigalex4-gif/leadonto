@@ -293,9 +293,27 @@ async function computeEnvelope(blob: Blob): Promise<Envelope | null> {
  * single chunk if the split produces nothing usable.
  */
 function splitSentenceChunks(text: string): string[] {
-  const clean = text.trim();
+  const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return [];
-  return [clean];
+  // Split at sentence endings (. ! ? ।) so the first sentence starts playing in ~0.7s
+  // while remaining sentences prefetch in parallel.
+  const rawParts = clean
+    .split(/(?<=[.!?।])\s+(?=\S)/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (rawParts.length <= 1) return [clean];
+
+  const merged: string[] = [];
+  for (const part of rawParts) {
+    const prev = merged[merged.length - 1];
+    // Merge very short fragments into neighbor so prosody stays natural without extra HTTP round-trips
+    if (prev && (prev.length < 18 || part.length < 18) && prev.length + part.length < 150) {
+      merged[merged.length - 1] = `${prev} ${part}`.trim();
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
 }
 
 const SCRIPT_LANGUAGE_RANGES: Array<{ language: string; re: RegExp }> = [
@@ -488,6 +506,56 @@ function runNextQueuedSpeech(): void {
  * superseded this utterance. A chunk that fails to fetch/synthesise is
  * skipped (not fatal) so one bad sentence doesn't silence the whole reply.
  */
+const _prefetchedChunks = new Map<string, Promise<Blob | null>>();
+
+function fetchChunkBlob(
+  chunk: SpeechChunk,
+  gender: "male" | "female",
+  options: GoogleSpeakOptions,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return fetch(`${BASE}/api/tts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({
+      text: chunk.text,
+      language: chunk.language,
+      gender,
+      voiceStyle: options.voiceStyle,
+      nativeLanguage: options.nativeLanguage,
+      speechStyle: options.speechStyle,
+    }),
+    signal,
+  });
+}
+
+function prefetchNextChunk(
+  chunks: SpeechChunk[],
+  nextIndex: number,
+  myGen: number,
+  gender: "male" | "female",
+  options: GoogleSpeakOptions,
+) {
+  if (nextIndex >= chunks.length) return;
+  const nextChunk = chunks[nextIndex]!;
+  const key = `${myGen}:${nextIndex}:${nextChunk.text}`;
+  if (_prefetchedChunks.has(key)) return;
+  const p = fetchChunkBlob(nextChunk, gender, options)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return blob.type.startsWith("audio/") && blob.size >= 512 ? blob : null;
+    })
+    .catch(() => null);
+  _prefetchedChunks.set(key, p);
+  // Keep prefetch cache bounded
+  if (_prefetchedChunks.size > 16) {
+    const oldest = _prefetchedChunks.keys().next().value;
+    if (oldest) _prefetchedChunks.delete(oldest);
+  }
+}
+
 function playChunkChain(
   chunks: SpeechChunk[],
   index: number,
@@ -505,15 +573,12 @@ function playChunkChain(
   const language = chunk.language;
   const ctrl = new AbortController();
   _abort = ctrl;
-  // Gemini TTS may take longer on a cold start or during provider congestion.
-  // Keep this below the server's 90s provider timeout, but do not abort valid
-  // WAV generation after only 12 seconds.
   const hangTimer = setTimeout(() => {
     if (_abort === ctrl) {
-      console.error("[TTS] Google TTS request timed out after 30 seconds");
+      console.error("[TTS] TTS request timed out after 15 seconds");
       ctrl.abort();
     }
-  }, 20_000);
+  }, 15_000);
   const next = () => playChunkChain(chunks, index + 1, myGen, gender, options, onAllDone);
   const useFallbackThenNext = () => {
     if (myGen !== _speakGen) return;
@@ -529,69 +594,58 @@ function playChunkChain(
     return true;
   };
 
-  fetch(`${BASE}/api/tts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({
-      text: chunkText, language, gender,
-      voiceStyle: options.voiceStyle, nativeLanguage: options.nativeLanguage,
-      speechStyle: options.speechStyle,
-    }),
-    signal: ctrl.signal,
-  })
-    .then(async (res) => {
-      clearTimeout(hangTimer);
-      if (myGen !== _speakGen) return;
-      if (!res.ok || ctrl.signal.aborted) {
-        const providerError = ctrl.signal.aborted
-          ? "request aborted or timed out"
-          : await res.text().catch(() => "");
-        console.error("[TTS] Google TTS API request failed", {
-          status: res.status,
-          detail: providerError.slice(0, 1200),
-        });
-        // A rate-limited retry would immediately consume another rejected
-        // request from the same window. Speak through the local browser voice
-        // instead so the learner still hears the turn and the mic is released.
-        if (!ctrl.signal.aborted && res.status === 429) {
-          console.warn("[TTS] server rate limited; using browser voice fallback");
-          useFallbackThenNext();
-          return;
-        }
-        // Client/configuration errors cannot be fixed by repeating the same
-        // request. Keep one retry only for transient server-side failures.
-        if (!ctrl.signal.aborted && res.status >= 400 && res.status < 500) {
-          useFallbackThenNext();
-          return;
-        }
-        if (!ctrl.signal.aborted && retry()) return;
-        useFallbackThenNext();
-        return;
-      }
+  // Start prefetching chunk+1 immediately so sentence transitions have ~0ms gap
+  prefetchNextChunk(chunks, index + 1, myGen, gender, options);
 
-      const selectedVoice = res.headers.get("X-TTS-Voice") ?? res.headers.get("X-TTS-Model");
-      console.info("[TTS] selected voice", {
-        provider: res.headers.get("X-TTS-Provider"),
-        voice: selectedVoice,
+  const prefetchKey = `${myGen}:${index}:${chunkText}`;
+  const prefetched = _prefetchedChunks.get(prefetchKey);
+  if (prefetched) _prefetchedChunks.delete(prefetchKey);
+
+  const loadAudioBlob = async (): Promise<Blob | null> => {
+    if (prefetched) {
+      const hit = await prefetched;
+      if (hit) return hit;
+    }
+    const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal);
+    if (!res.ok || ctrl.signal.aborted) {
+      const providerError = ctrl.signal.aborted
+        ? "request aborted or timed out"
+        : await res.text().catch(() => "");
+      console.error("[TTS] API request failed", {
+        status: res.status,
+        detail: providerError.slice(0, 1200),
       });
-      const blob = await res.blob();
-      if (myGen !== _speakGen) return;
-      if (!blob.type.startsWith("audio/")) {
-        console.error("[TTS] Server returned a non-audio response", {
-          contentType: blob.type || res.headers.get("content-type") || "unknown",
-          body: (await blob.text().catch(() => "")).slice(0, 1200),
-        });
-        if (retry()) return;
+      if (!ctrl.signal.aborted && res.status === 429) {
         useFallbackThenNext();
-        return;
+        return null;
       }
-      if (blob.size < 512) {
-        console.warn("[TTS] audio blob too small (%d bytes) — skipping chunk", blob.size);
-        if (retry()) return;
+      if (!ctrl.signal.aborted && res.status >= 400 && res.status < 500) {
         useFallbackThenNext();
-        return;
+        return null;
       }
+      if (!ctrl.signal.aborted && retry()) return null;
+      useFallbackThenNext();
+      return null;
+    }
+    const selectedVoice = res.headers.get("X-TTS-Voice") ?? res.headers.get("X-TTS-Model");
+    console.info("[TTS] selected voice", {
+      provider: res.headers.get("X-TTS-Provider"),
+      voice: selectedVoice,
+    });
+    const blob = await res.blob();
+    if (myGen !== _speakGen) return null;
+    if (!blob.type.startsWith("audio/") || blob.size < 512) {
+      if (retry()) return null;
+      useFallbackThenNext();
+      return null;
+    }
+    return blob;
+  };
+
+  loadAudioBlob()
+    .then(async (blob) => {
+      clearTimeout(hangTimer);
+      if (!blob || myGen !== _speakGen) return;
 
       const url = URL.createObjectURL(blob);
       _url = url;

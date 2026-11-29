@@ -42,7 +42,7 @@ const ACTIVITY_CONFIG: Record<string, { href: string; icon: typeof Mic; color: s
   scenarios: { href: "/english-guru/embed?goal=office", icon: Users, color: "#BE123C", bg: "#FFF1F2" },
 };
 
-export default function EnglishGuruRedesign() {
+export default function EnglishGuruRedesign({ embeddedSection = false }: { embeddedSection?: boolean } = {}) {
   const [, navigate] = useLocation();
   const { profile, updateProfile } = useStudentProfile();
   const progress = useProgress();
@@ -86,13 +86,13 @@ export default function EnglishGuruRedesign() {
   };
 
   return (
-    <div className="min-h-screen pb-[120px] lg:pb-12 bg-[#F7F5F2]" style={{ color: C.ink, fontFamily: GURU_FONT }}>
+    <div className={embeddedSection ? "w-full" : "min-h-screen pb-[120px] lg:pb-12 bg-[#F7F5F2]"} style={{ color: C.ink, fontFamily: GURU_FONT }}>
       {/* Sleek, Compact Top Header */}
-      <header className="sticky top-0 z-40 min-h-[46px] border-b border-white/10 text-white shadow-xs" style={{ background: C.navy }}>
+      {!embeddedSection && <header className="sticky top-0 z-40 min-h-[46px] border-b border-white/10 text-white shadow-xs" style={{ background: C.navy }}>
         <div className="mx-auto flex max-w-[1120px] items-center justify-between px-3 sm:px-4 py-2">
           <div className="flex items-center gap-2 sm:gap-3">
-            <GuruHomeButton variant="header" className="bg-white/10 hover:bg-white/20 text-white border-0 py-1 px-2.5 text-xs min-h-[34px]" />
-            <Link href="/english-guru/app" className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold tracking-tight">
+            <GuruHomeButton variant="header" className="bg-white/15 hover:bg-white/25 text-white border border-white/20 py-1 px-2.5 text-xs min-h-[34px]" />
+            <Link href="/english-guru/app" className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold tracking-tight text-white">
               <span>Lead Onto</span>
               <span className="font-semibold text-[#AEB3DD]">English Guru</span>
             </Link>
@@ -119,14 +119,14 @@ export default function EnglishGuruRedesign() {
             </Link>
           </div>
         </div>
-      </header>
+      </header>}
 
       {/* Main Responsive 3-Column Grid (Compact Proportions for 100% Desktop View) */}
-      <div className="mx-auto max-w-[1120px] px-3 sm:px-4 py-3 sm:py-4">
-        <div className="grid grid-cols-1 lg:grid-cols-[180px_1fr_240px] xl:grid-cols-[190px_1fr_250px] gap-3 sm:gap-3.5 items-start">
+      <div className={embeddedSection ? "w-full py-2" : "mx-auto max-w-[1120px] px-3 sm:px-4 py-3 sm:py-4"}>
+        <div className={`grid grid-cols-1 ${embeddedSection ? "lg:grid-cols-[1fr_240px]" : "lg:grid-cols-[180px_1fr_240px] xl:grid-cols-[190px_1fr_250px]"} gap-3 sm:gap-3.5 items-start`}>
 
           {/* Left Sidebar: Compact Navigation & Language Picker */}
-          <nav aria-label="Main" className="sticky top-[60px] hidden w-full flex-col gap-1.5 lg:flex">
+          {!embeddedSection && <nav aria-label="Main" className="sticky top-[60px] hidden w-full flex-col gap-1.5 lg:flex">
             <GuruHomeButton
               variant="pill"
               className="w-full justify-start px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs shadow-2xs min-h-[38px]"
@@ -215,7 +215,7 @@ export default function EnglishGuruRedesign() {
                 {t.motivation.desc}
               </p>
             </div>
-          </nav>
+          </nav>}
 
           {/* Center Main Stage (Sleek, Compact Cards) */}
           <main className="min-w-0 flex-1 space-y-3">
@@ -559,7 +559,7 @@ export default function EnglishGuruRedesign() {
       </div>
 
       {/* Phone: sticky Continue button above the bottom tab bar */}
-      <div className="fixed inset-x-0 bottom-[56px] z-30 px-3 py-2 lg:hidden" style={{ background: C.page }}>
+      {!embeddedSection && <div className="fixed inset-x-0 bottom-[56px] z-30 px-3 py-2 lg:hidden" style={{ background: C.page }}>
         <Link
           href={LESSON_HREF}
           className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl text-sm font-bold text-white shadow-xs active:scale-95 transition-transform"
@@ -568,10 +568,10 @@ export default function EnglishGuruRedesign() {
           <Mic className="h-4 w-4" />
           <span className="truncate">{isReturningUser ? t.hero.ctaReturning : t.hero.ctaNew}</span>
         </Link>
-      </div>
+      </div>}
 
       {/* Mobile Bottom Navigation Bar with Home Button (5 items, min 44px) */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white lg:hidden" style={{ borderColor: C.line }}>
+      {!embeddedSection && <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white lg:hidden" style={{ borderColor: C.line }}>
         <GuruHomeButton variant="nav-item" className="min-h-[50px]" />
         {navItems.map(({ href, label, Icon }, i) => (
           <Link
@@ -585,7 +585,7 @@ export default function EnglishGuruRedesign() {
             <span className="truncate max-w-[56px] text-center">{label}</span>
           </Link>
         ))}
-      </nav>
+      </nav>}
 
       {/* Teacher Selection Modal */}
       {showTutorModal && (

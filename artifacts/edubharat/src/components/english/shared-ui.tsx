@@ -144,13 +144,12 @@ export function TutorSelector({
               >
                 <img
                   src={tutor.imageSrc}
-                  alt=""
-                  aria-hidden="true"
+                  alt={tutor.name}
                   width={64}
                   height={64}
-                  className="w-16 h-16 rounded-full object-cover object-top border-2 shrink-0"
+                  className="w-16 h-16 rounded-full object-cover object-top border-2 shrink-0 bg-slate-100"
                   style={{ borderColor: isActive ? tutor.accentColor : "#e2e8f0" }}
-                  loading="lazy"
+                  loading="eager"
                   decoding="async"
                 />
                 <div className="min-w-0 flex-1">
