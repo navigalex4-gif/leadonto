@@ -1,19 +1,15 @@
 import React, { useState } from "react";
-import { Link } from "wouter";
 import {
   Briefcase,
   Clock,
-  UserCheck,
   ChevronDown,
   ChevronUp,
   Sparkles,
   ShieldCheck,
   Check,
   Globe,
-  Coins,
   ArrowRight,
   Target,
-  Zap,
 } from "lucide-react";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GURU_FONT, GURU_COLORS } from "@/components/english/guru-theme";
@@ -43,7 +39,6 @@ export interface InterviewSetupScreenProps {
 
 export function InterviewSetupScreen({
   user,
-  profile,
   selectedType,
   onSelectType,
   selectedExperience,
@@ -63,23 +58,40 @@ export function InterviewSetupScreen({
   coaches,
 }: InterviewSetupScreenProps) {
   const [showAllRoles, setShowAllRoles] = useState(false);
-  const [showCoachPicker, setShowCoachPicker] = useState(false);
+  const [showAllCoaches, setShowAllCoaches] = useState(false);
 
-  // Top 8 roles vs extended
-  const initialRoles = interviewTypes.slice(0, 8);
-  const extendedRoles = interviewTypes.slice(8);
-  const displayedRoles = showAllRoles ? interviewTypes : initialRoles;
+  const practiceIds = new Set(["hr", "self_intro", "communication", "freshers"]);
+  const practiceTypes = interviewTypes.filter(t => practiceIds.has(t.value));
+  const jobRoles = interviewTypes.filter(t => !practiceIds.has(t.value));
+  const displayedRoles = showAllRoles ? jobRoles : jobRoles.slice(0, 6);
+  const currentRoleMeta = interviewTypes.find(t => t.value === selectedType) || interviewTypes[0]!;
+  const orderedCoaches = [...coaches].sort((a, b) => Number(b.id === selectedCoach?.id) - Number(a.id === selectedCoach?.id));
+  const visibleCoaches = showAllCoaches ? orderedCoaches : orderedCoaches.slice(0, 4);
 
-  const currentRoleMeta = interviewTypes.find((t) => t.value === selectedType) || interviewTypes[0]!;
+  const option = (role: { value: string; label: string; icon: string }) => {
+    const active = selectedType === role.value;
+    const [en, hi] = role.label.split("·").map(t => t.trim());
+    return (
+      <button key={role.value} type="button" aria-pressed={active} onClick={() => onSelectType(role.value)}
+        className={`group relative flex min-h-[58px] min-w-0 items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50"}`}>
+        <span aria-hidden="true" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg ${active ? "bg-indigo-100" : "bg-slate-100"}`}>{role.icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold leading-snug text-slate-900">{en}</span>
+          {hi && <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{hi}</span>}
+        </span>
+        {active && <Check className="h-4 w-4 shrink-0 text-indigo-700" />}
+      </button>
+    );
+  };
 
   return (
     <div
-      className="min-h-screen w-full bg-[#F7F5F2] flex flex-col pb-24 lg:pb-8"
+      className="min-h-screen w-full bg-gradient-to-b from-indigo-50 via-slate-50 to-white flex flex-col pb-24 lg:pb-8"
       style={{ fontFamily: GURU_FONT }}
     >
       {/* ── HEADER ── */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-3 sm:px-6 py-2 shadow-xs backdrop-blur-sm">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 border-b border-indigo-100 bg-white/95 px-3 sm:px-6 py-2 shadow-sm backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <GuruHomeButton variant="pill" isDirty={false} className="min-h-10 shrink-0" />
             <span className="text-xs sm:text-sm font-extrabold text-[#12163A] truncate whitespace-nowrap">
@@ -101,107 +113,52 @@ export function InterviewSetupScreen({
         </div>
       </header>
 
-      {/* ── MAIN CONTENT (2 cols on Desktop, 1 on Mobile) ── */}
-      <main className="flex-1 max-w-6xl mx-auto w-full px-3 sm:px-6 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
-        {/* Left Column: 3 Steps */}
-        <div className="space-y-6">
-          {/* Pre-Interview Briefing Note */}
-          <div className="rounded-3xl border border-blue-200/90 bg-gradient-to-r from-blue-50/80 to-indigo-50/50 p-4 sm:p-5 shadow-xs">
-            <h2 className="text-sm sm:text-base font-extrabold text-blue-950 flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white text-xs font-bold">
-                i
-              </span>
-              <span>इंटरव्यू से पहले जानिए · What to Expect</span>
-            </h2>
-            <p className="text-xs text-blue-900/80 mt-1 leading-relaxed">
-              यह AI मॉक इंटरव्यू बिल्कुल असली कंपनी इंटरव्यू जैसा है। इंटरव्यूअर एक बार में एक सवाल पूछेंगे, और हर उत्तर के बाद आपको 4-पॉइंट स्कोर व सरल हिंदी में सुधार मिलेगा।
-            </p>
-          </div>
-
-          {/* STEP 1: Select Job Role */}
-          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
-                  1
-                </div>
-                <h3 className="text-base sm:text-lg font-extrabold text-[#12163A]">
-                  नौकरी चुनें · Select Job Role
-                </h3>
+      <div className="mx-auto w-full max-w-7xl px-3 pt-4 sm:px-6 sm:pt-5">
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#141b55] via-indigo-800 to-violet-700 px-4 py-5 text-white shadow-md sm:px-6 sm:py-6">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-20 h-64 w-64 rounded-full bg-violet-400/20" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-100"><Sparkles className="h-4 w-4" /> AI mock interview</span>
+              <h1 className="mt-1.5 text-xl font-extrabold leading-tight sm:text-3xl">Your next interview starts here.</h1>
+              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-indigo-100 sm:text-sm">अभ्यास करें, फीडबैक पाएं और आत्मविश्वास बढ़ाएं। Practise real questions and get actionable feedback.</p>
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-semibold text-white/90">
+                <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4" /> 10–25 minutes</span>
+                <span className="inline-flex items-center gap-1.5"><Target className="h-4 w-4" /> Role-based practice</span>
+                <span className="inline-flex items-center gap-1.5"><Globe className="h-4 w-4" /> Language support</span>
               </div>
-              <span className="text-xs text-slate-500 font-semibold truncate max-w-[160px]">
-                {selectedType ? currentRoleMeta.label.split("·")[0]?.trim() : "कोई एक चुनें"}
-              </span>
             </div>
+            {selectedCoach?.imageSrc && <img src={selectedCoach.imageSrc} alt={selectedCoach.name} className="hidden h-24 w-24 shrink-0 rounded-2xl border-2 border-white/50 object-cover object-top shadow-lg sm:block" />}
+          </div>
+        </section>
+      </div>
 
-            {/* Roles Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {displayedRoles.map((role) => {
-                const isSelected = selectedType === role.value;
-                const [enTitle, hiTitle] = role.label.split("·").map((s) => s.trim());
-                return (
-                  <button
-                    key={role.value}
-                    type="button"
-                    onClick={() => onSelectType(role.value)}
-                    className={`min-h-[52px] p-3 rounded-2xl border text-left flex items-center justify-between transition-all active:scale-98 ${
-                      isSelected
-                        ? "border-orange-500 bg-orange-50/70 shadow-xs ring-1 ring-orange-500"
-                        : "border-slate-200 bg-white hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-base">{role.icon}</span>
-                        <span
-                          className={`text-xs sm:text-sm font-bold truncate ${
-                            isSelected ? "text-orange-950" : "text-slate-800"
-                          }`}
-                        >
-                          {enTitle}
-                        </span>
-                      </div>
-                      {hiTitle && (
-                        <div className="text-[11px] text-slate-500 font-medium pl-6 truncate">
-                          {hiTitle}
-                        </div>
-                      )}
-                    </div>
-                    {isSelected && (
-                      <div className="h-5 w-5 rounded-full bg-orange-600 text-white flex items-center justify-center shrink-0">
-                        <Check className="h-3 w-3 stroke-[3]" />
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
+      <main className="flex-1 mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-4 px-3 py-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-4">
+          <section className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm sm:p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-sm font-extrabold text-white">1</span>
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 sm:text-lg">अपना लक्ष्य चुनें · Choose your goal</h2>
+                <p className="text-xs text-slate-500">Select one interview type or job area.</p>
+              </div>
             </div>
-
-            {/* Expand / Collapse Button */}
-            {interviewTypes.length > 8 && (
-              <button
-                type="button"
-                onClick={() => setShowAllRoles((prev) => !prev)}
-                className="mt-3.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs font-bold text-orange-700 hover:bg-orange-50 hover:text-orange-800 hover:underline"
-              >
-                <span>
-                  {showAllRoles
-                    ? "कम नौकरियाँ दिखाएं · Show Fewer"
-                    : `सभी ${interviewTypes.length} नौकरियाँ देखें · View All Roles`}
-                </span>
-                {showAllRoles ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
-              </button>
-            )}
+            <h3 className="mb-2 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-indigo-700"><Target className="h-4 w-4" /> Interview types · इंटरव्यू के प्रकार</h3>
+            <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 xl:grid-cols-4">
+              {practiceTypes.map(option)}
+            </div>
+            <h3 className="mb-2 mt-4 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-indigo-700"><Briefcase className="h-4 w-4" /> Job roles &amp; sectors · नौकरी के क्षेत्र</h3>
+            <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 xl:grid-cols-3">
+              {displayedRoles.map(option)}
+            </div>
+            {jobRoles.length > 6 && <button type="button" onClick={() => setShowAllRoles(v => !v)} className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-bold text-indigo-700 hover:underline" aria-expanded={showAllRoles}>
+              {showAllRoles ? "Show fewer roles" : `View all ${jobRoles.length} roles`} {showAllRoles ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>}
           </section>
 
           {/* STEP 2: Experience & Duration */}
-          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
+          <section className="rounded-2xl border border-indigo-100 bg-white p-4 sm:p-5 shadow-sm">
             <div className="flex items-center gap-2 mb-4">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-white font-extrabold text-xs">
                 2
               </div>
               <h3 className="text-base sm:text-lg font-extrabold text-[#12163A]">
@@ -232,7 +189,7 @@ export function InterviewSetupScreen({
                       onClick={() => onSelectExperience(exp)}
                       className={`min-h-[46px] p-2.5 rounded-2xl border text-center transition-all active:scale-95 ${
                         isSelected
-                          ? "border-orange-500 bg-orange-50/70 font-bold text-orange-950 shadow-xs ring-1 ring-orange-500"
+                          ? "border-indigo-500 bg-indigo-50 font-bold text-indigo-950 shadow-sm ring-1 ring-indigo-500"
                           : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
@@ -247,7 +204,7 @@ export function InterviewSetupScreen({
             {/* Duration Selection */}
             <div>
               <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-2">
-                इंटरव्यू समय · Duration (5 ब्लॉक्स में विभाजित)
+                इंटरव्यू समय · Duration
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {durations.map((dur) => {
@@ -261,7 +218,7 @@ export function InterviewSetupScreen({
                       onClick={() => onSelectDuration(dur.value)}
                       className={`relative min-h-[50px] p-2.5 rounded-2xl border text-center transition-all active:scale-95 ${
                         isSelected
-                          ? "border-orange-500 bg-orange-50/70 font-bold text-orange-950 shadow-xs ring-1 ring-orange-500"
+                          ? "border-indigo-500 bg-indigo-50 font-bold text-indigo-950 shadow-sm ring-1 ring-indigo-500"
                           : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                       }`}
                     >
@@ -280,64 +237,47 @@ export function InterviewSetupScreen({
           </section>
 
           {/* STEP 3: Interviewer Selection */}
-          <section className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-700 font-extrabold text-xs">
-                  3
-                </div>
-                <h3 className="text-base sm:text-lg font-extrabold text-[#12163A]">
-                  इंटरव्यूअर · Interviewer
-                </h3>
+          <section className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm sm:p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-sm font-extrabold text-white">3</span>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 sm:text-lg">इंटरव्यूअर चुनें · Choose your interviewer</h3>
+                <p className="text-xs text-slate-500">Choose an AI coach for your practice.</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowCoachPicker(true)}
-                className="inline-flex min-h-10 items-center rounded-lg px-2.5 text-xs font-bold text-orange-700 hover:bg-orange-50 hover:underline"
-              >
-                बदलें · Change
-              </button>
             </div>
-
-            {/* Selected Coach Card */}
-            <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="h-12 w-12 rounded-full bg-orange-100 border border-orange-200 flex items-center justify-center text-lg font-extrabold text-orange-900 shrink-0">
-                  {selectedCoach?.name?.charAt(0) || "R"}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm sm:text-base font-extrabold text-[#12163A] truncate">
-                    {selectedCoach?.name || "Raj Sir"}
-                  </div>
-                  <div className="text-xs text-slate-500 truncate">
-                    {selectedCoach?.role || "Senior HR & Culture Coach"}
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    {selectedCoach?.languages?.join(", ") || "Hindi, English"}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCoachPicker(true)}
-                className="min-h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 active:scale-95 shrink-0"
-              >
-                बदलें
-              </button>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {visibleCoaches.map(coach => {
+                const active = coach.id === selectedCoach?.id;
+                return (
+                  <button key={coach.id} type="button" aria-pressed={active} onClick={() => onSelectCoach(coach)}
+                    className={`relative flex min-w-0 flex-col items-center rounded-xl border p-3 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500" : "border-slate-200 hover:border-indigo-300 hover:bg-slate-50"}`}>
+                    {coach.imageSrc ? <img src={coach.imageSrc} alt={coach.name} className="h-16 w-16 rounded-full border-2 border-white object-cover object-top shadow-sm sm:h-20 sm:w-20" /> : <span className="flex h-16 w-16 items-center justify-center rounded-full bg-indigo-100 font-bold text-indigo-700">{coach.name.charAt(0)}</span>}
+                    {active && <span className="absolute right-2 top-2 rounded-full bg-indigo-600 p-1 text-white"><Check className="h-3 w-3" /></span>}
+                    <span className="mt-2 text-sm font-extrabold text-slate-900">{coach.name}</span>
+                    <span className="mt-0.5 text-[11px] leading-snug text-slate-600">{coach.role}</span>
+                    {active && <span className="mt-2 text-[10px] font-bold text-indigo-700">Selected</span>}
+                  </button>
+                );
+              })}
             </div>
+            {coaches.length > 4 && <button type="button" onClick={() => setShowAllCoaches(v => !v)} aria-expanded={showAllCoaches} className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-bold text-indigo-700 hover:underline">{showAllCoaches ? "Show fewer interviewers" : `View all ${coaches.length} interviewers`} {showAllCoaches ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>}
           </section>
         </div>
 
         {/* Right Column: Desktop Sticky Summary Card */}
         <aside className="hidden lg:flex flex-col space-y-4">
-          <div className="sticky top-20 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="sticky top-20 rounded-2xl border border-indigo-100 bg-white p-5 shadow-md">
             <h3 className="text-sm font-extrabold text-[#12163A] uppercase tracking-wider mb-4">
-              इंटरव्यू सारांश · Summary
+              इंटरव्यू सारांश · Your session
             </h3>
 
-            <div className="space-y-3 pb-4 border-b border-slate-100 text-xs sm:text-sm">
+            {selectedCoach?.imageSrc && <div className="mb-4 flex items-center gap-3 rounded-xl bg-indigo-50 p-3">
+              <img src={selectedCoach.imageSrc} alt={selectedCoach.name} className="h-14 w-14 shrink-0 rounded-full border-2 border-white object-cover object-top shadow-sm" />
+              <div className="min-w-0"><p className="text-sm font-extrabold text-indigo-950">{selectedCoach.name}</p><p className="text-xs text-indigo-700">{selectedCoach.role}</p></div>
+            </div>}
+            <div className="space-y-3 pb-4 border-b border-slate-100 text-sm">
               <div className="flex items-center justify-between">
-                <span className="text-slate-500">पद · Role:</span>
+                <span className="text-slate-500">लक्ष्य · Goal:</span>
                 <span className="font-bold text-slate-900 truncate max-w-[180px]">
                   {currentRoleMeta.label.split("·")[0]?.trim()}
                 </span>
@@ -386,7 +326,7 @@ export function InterviewSetupScreen({
               </button>
 
               <div className="text-center text-[11px] text-slate-400 pt-1">
-                🔒 आपका डेटा और आवाज़ 100% सुरक्षित है
+                <span className="inline-flex items-center gap-1"><ShieldCheck className="h-3.5 w-3.5" /> Private practice session</span>
               </div>
             </div>
           </div>
@@ -416,63 +356,6 @@ export function InterviewSetupScreen({
         </div>
       </div>
 
-      {/* Coach Picker Modal */}
-      {showCoachPicker && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in"
-        >
-          <div className="relative w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl border border-slate-200 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="text-base font-extrabold text-[#12163A]">
-                इंटरव्यूअर चुनें · Select Coach
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowCoachPicker(false)}
-                className="min-h-11 min-w-11 flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="py-3 overflow-y-auto space-y-2 flex-1 min-h-0">
-              {coaches.map((c) => {
-                const isSelected = selectedCoach?.id === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectCoach(c);
-                      setShowCoachPicker(false);
-                    }}
-                    className={`min-h-[50px] w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
-                      isSelected
-                        ? "border-orange-500 bg-orange-50/70 shadow-xs"
-                        : "border-slate-200 bg-white hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
-                      <div className="h-10 w-10 rounded-full bg-orange-100 flex items-center justify-center font-extrabold text-sm text-orange-900 shrink-0">
-                        {c.name.charAt(0)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                          {c.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">{c.role}</div>
-                      </div>
-                    </div>
-                    {isSelected && <Check className="h-4 w-4 text-orange-600 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

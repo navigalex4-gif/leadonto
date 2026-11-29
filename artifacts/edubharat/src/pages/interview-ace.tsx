@@ -992,9 +992,8 @@ function InterviewAceContent() {
 
   const initialType = b2bParams.type || mapPreferredRoleToType(profile.preferredRole);
   const [type, setType] = useState(initialType);
-  // Experience is an explicit candidate choice. Role selection must never
-  // infer seniority because the same role can be appropriate at many levels.
-  const [experience, setExperience] = useState("");
+  // Fresher is the initial default; preserve the candidate’s chosen experience when changing roles.
+  const [experience, setExperience] = useState("Fresher");
   const defaultCoach = recommendedCoachFor(type);
   const [coachHasBeenRematched, setCoachHasBeenRematched] = useState(false);
   const [coach, setCoach] = useState<Coach>(() => {
@@ -2481,7 +2480,6 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           selectedType={type}
           onSelectType={(v) => {
             setType(v);
-            setExperience("");
             if (!b2bParams.coach) {
               setCoachHasBeenRematched(true);
               setCoach(recommendedCoachFor(v));
