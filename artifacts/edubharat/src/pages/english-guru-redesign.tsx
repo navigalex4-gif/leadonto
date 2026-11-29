@@ -42,7 +42,7 @@ const ACTIVITY_CONFIG: Record<string, { href: string; icon: typeof Mic; color: s
   scenarios: { href: "/english-guru/embed?goal=office", icon: Users, color: "#BE123C", bg: "#FFF1F2" },
 };
 
-export default function EnglishGuruRedesign({ embeddedSection = false }: { embeddedSection?: boolean } = {}) {
+export default function EnglishGuruRedesign({ embeddedSection = false, onTutorChange }: { embeddedSection?: boolean; onTutorChange?: (id: string) => void } = {}) {
   const [, navigate] = useLocation();
   const { profile, updateProfile } = useStudentProfile();
   const progress = useProgress();
@@ -187,6 +187,7 @@ export default function EnglishGuruRedesign({ embeddedSection = false }: { embed
                   onChange={e => {
                     const selected = TUTORS.find(tut => tut.id === e.target.value);
                     if (selected) {
+                      if (onTutorChange) { onTutorChange(selected.id); return; }
                       updateProfile({
                         preferredTutor: selected.id,
                         voiceStyle: selected.voiceStyle as any,
@@ -621,6 +622,7 @@ export default function EnglishGuruRedesign({ embeddedSection = false }: { embed
                     key={tut.id}
                     type="button"
                     onClick={() => {
+                      if (onTutorChange) { onTutorChange(tut.id); setShowTutorModal(false); return; }
                       updateProfile({
                         preferredTutor: tut.id,
                         voiceStyle: tut.voiceStyle as any,

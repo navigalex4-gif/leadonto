@@ -55,8 +55,8 @@ export type VoiceState = "off" | "listening" | "thinking" | "speaking" | "paused
 const VOICE_COPY: Record<VoiceState, { hi: string; en: string; hint: string }> = {
   off: { hi: "बोलने के लिए दबाएँ", en: "Tap to Speak", hint: "Tap Live to start a voice conversation" },
   listening: { hi: "सुन रहे हैं… बोलिए", en: "Listening", hint: "Speak in English or your language" },
-  thinking: { hi: "सोच रही हैं…", en: "Thinking", hint: "Priya is putting her reply together" },
-  speaking: { hi: "प्रिया मैम बोल रही हैं…", en: "Priya Ma'am Speaking", hint: "Listen, then answer when she finishes" },
+  thinking: { hi: "सोच रहे हैं…", en: "Thinking", hint: "Preparing a reply" },
+  speaking: { hi: "बोल रहे हैं…", en: "Speaking", hint: "Listen, then answer" },
   paused: { hi: "रुका हुआ", en: "Paused", hint: "Tap Resume to continue" },
 };
 
@@ -64,16 +64,24 @@ export function VoiceControlBar({
   state,
   audioLevel,
   nativeLanguage,
+  tutorName,
+  tutorGender,
   onToggleLive,
   onPauseResume,
 }: {
   state: VoiceState;
   audioLevel: number;
   nativeLanguage: string;
+  tutorName?: string;
+  tutorGender?: "male" | "female";
   onToggleLive: () => void;
   onPauseResume: () => void;
 }) {
-  const copy = VOICE_COPY[state];
+  const copy = state === "thinking" || state === "speaking" ? {
+    ...VOICE_COPY[state],
+    hi: state === "thinking" ? (tutorGender === "female" ? "सोच रही हैं…" : "सोच रहे हैं…") : (tutorGender === "female" ? "बोल रही हैं…" : "बोल रहे हैं…"),
+    en: [tutorName, VOICE_COPY[state].en].filter(Boolean).join(" "),
+  } : VOICE_COPY[state];
   const active = state !== "off";
   const showBars = state === "listening" || state === "speaking";
 
@@ -84,7 +92,7 @@ export function VoiceControlBar({
 
   return (
     <div
-      className={`sticky bottom-0 z-30 -mx-1 rounded-t-2xl border-t px-3 pb-3 pt-2 transition-colors ${
+      className={`rounded-xl border px-2 py-1 transition-colors ${
         state === "listening"
           ? "border-green-300 bg-green-50"
           : state === "speaking"
@@ -94,12 +102,12 @@ export function VoiceControlBar({
               : "border-border bg-background"
       }`}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={active ? onPauseResume : onToggleLive}
           aria-label={active ? `Live voice, ${copy.en}` : "Start live voice conversation"}
-          className={`relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-white shadow-md transition active:translate-y-0.5 ${
+          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow-md transition active:translate-y-0.5 ${
             state === "listening"
               ? "bg-green-600 ring-4 ring-green-200"
               : state === "speaking"
@@ -113,7 +121,7 @@ export function VoiceControlBar({
         </button>
 
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-extrabold leading-tight">
+          <p className="truncate text-xs font-extrabold leading-tight">
             {copy.hi}
             <span className="ml-1 font-semibold text-muted-foreground">/ {copy.en}</span>
           </p>
@@ -123,7 +131,7 @@ export function VoiceControlBar({
         </div>
 
         {showBars && (
-          <div className="flex h-8 items-center gap-0.5" aria-hidden="true">
+          <div className="flex h-7 shrink-0 items-center gap-0.5" aria-hidden="true">
             {bars.map((h, i) => (
               <span
                 key={i}

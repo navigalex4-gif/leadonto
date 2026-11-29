@@ -1035,9 +1035,9 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // only its opening fragment and released the mic too early.
     synth.speak(t, language, onEnd, {
       ...opts,
-      voiceGender: tutor.voiceGender,
-      voiceStyle: tutor.voiceStyle,
-      speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Speak briskly but comfortably, with flowing phrasing, subtle pitch variation and natural emphasis. Keep comma pauses extremely short and use only a brief breath at sentence ends. Do not sound like you are reading, narrating or presenting.`,
+      voiceGender: opts.voiceGender ?? tutor.voiceGender,
+      voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
+      speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Speak briskly but comfortably, with flowing phrasing, subtle pitch variation and natural emphasis. Keep comma pauses extremely short and use only a brief breath at sentence ends. Do not sound like you are reading, narrating or presenting.`,
       rate: Math.min(opts.rate ?? ENGLISH_GURU_SPEECH_RATE, ENGLISH_GURU_SPEECH_RATE),
     });
   }, [synth, uiLang, tutor.id, tutor.voiceGender, tutor.voiceStyle]);
@@ -1073,29 +1073,41 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
   const handleSelectTutor = useCallback((id: string) => {
     const t = getTutorById(id);
-    if (!t) return;
+    if (!t || id === tutorId) return;
+    unlockAudio();
     cancelActiveTurn();
-    setConvHistory([]);
-    lastSubstantiveTutorQuestionRef.current = "";
-    lastLanguageTaskRef.current = null;
-    explicitQuestionReferentRef.current = null;
-    setConvFlowState("idle");
-    // Cancel any pending release/safety timer from an in-flight turn so it can't
-    // later fire and unblock the mic in the middle of the handoff greeting.
-    if (speakSafetyTimerRef.current) { clearTimeout(speakSafetyTimerRef.current); speakSafetyTimerRef.current = null; }
-    // Unlock the busy flag — cancelActiveTurn also invalidates any late AI reply
-    // from the previous tutor, so it cannot speak with the wrong identity.
-    aiBusyRef.current = false;
+    const generation = liveTurnGenerationRef.current;
     setTutorId(id);
     updateProfile({ voiceStyle: t.voiceStyle as typeof profile.voiceStyle, voiceGender: t.voiceGender, preferredTutor: id });
-    // Switch tutor silently without interrupting with a long scripted speech.
-    if (liveChatRef.current) {
+    // Keep the lesson, prior turns, suggestions and translation context intact.
+    const history = convHistoryRef.current;
+    const last = history[history.length - 1];
+    const question = last?.role === "ai" && last.text.trim().endsWith("?") && last.text.length <= 240
+      ? last.text.trim() : "";
+    const intro = `Hi, I’m ${t.name}. Let’s continue where you left off.${question ? " " + question : ""}`;
+    setConvHistory(h => [...h, { role: "ai", text: intro }]);
+    lastAiSpeechRef.current = intro;
+    if (livePausedRef.current) { setConvFlowState("idle"); return; }
+    aiBusyRef.current = true;
+    setConvFlowState("ai-speaking");
+    const release = () => {
+      if (generation !== liveTurnGenerationRef.current) return;
+      if (speakSafetyTimerRef.current) { clearTimeout(speakSafetyTimerRef.current); speakSafetyTimerRef.current = null; }
       aiBusyRef.current = false;
-      setConvFlowState("user-speaking");
-      speechRef.current.blockFor(0);
-      speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
-    }
-  }, [cancelActiveTurn, synth, updateProfile, speech, uiLang]);
+      lastAiSpeechEndRef.current = Date.now();
+      if (liveChatRef.current && !livePausedRef.current) {
+        speechRef.current.suppressUntil(Date.now() + 900);
+        speechRef.current.blockFor(0);
+        setConvFlowState("user-speaking");
+        speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
+      } else setConvFlowState("idle");
+    };
+    speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 30000);
+    speakRef.current(intro, "English", release, {
+      voiceGender: t.voiceGender, voiceStyle: t.voiceStyle,
+      speechStyle: "Speak in natural Indian English, warmly and clearly, like a conversational teacher.",
+    });
+  }, [cancelActiveTurn, tutorId, updateProfile, synth]);
 
   const teacherShort = tutor.name.replace(/\s+(Ma'am|Sir)$/i, "");
   const coachStudentName = /^(?:admin|user|test|guest)$/i.test(profile.name.trim())
@@ -1607,7 +1619,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
            }\n${teacherShort}:`,
            `You are ${teacherShort}, a warm, experienced Indian English coach on a live voice call with ${coachStudentName} (${level} English level). ${embedded && requestedGoal ? `The learner chose to practise ${requestedGoal}; naturally use that context for examples and questions. ` : ""}${tutor.teachingStyle}. ${ENERGETIC_TUTOR_DIRECTION} ${TUTOR_SPEAKING_STYLES[tutor.id] ?? ""} ${languageGuidance}${nativeScriptQuality}
 
-CRITICAL: NEVER introduce yourself, never say your name (e.g. "I'm Priya"), never describe yourself as an English coach, and NEVER give an introductory speech or greeting. The interface already identifies you. Start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.
+The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.
 When using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}
 
 Rules for spoken replies:
@@ -2492,6 +2504,29 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/30" : "border-green-200/70 bg-green-50/10"}`}>
             <CardContent className="pt-3 pb-3 space-y-2 flex min-h-0 flex-col">
+          {liveChat && (
+            <div className="mt-1 min-w-0">
+              <VoiceControlBar
+                state={
+                  !liveChat
+                    ? "off"
+                    : livePaused
+                      ? "paused"
+                      : convFlowState === "ai-thinking"
+                        ? "thinking"
+                        : convFlowState === "ai-speaking"
+                          ? "speaking"
+                          : "listening"
+                }
+                audioLevel={speech.audioLevel}
+                nativeLanguage={uiLang}
+                tutorName={tutor.name}
+                tutorGender={tutor.voiceGender}
+                onToggleLive={() => void toggleLiveChat()}
+                onPauseResume={togglePauseLiveChat}
+              />
+            </div>
+          )}
               {/* ── TOP MIC & VOICE CONTROLS (ALWAYS AT TOP OF LIVE WORKSPACE) ── */}
               <div className="relative z-10 rounded-2xl border-2 border-orange-200/90 bg-white p-3 shadow-sm">
                 {liveChat ? (
@@ -2519,9 +2554,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           {convFlowState === "user-speaking"
                             ? "🎤 सुन रहे हैं · Listening... बोलिए!"
                             : convFlowState === "ai-thinking"
-                              ? `🤔 ${tutor.name} सोच रहे हैं... · Teacher is thinking`
+                              ? `🤔 ${tutor.name} ${tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"}... · Teacher is thinking`
                               : convFlowState === "ai-speaking"
-                                ? `🔊 ${tutor.name} बोल रहे हैं... · Speaking`
+                                ? `🔊 ${tutor.name} ${tutor.voiceGender === "female" ? "बोल रही हैं" : "बोल रहे हैं"}... · Speaking`
                                 : livePaused
                                   ? "⏸️ रुका हुआ है · Paused"
                                   : "तैयार · Ready"}
@@ -2540,19 +2575,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           बोल लिया · Send Now
                         </Button>
                       )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={autoMic ? "secondary" : "outline"}
-                        onClick={toggleAutoMic}
-                        className={`font-bold text-xs h-10 px-3 rounded-xl ${
-                          autoMic
-                            ? "bg-green-100 text-green-900 hover:bg-green-200 border border-green-300"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                        }`}
-                      >
-                        {autoMic ? "ऑटो माइक: ON" : "ऑटो माइक: OFF"}
-                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -2602,12 +2624,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       </button>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         onClick={handleTopMicClick}
                         disabled={!speech.isSupported}
-                        className={`font-extrabold text-sm h-12 sm:h-11 px-3 sm:px-4 rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2 w-full sm:flex-1 min-w-0 justify-center ${
+                        aria-label={speech.isListening ? "Send speech" : "Start speaking"}
+                        title={speech.isListening ? "Send speech" : "Start speaking"}
+                        className={`font-extrabold text-xs h-11 w-11 shrink-0 p-0 rounded-xl shadow-xs transition-all active:scale-95 flex items-center justify-center ${
                           speech.isListening
                             ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
                             : "bg-orange-600 hover:bg-orange-700 text-white"
@@ -2619,32 +2643,18 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
                               <span className="relative inline-flex rounded-full h-3 w-3 bg-white" />
                             </span>
-                            <span className="truncate">🔴 बोल लिया · Tap to Send</span>
+                            <span className="sr-only">Send</span>
                           </>
                         ) : (
                           <>
                             <Mic className="h-5 w-5 shrink-0" />
-                            <span className="sm:hidden truncate">माइक चालू · Tap to Speak</span>
-                            <span className="hidden sm:inline truncate">माइक दबाकर बोलें · Tap to Speak</span>
+                            <span className="sr-only">Start speaking</span>
                           </>
                         )}
                       </Button>
 
-                      <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={toggleAutoMic}
-                          disabled={!speech.isSupported}
-                          className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 h-11 text-xs font-bold transition-colors w-full sm:w-auto whitespace-nowrap ${
-                            autoMic
-                              ? "border-green-300 bg-green-100 text-green-900 hover:bg-green-200"
-                              : "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
-                          }`}
-                          title="Toggle automatic mic on/off between AI replies"
-                        >
-                          <span className={`h-2 w-2 rounded-full shrink-0 ${autoMic ? "bg-green-600 animate-pulse" : "bg-slate-400"}`} />
-                          <span>{autoMic ? "ऑटो माइक: ON" : "ऑटो माइक: OFF"}</span>
-                        </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        
 
                         <Button
                           type="button"
@@ -2671,9 +2681,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               : "text-slate-500"
                       }`}>
                         {isStreaming || convFlowState === "ai-thinking" ? (
-                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tutor.name} सोच रहे हैं · Teacher is thinking...</>
+                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tutor.name} {tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"} · Teacher is thinking...</>
                         ) : synth.isSpeaking || convFlowState === "ai-speaking" ? (
-                          <>🔊 {tutor.name} बोल रहे हैं · Speaking...</>
+                          <>🔊 {tutor.name} {tutor.voiceGender === "female" ? "बोल रही हैं" : "बोल रहे हैं"} · Speaking...</>
                         ) : speech.status === "processing" ? (
                           <><Loader2 className="h-3.5 w-3.5 animate-spin" />आवाज़ समझ रहे हैं · Processing...</>
                         ) : speech.isListening ? (
@@ -2780,7 +2790,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     <div className="max-w-[90%] rounded-2xl bg-slate-100 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
                       <div className="flex items-center gap-1.5 mb-1 text-[10px] font-bold text-orange-700">
                         <Sparkles className="h-3 w-3 animate-spin" />
-                        <span>{tutor.name} जवाब दे रहे हैं · Replying...</span>
+                        <span>{tutor.name} {tutor.voiceGender === "female" ? "जवाब दे रही हैं" : "जवाब दे रहे हैं"} · Replying...</span>
                       </div>
                       {aiText ? (
                         <WordPowerText
@@ -2791,7 +2801,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       ) : (
                         <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
                           <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
-                          <span>सोच रहे हैं · Thinking...</span>
+                          <span>{tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"} · Thinking...</span>
                         </div>
                       )}
                     </div>
@@ -2929,7 +2939,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               {/* Chat management actions */}
               {convHistory.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                  <span className="text-xs font-semibold text-muted-foreground mr-1">Save chat:</span>
+                  <button type="button" onClick={toggleAutoMic} aria-pressed={autoMic} className="min-h-11 rounded-lg border px-3 text-xs font-semibold">Hands-free: {autoMic ? "On" : "Off"}</button>
+                   <span className="text-xs font-semibold text-muted-foreground mr-1">Save chat:</span>
                   <Button variant="outline" size="sm" className="text-xs min-h-10 px-3 rounded-lg"
                     onClick={() => exportConversationPdf(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
                     <FileDown className="w-3.5 h-3.5 mr-1.5" />PDF
@@ -2961,27 +2972,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           </Card>
           </section>
 
-          {!embedded && liveChat && (
-            <div className="mt-2">
-              <VoiceControlBar
-                state={
-                  !liveChat
-                    ? "off"
-                    : livePaused
-                      ? "paused"
-                      : convFlowState === "ai-thinking"
-                        ? "thinking"
-                        : convFlowState === "ai-speaking"
-                          ? "speaking"
-                          : "listening"
-                }
-                audioLevel={speech.audioLevel}
-                nativeLanguage={uiLang}
-                onToggleLive={() => void toggleLiveChat()}
-                onPauseResume={togglePauseLiveChat}
-              />
-            </div>
-          )}
+
 
           {/* ── BELOW THE FOLD: Collapsible Lessons, Unit 1 Roadmap & 7 Activities ── */}
           {!embedded && (
@@ -3009,7 +3000,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               {showRoadmap && (
                 <div className="border-t border-slate-200 bg-[#F7F5F2] p-3 sm:p-4">
                   <Suspense fallback={<div className="py-8 text-center text-xs text-slate-500">Loading lessons & activities...</div>}>
-                    <EnglishGuruRedesign embeddedSection />
+                    <EnglishGuruRedesign embeddedSection onTutorChange={handleSelectTutor} />
                   </Suspense>
                 </div>
               )}

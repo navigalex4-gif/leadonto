@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-v1";
+const TTS_BUILD = "gemini-auto-latest-indian-v2";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -216,12 +216,13 @@ async function callGeminiTtsEndpoint(
   transcriptPrompt: string,
   voice: string,
   model: string,
+  style?: string,
 ): Promise<Buffer> {
   const response = await fetch(endpointUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: transcriptPrompt }] }],
+      contents: [{ parts: [{ text: transcriptPrompt, ...(style ? { speech_metadata: { style } } : {}) }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: {
@@ -249,6 +250,7 @@ async function callGeminiTtsEndpoint(
 async function generateGemini(
   text: string,
   voice: string,
+  style: string,
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
   const models = await getLatestGeminiTtsModels(keys);
@@ -256,6 +258,11 @@ async function generateGemini(
   const invalidKeys = new Set<string>();
   // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
   const transcriptPrompt = text;
+  const speakWithStyle = (url: string, model: string) => {
+    if (/^gemini-3\.8/i.test(model)) return callGeminiTtsEndpoint(url, transcriptPrompt, voice, model, style)
+      .catch(() => callGeminiTtsEndpoint(url, transcriptPrompt, voice, model));
+    return callGeminiTtsEndpoint(url, transcriptPrompt, voice, model);
+  };
 
   // Try all configured API keys on the top model first before downgrading to fallback TTS models.
   for (const model of models) {
@@ -263,7 +270,7 @@ async function generateGemini(
       if (invalidKeys.has(apiKey)) continue;
       const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       try {
-        const audio = await callGeminiTtsEndpoint(glUrl, transcriptPrompt, voice, model);
+        const audio = await speakWithStyle(glUrl, model);
         return { audio, model };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -273,7 +280,7 @@ async function generateGemini(
         if (apiKey.startsWith("AQ.") && /API key not valid|API_KEY_INVALID|not supported|permission|403|404/i.test(msg)) {
           const vertexUrl = `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
           try {
-            const audio = await callGeminiTtsEndpoint(vertexUrl, transcriptPrompt, voice, model);
+            const audio = await speakWithStyle(vertexUrl, model);
             return { audio, model };
           } catch (vertexErr) {
             const vMsg = vertexErr instanceof Error ? vertexErr.message : String(vertexErr);
@@ -362,8 +369,8 @@ function sendAudio(res: any, audio: Buffer, contentType: string, provider: strin
 }
 
 router.post("/tts", async (req, res) => {
-  const { text, language = "English", voiceStyle, gender } = req.body as {
-    text?: string; language?: string; voiceStyle?: string; gender?: "male" | "female";
+  const { text, language = "English", voiceStyle, gender, speechStyle } = req.body as {
+    text?: string; language?: string; voiceStyle?: string; gender?: "male" | "female"; speechStyle?: string;
   };
   if (typeof text !== "string" || !text.trim()) {
     res.status(400).json({ error: "Missing 'text' field" }); return;
@@ -379,8 +386,9 @@ router.post("/tts", async (req, res) => {
   const geminiVoice = CHARACTER_VOICE[character] ?? (voiceGender === "male" ? "Puck" : "Kore");
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
+  const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak the transcript verbatim in a natural conversational voice. ${typeof speechStyle === "string" ? speechStyle.slice(0, 500) : ""}`;
   const preferEdge = req.query.provider === "edge";
-  const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${cleaned}`;
+  const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel);
@@ -400,7 +408,7 @@ router.post("/tts", async (req, res) => {
   };
 
   const tryGemini = async () => {
-    const generated = await generateGemini(cleaned, geminiVoice);
+    const generated = await generateGemini(cleaned, geminiVoice, style);
     const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
     if (AUDIO_CACHE.size > 400) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
