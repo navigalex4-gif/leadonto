@@ -1033,9 +1033,17 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const el = convScrollRef.current;
     if (!el) return;
     // Keep the active conversation visible even when the page itself scrolls.
-    if (liveChat || (!isStreaming && !speech.interimTranscript)) return;
+    if (!liveChat && !isStreaming && !speech.interimTranscript) return;
     const frame = requestAnimationFrame(() => {
-      el.scrollIntoView({ block: "start", behavior: "instant" });
+      if (liveChat) {
+        const controls = el.closest("main")?.firstElementChild;
+        const offset = (controls?.getBoundingClientRect().height ?? 0) + 12;
+        if (el.getBoundingClientRect().top > offset + 40) {
+          window.scrollBy({ top: el.getBoundingClientRect().top - offset, behavior: "instant" });
+        }
+      } else {
+        el.scrollIntoView({ block: "start", behavior: "instant" });
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, [convHistory.length, isStreaming, Boolean(speech.interimTranscript), liveChat]);
@@ -2463,7 +2471,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   return (
     <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
-      <header ref={headerRef} className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm">
+      <header ref={headerRef} className={`${liveChat ? "relative lg:sticky" : "sticky"} top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
@@ -2652,7 +2660,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className="sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-3.5 space-y-2.5 shadow-sm" style={{ top: headerHeight + 8 }}>
+                <div className="sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-3.5 space-y-2.5 shadow-sm" style={{ top: liveChat ? 0 : headerHeight + 8 }}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-3">
@@ -2874,188 +2882,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   )}
                 </div>
 
-          {/* Mobile / Tablet Compact Coach + Topics Strip */}
-          <div className="lg:hidden space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs">
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src={tutor.imageSrc}
-                  alt={tutor.name}
-                  className="h-11 w-11 shrink-0 rounded-full object-cover object-top border-2 border-orange-300"
-                />
-                <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-slate-900 truncate">{tutor.name}</p>
-                  <p className="text-[11px] text-slate-600 leading-snug">
-                    {copy.canHelpIn}: {tutor.languages.slice(0, 3).join(" · ")}
-                  </p>
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowTutorPicker(true)}
-                className="min-h-10 rounded-full border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-900 shrink-0"
-              >
-                {copy.switchTeacherBtn}
-              </Button>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
-              {sidebarScenarios.map((sc) => {
-                const active = sc.id === activeScenarioId;
-                return (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => handlePickScenario(sc)}
-                    className={`shrink-0 min-h-9 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
-                      active
-                        ? "border-orange-300 bg-orange-100 text-orange-950 font-bold"
-                        : "border-slate-200 bg-slate-50 text-slate-700"
-                    }`}
-                  >
-                    {getTopicLabel(sc.id, uiLang, sc.en)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Warm First-Time Beginner Guide + Explicit Helper Language Callout (compact so controls fit above fold on 800px) */}
-          {showWelcomeGuide && !hasUserMessages && (
-            <section
-              aria-label="First-time learner guide"
-              className="rounded-2xl border border-orange-200/80 bg-gradient-to-br from-orange-50/80 via-white to-amber-50/40 px-3.5 py-2.5 shadow-xs space-y-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug">
-                    {copy.welcomeTitle}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-700">
-                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
-                      {copy.step1Title}
-                    </span>
-                    <span className="text-slate-400">→</span>
-                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
-                      {copy.step2Title}
-                    </span>
-                    <span className="text-slate-400">→</span>
-                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
-                      {copy.step3Title}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowWelcomeGuide(false);
-                    try { localStorage.setItem("edubharat_hide_intro_guide", "1"); } catch { /* ignore */ }
-                  }}
-                  aria-label="Hide welcome guide"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0"
-                >
-                  <XCircle className="h-4 w-4" />
-                </button>
-              </div>
-
-              {/* Explicit Helper Language Quick-Switch Strip */}
-              <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white/95 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
-                  <Globe className="h-4 w-4 text-orange-600 shrink-0" />
-                  <p className="truncate sm:whitespace-normal">
-                    <strong className="text-slate-900">{copy.helperLangFull}: </strong>
-                    <span className="text-slate-600">{copy.helperLangExplain}</span>
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5 shrink-0">
-                  {["Hindi", "Marathi", "Tamil", "Telugu", "Bengali", "English"].map((langCode) => {
-                    const opt = getHelperLanguageDisplay(langCode);
-                    const selected = uiLang === langCode;
-                    return (
-                      <button
-                        key={langCode}
-                        type="button"
-                        onClick={() => handleLanguageSelect(langCode)}
-                        aria-pressed={selected}
-                        className={`min-h-8 sm:min-h-8 rounded-full px-2.5 py-1 text-[11px] font-bold border transition ${
-                          selected
-                            ? "border-orange-500 bg-orange-600 text-white"
-                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-orange-300"
-                        }`}
-                      >
-                        {opt.nativeName}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-          )}
-
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20" : "border-slate-200/90 bg-white"}`}>
               <CardContent className="pt-3 pb-3 space-y-3 flex min-h-0 flex-col">
-
-                {/* Earlier turns (Chronological oldest -> second-latest) when chat grows */}
-                {convHistory.length > 1 && (
-                  <div className="space-y-2.5 border-b border-slate-100 pb-3">
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      {copy.previousTitle} ({convHistory.length - 1})
-                    </p>
-                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                      {convHistory.slice(0, -1).map((msg, idx) => {
-                        if (msg.role === "user") {
-                          return (
-                            <div key={idx} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
-                                {msg.text}
-                              </div>
-                              {coachNotes[idx] && (
-                                <GentleCoachStrip
-                                  note={coachNotes[idx]!}
-                                  nativeLanguage={uiLang}
-                                  title={copy.gentleCoachTitle}
-                                  whyPrefix={copy.gentleCoachWhyPrefix}
-                                  tryLabel={copy.trySayingBtn}
-                                  listenLabel={copy.listenBtn}
-                                  onTry={(text) => void handleConvSend(text)}
-                                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
-                                />
-                              )}
-                            </div>
-                          );
-                        }
-                        const cleanText = sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English");
-                        const cachedTrans = messageTranslations[idx]?.lang === uiLang
-                          ? messageTranslations[idx]!.text
-                          : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
-                        return (
-                          <div key={idx} className="flex justify-start">
-                            <TutorBubble
-                              text={cleanText}
-                              nativeLanguage={uiLang}
-                              showNative={Boolean(showNativeFor[idx])}
-                              translatedText={cachedTrans}
-                              translating={translatingMsgIdx === idx}
-                              listenLabel={copy.listenBtn}
-                              slowLabel={copy.listenSlowBtn}
-                              meaningShowLabel={copy.meaningBtnShow}
-                              meaningHideLabel={copy.meaningBtnHide}
-                              meaningLoadingLabel={copy.meaningLoading}
-                              onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
-                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
-                              onWordClick={openWordCard}
-                              learnedWords={gam.wordsLearned}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
                 {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
@@ -3218,6 +3048,65 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   );
                 })()}
 
+                {/* Earlier turns (Chronological oldest -> second-latest) when chat grows */}
+                {convHistory.length > 1 && (
+                  <div className="space-y-2.5 border-b border-slate-100 pb-3">
+                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      {copy.previousTitle} ({convHistory.length - 1})
+                    </p>
+                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                      {convHistory.slice(0, -1).map((msg, idx) => {
+                        if (msg.role === "user") {
+                          return (
+                            <div key={idx} className="flex flex-col items-end gap-0.5">
+                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
+                                {msg.text}
+                              </div>
+                              {coachNotes[idx] && (
+                                <GentleCoachStrip
+                                  note={coachNotes[idx]!}
+                                  nativeLanguage={uiLang}
+                                  title={copy.gentleCoachTitle}
+                                  whyPrefix={copy.gentleCoachWhyPrefix}
+                                  tryLabel={copy.trySayingBtn}
+                                  listenLabel={copy.listenBtn}
+                                  onTry={(text) => void handleConvSend(text)}
+                                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+                                />
+                              )}
+                            </div>
+                          );
+                        }
+                        const cleanText = sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English");
+                        const cachedTrans = messageTranslations[idx]?.lang === uiLang
+                          ? messageTranslations[idx]!.text
+                          : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
+                        return (
+                          <div key={idx} className="flex justify-start">
+                            <TutorBubble
+                              text={cleanText}
+                              nativeLanguage={uiLang}
+                              showNative={Boolean(showNativeFor[idx])}
+                              translatedText={cachedTrans}
+                              translating={translatingMsgIdx === idx}
+                              listenLabel={copy.listenBtn}
+                              slowLabel={copy.listenSlowBtn}
+                              meaningShowLabel={copy.meaningBtnShow}
+                              meaningHideLabel={copy.meaningBtnHide}
+                              meaningLoadingLabel={copy.meaningLoading}
+                              onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
+                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
+                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                              onWordClick={openWordCard}
+                              learnedWords={gam.wordsLearned}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {liveChat && aiError && (
                   <div className="px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
                     {aiError} — tap mic to try again
@@ -3273,6 +3162,125 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               </CardContent>
             </Card>
           </section>
+
+          {/* Mobile / Tablet Compact Coach + Topics Strip */}
+          <div className="lg:hidden space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={tutor.imageSrc}
+                  alt={tutor.name}
+                  className="h-11 w-11 shrink-0 rounded-full object-cover object-top border-2 border-orange-300"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-slate-900 truncate">{tutor.name}</p>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    {copy.canHelpIn}: {tutor.languages.slice(0, 3).join(" · ")}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowTutorPicker(true)}
+                className="min-h-10 rounded-full border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-900 shrink-0"
+              >
+                {copy.switchTeacherBtn}
+              </Button>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
+              {sidebarScenarios.map((sc) => {
+                const active = sc.id === activeScenarioId;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => handlePickScenario(sc)}
+                    className={`shrink-0 min-h-9 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                      active
+                        ? "border-orange-300 bg-orange-100 text-orange-950 font-bold"
+                        : "border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    {getTopicLabel(sc.id, uiLang, sc.en)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Warm First-Time Beginner Guide + Explicit Helper Language Callout (compact so controls fit above fold on 800px) */}
+          {showWelcomeGuide && !hasUserMessages && (
+            <section
+              aria-label="First-time learner guide"
+              className="rounded-2xl border border-orange-200/80 bg-gradient-to-br from-orange-50/80 via-white to-amber-50/40 px-3.5 py-2.5 shadow-xs space-y-2"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug">
+                    {copy.welcomeTitle}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-700">
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step1Title}
+                    </span>
+                    <span className="text-slate-400">→</span>
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step2Title}
+                    </span>
+                    <span className="text-slate-400">→</span>
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step3Title}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWelcomeGuide(false);
+                    try { localStorage.setItem("edubharat_hide_intro_guide", "1"); } catch { /* ignore */ }
+                  }}
+                  aria-label="Hide welcome guide"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0"
+                >
+                  <XCircle className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Explicit Helper Language Quick-Switch Strip */}
+              <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white/95 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                  <Globe className="h-4 w-4 text-orange-600 shrink-0" />
+                  <p className="truncate sm:whitespace-normal">
+                    <strong className="text-slate-900">{copy.helperLangFull}: </strong>
+                    <span className="text-slate-600">{copy.helperLangExplain}</span>
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  {["Hindi", "Marathi", "Tamil", "Telugu", "Bengali", "English"].map((langCode) => {
+                    const opt = getHelperLanguageDisplay(langCode);
+                    const selected = uiLang === langCode;
+                    return (
+                      <button
+                        key={langCode}
+                        type="button"
+                        onClick={() => handleLanguageSelect(langCode)}
+                        aria-pressed={selected}
+                        className={`min-h-8 sm:min-h-8 rounded-full px-2.5 py-1 text-[11px] font-bold border transition ${
+                          selected
+                            ? "border-orange-500 bg-orange-600 text-white"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-orange-300"
+                        }`}
+                      >
+                        {opt.nativeName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* ── BELOW THE FOLD: Collapsible Lessons, Unit 1 Roadmap & 7 Activities ── */}
           {!embedded && (
