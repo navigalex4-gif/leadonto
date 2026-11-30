@@ -2462,7 +2462,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
             <span className="text-[11px] font-extrabold text-orange-900 whitespace-nowrap">
-              {copy.helperLangShort}:
+              Helper Language:
             </span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
               <SelectTrigger
