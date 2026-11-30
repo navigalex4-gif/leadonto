@@ -2974,8 +2974,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             learnedWords={gam.wordsLearned}
                           />
 
-                          {/* 2. HELPFUL STARTER REPLIES RIGHT UNDER THE QUESTION */}
-                          {suggestions.length > 0 && !isStreaming && (
+                          {/* Guided suggestions are available outside live voice calls only. */}
+                          {!liveChat && suggestions.length > 0 && !isStreaming && (
                             <SuggestedReplyChips
                               replies={suggestions}
                               nativeLanguage={uiLang}
