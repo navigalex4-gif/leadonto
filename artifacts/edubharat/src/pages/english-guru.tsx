@@ -790,6 +790,17 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       window.history.scrollRestoration = previousRestoration;
     };
   }, [embedded]);
+  const headerRef = useRef<HTMLElement>(null);
+  const [headerHeight, setHeaderHeight] = useState(64);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => setHeaderHeight(Math.ceil(header.getBoundingClientRect().height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [embedded]);
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const { balance } = useCredits();
@@ -1022,12 +1033,12 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const el = convScrollRef.current;
     if (!el) return;
     // Keep the active conversation visible even when the page itself scrolls.
-    if (!isStreaming && !speech.interimTranscript) return;
+    if (liveChat || (!isStreaming && !speech.interimTranscript)) return;
     const frame = requestAnimationFrame(() => {
       el.scrollIntoView({ block: "start", behavior: "instant" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [convHistory.length, isStreaming, Boolean(speech.interimTranscript)]);
+  }, [convHistory.length, isStreaming, Boolean(speech.interimTranscript), liveChat]);
 
   useEffect(() => {
     if (liveChat && liveElapsedSeconds > 0 && liveElapsedSeconds % 60 === 0) {
@@ -2450,9 +2461,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const sidebarScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
 
   return (
-    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
+    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
-      <header className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm">
+      <header ref={headerRef} className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm">
         <div className="flex items-center gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
@@ -2640,6 +2651,229 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         {/* ── MAIN FIRST-TIME FRIENDLY LEARNING WORKSPACE ── */}
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
+          {/* Voice controls stay above the conversation in both call and reply modes. */}
+                <div className="sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-3.5 space-y-2.5 shadow-sm" style={{ top: headerHeight + 8 }}>
+                  {liveChat ? (
+                    /* Active Live Call HUD */
+                    <div className="space-y-3">
+                      <VoiceControlBar
+                        state={
+                          !liveChat
+                            ? "off"
+                            : livePaused
+                              ? "paused"
+                              : convFlowState === "ai-thinking"
+                                ? "thinking"
+                                : convFlowState === "ai-speaking"
+                                  ? "speaking"
+                                  : "listening"
+                        }
+                        audioLevel={speech.audioLevel}
+                        nativeLanguage={uiLang}
+                        tutorName={tutor.name}
+                        tutorGender={tutor.voiceGender}
+                        listeningLabel={copy.micHintListening}
+                        thinkingLabel={copy.thinkingLabel}
+                        speakingLabel={copy.speakingLabel}
+                        onToggleLive={() => void toggleLiveChat()}
+                        onPauseResume={togglePauseLiveChat}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-bold text-green-800">
+                            <span className="h-2 w-2 rounded-full bg-green-600 animate-pulse" />
+                            {copy.liveActiveBadge}
+                          </span>
+                          <span className="text-xs font-bold text-slate-700 tabular-nums">
+                            {formatLiveTime(liveElapsedSeconds)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {speech.isListening && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => speech.finishCurrentSpeech()}
+                              className="font-bold text-xs h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                            >
+                              {copy.sendNowBtn}
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={togglePauseLiveChat}
+                            className="font-bold text-xs h-10 px-3 rounded-xl bg-white"
+                          >
+                            {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            onClick={toggleLiveChat}
+                            className="font-bold text-xs h-10 px-3 rounded-xl"
+                          >
+                            <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Standard First-Time Mode: Unmistakably clear Speaking vs Live Call + Text */
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                          {copy.yourReplyHeading}
+                        </p>
+                        <p className={`text-xs font-medium ${
+                          isStreaming || convFlowState === "ai-thinking"
+                            ? "text-orange-700"
+                            : synth.isSpeaking || convFlowState === "ai-speaking"
+                              ? "text-emerald-700"
+                              : speech.isListening
+                                ? "text-red-600 font-bold"
+                                : "text-slate-500"
+                        }`}>
+                          {isStreaming || convFlowState === "ai-thinking"
+                            ? copy.thinkingLabel
+                            : synth.isSpeaking || convFlowState === "ai-speaking"
+                              ? copy.speakingLabel
+                              : speech.status === "processing"
+                                ? copy.micHintProcessing
+                                : speech.isListening
+                                  ? copy.micHintListening
+                                  : copy.micHintIdle}
+                        </p>
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <Button
+                          type="button"
+                          onClick={handleTopMicClick}
+                          disabled={!speech.isSupported}
+                          className={`h-11 rounded-xl font-bold text-xs sm:text-sm px-4 justify-center shadow-2xs transition ${
+                            speech.isListening
+                              ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
+                              : "bg-[#F97316] hover:bg-[#EA580C] text-white"
+                          }`}
+                        >
+                          {speech.isListening ? (
+                            <>
+                              <StopCircle className="h-4 w-4 mr-2 shrink-0" />
+                              <span>{copy.tapToStopSpeakBtn}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Mic className="h-4 w-4 mr-2 shrink-0" />
+                              <span>{copy.tapToSpeakBtn}</span>
+                            </>
+                          )}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={toggleLiveChat}
+                          disabled={!speech.isSupported}
+                          className="h-11 rounded-xl border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 font-bold text-xs sm:text-sm px-4 justify-center"
+                        >
+                          <PhoneCall className="w-4 h-4 mr-2 text-emerald-700 shrink-0" />
+                          <span>{copy.liveCallBtn}</span>
+                        </Button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label htmlFor="guru-reply-input" className="block text-[11px] font-semibold text-slate-600">
+                          {copy.orTypeHint}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="guru-reply-input"
+                            ref={convInputRef}
+                            type="text"
+                            value={convInput}
+                            placeholder={copy.inputPlaceholder}
+                            onChange={e => setConvInput(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                if (convInput.trim()) void handleConvSend();
+                              }
+                            }}
+                            className="h-11 min-h-11 text-sm bg-white border-slate-200 rounded-xl flex-1"
+                          />
+                          <Button
+                            type="button"
+                            disabled={isStreaming || !convInput.trim()}
+                            onClick={() => void handleConvSend()}
+                            className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
+                            aria-label={copy.sendBtnLabel}
+                          >
+                            {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : (
+                              <span className="inline-flex items-center gap-1.5">
+                                <Send className="h-4 w-4" />
+                                <span className="hidden sm:inline text-xs">{copy.sendBtnLabel}</span>
+                              </span>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        {user ? (
+                          <span>
+                            Live Call uses 1 credit / 12 min · Guided replies &amp; text help are included ({balance ?? "…"} credits available)
+                          </span>
+                        ) : guestLiveLeft > 0 ? (
+                          <span>
+                            {Math.ceil(guestLiveLeft / 60)} min free voice trial ·{" "}
+                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
+                              Sign in free to save progress
+                            </Link>
+                          </span>
+                        ) : (
+                          <span>
+                            Voice trial finished ·{" "}
+                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
+                              Create free account (20 credits)
+                            </Link>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Clear Error Banner whenever Mic is Blocked */}
+                  {speech.error && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                        <span className="leading-snug">{speech.error}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void speechRef.current.prepareMicrophone().then((ok) => {
+                          if (ok) {
+                            speech.reset();
+                            if (liveChat) {
+                              speech.startContinuous((p) => handleConvPhraseRef.current?.(p));
+                            }
+                          }
+                        })}
+                        className="min-h-9 px-3 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
+                      >
+                        Retry Mic
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
           {/* Mobile / Tablet Compact Coach + Topics Strip */}
           <div className="lg:hidden space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs">
             <div className="flex items-center justify-between gap-2.5">
@@ -2759,7 +2993,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </section>
           )}
 
-          {/* ── CHRONOLOGICAL CONVERSATION CARD (QUESTION FIRST → SUGGESTIONS → REPLY) ── */}
+          {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20" : "border-slate-200/90 bg-white"}`}>
               <CardContent className="pt-3 pb-3 space-y-3 flex min-h-0 flex-col">
@@ -2983,229 +3217,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     </div>
                   );
                 })()}
-
-                {/* ── 3. CLEAR, CALM REPLY COMPOSER (DIRECTLY BELOW QUESTION & REPLIES) ── */}
-                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3 sm:p-3.5 space-y-2.5">
-                  {liveChat ? (
-                    /* Active Live Call HUD */
-                    <div className="space-y-3">
-                      <VoiceControlBar
-                        state={
-                          !liveChat
-                            ? "off"
-                            : livePaused
-                              ? "paused"
-                              : convFlowState === "ai-thinking"
-                                ? "thinking"
-                                : convFlowState === "ai-speaking"
-                                  ? "speaking"
-                                  : "listening"
-                        }
-                        audioLevel={speech.audioLevel}
-                        nativeLanguage={uiLang}
-                        tutorName={tutor.name}
-                        tutorGender={tutor.voiceGender}
-                        listeningLabel={copy.micHintListening}
-                        thinkingLabel={copy.thinkingLabel}
-                        speakingLabel={copy.speakingLabel}
-                        onToggleLive={() => void toggleLiveChat()}
-                        onPauseResume={togglePauseLiveChat}
-                      />
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-bold text-green-800">
-                            <span className="h-2 w-2 rounded-full bg-green-600 animate-pulse" />
-                            {copy.liveActiveBadge}
-                          </span>
-                          <span className="text-xs font-bold text-slate-700 tabular-nums">
-                            {formatLiveTime(liveElapsedSeconds)}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {speech.isListening && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => speech.finishCurrentSpeech()}
-                              className="font-bold text-xs h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
-                            >
-                              {copy.sendNowBtn}
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={togglePauseLiveChat}
-                            className="font-bold text-xs h-10 px-3 rounded-xl bg-white"
-                          >
-                            {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="destructive"
-                            onClick={toggleLiveChat}
-                            className="font-bold text-xs h-10 px-3 rounded-xl"
-                          >
-                            <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    /* Standard First-Time Mode: Unmistakably clear Speaking vs Live Call + Text */
-                    <div className="space-y-3">
-                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="text-xs font-extrabold uppercase tracking-wide text-slate-700">
-                          {copy.yourReplyHeading}
-                        </p>
-                        <p className={`text-xs font-medium ${
-                          isStreaming || convFlowState === "ai-thinking"
-                            ? "text-orange-700"
-                            : synth.isSpeaking || convFlowState === "ai-speaking"
-                              ? "text-emerald-700"
-                              : speech.isListening
-                                ? "text-red-600 font-bold"
-                                : "text-slate-500"
-                        }`}>
-                          {isStreaming || convFlowState === "ai-thinking"
-                            ? copy.thinkingLabel
-                            : synth.isSpeaking || convFlowState === "ai-speaking"
-                              ? copy.speakingLabel
-                              : speech.status === "processing"
-                                ? copy.micHintProcessing
-                                : speech.isListening
-                                  ? copy.micHintListening
-                                  : copy.micHintIdle}
-                        </p>
-                      </div>
-
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <Button
-                          type="button"
-                          onClick={handleTopMicClick}
-                          disabled={!speech.isSupported}
-                          className={`h-11 rounded-xl font-bold text-xs sm:text-sm px-4 justify-center shadow-2xs transition ${
-                            speech.isListening
-                              ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
-                              : "bg-[#F97316] hover:bg-[#EA580C] text-white"
-                          }`}
-                        >
-                          {speech.isListening ? (
-                            <>
-                              <StopCircle className="h-4 w-4 mr-2 shrink-0" />
-                              <span>{copy.tapToStopSpeakBtn}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Mic className="h-4 w-4 mr-2 shrink-0" />
-                              <span>{copy.tapToSpeakBtn}</span>
-                            </>
-                          )}
-                        </Button>
-
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={toggleLiveChat}
-                          disabled={!speech.isSupported}
-                          className="h-11 rounded-xl border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 font-bold text-xs sm:text-sm px-4 justify-center"
-                        >
-                          <PhoneCall className="w-4 h-4 mr-2 text-emerald-700 shrink-0" />
-                          <span>{copy.liveCallBtn}</span>
-                        </Button>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label htmlFor="guru-reply-input" className="block text-[11px] font-semibold text-slate-600">
-                          {copy.orTypeHint}
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id="guru-reply-input"
-                            ref={convInputRef}
-                            type="text"
-                            value={convInput}
-                            placeholder={copy.inputPlaceholder}
-                            onChange={e => setConvInput(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                e.preventDefault();
-                                if (convInput.trim()) void handleConvSend();
-                              }
-                            }}
-                            className="h-11 min-h-11 text-sm bg-white border-slate-200 rounded-xl flex-1"
-                          />
-                          <Button
-                            type="button"
-                            disabled={isStreaming || !convInput.trim()}
-                            onClick={() => void handleConvSend()}
-                            className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
-                            aria-label={copy.sendBtnLabel}
-                          >
-                            {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : (
-                              <span className="inline-flex items-center gap-1.5">
-                                <Send className="h-4 w-4" />
-                                <span className="hidden sm:inline text-xs">{copy.sendBtnLabel}</span>
-                              </span>
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                        {user ? (
-                          <span>
-                            Live Call uses 1 credit / 12 min · Guided replies &amp; text help are included ({balance ?? "…"} credits available)
-                          </span>
-                        ) : guestLiveLeft > 0 ? (
-                          <span>
-                            {Math.ceil(guestLiveLeft / 60)} min free voice trial ·{" "}
-                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
-                              Sign in free to save progress
-                            </Link>
-                          </span>
-                        ) : (
-                          <span>
-                            Voice trial finished ·{" "}
-                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
-                              Create free account (20 credits)
-                            </Link>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Clear Error Banner whenever Mic is Blocked */}
-                  {speech.error && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                      <div className="flex items-start gap-2 min-w-0 flex-1">
-                        <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-                        <span className="leading-snug">{speech.error}</span>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void speechRef.current.prepareMicrophone().then((ok) => {
-                          if (ok) {
-                            speech.reset();
-                            if (liveChat) {
-                              speech.startContinuous((p) => handleConvPhraseRef.current?.(p));
-                            }
-                          }
-                        })}
-                        className="min-h-9 px-3 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
-                      >
-                        Retry Mic
-                      </Button>
-                    </div>
-                  )}
-                </div>
 
                 {liveChat && aiError && (
                   <div className="px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
