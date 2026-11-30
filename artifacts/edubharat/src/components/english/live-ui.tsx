@@ -53,8 +53,8 @@ export function keepOnlyNativeScript(text: string, language: string): string {
 export type VoiceState = "off" | "listening" | "thinking" | "speaking" | "paused";
 
 const VOICE_COPY: Record<VoiceState, { hi: string; en: string; hint: string }> = {
-  off: { hi: "बोलने के लिए दबाएँ", en: "Tap to Speak", hint: "Tap Live to start a voice conversation" },
-  listening: { hi: "सुन रहे हैं… बोलिए", en: "Listening", hint: "Speak in English or your language" },
+  off: { hi: "बोलने के लिए दबाएँ", en: "Tap to Speak", hint: "Tap Live Call for continuous voice practice" },
+  listening: { hi: "सुन रहे हैं… बोलिए", en: "Listening", hint: "Speak in English or your Helper Language" },
   thinking: { hi: "सोच रहे हैं…", en: "Thinking", hint: "Preparing a reply" },
   speaking: { hi: "बोल रहे हैं…", en: "Speaking", hint: "Listen, then answer" },
   paused: { hi: "रुका हुआ", en: "Paused", hint: "Tap Resume to continue" },
@@ -68,6 +68,9 @@ export function VoiceControlBar({
   tutorGender,
   onToggleLive,
   onPauseResume,
+  thinkingLabel,
+  speakingLabel,
+  listeningLabel,
 }: {
   state: VoiceState;
   audioLevel: number;
@@ -76,12 +79,34 @@ export function VoiceControlBar({
   tutorGender?: "male" | "female";
   onToggleLive: () => void;
   onPauseResume: () => void;
+  thinkingLabel?: string;
+  speakingLabel?: string;
+  listeningLabel?: string;
 }) {
-  const copy = state === "thinking" || state === "speaking" ? {
-    ...VOICE_COPY[state],
-    hi: state === "thinking" ? (tutorGender === "female" ? "सोच रही हैं…" : "सोच रहे हैं…") : (tutorGender === "female" ? "बोल रही हैं…" : "बोल रहे हैं…"),
-    en: [tutorName, VOICE_COPY[state].en].filter(Boolean).join(" "),
-  } : VOICE_COPY[state];
+  const defaultStateCopy = VOICE_COPY[state];
+  const primaryStatus =
+    state === "listening" && listeningLabel
+      ? listeningLabel
+      : state === "thinking" && thinkingLabel
+        ? thinkingLabel
+        : state === "speaking" && speakingLabel
+          ? speakingLabel
+          : nativeLanguage === "Hindi"
+            ? (state === "thinking"
+              ? (tutorGender === "female" ? "सोच रही हैं…" : "सोच रहे हैं…")
+              : state === "speaking"
+                ? (tutorGender === "female" ? "बोल रही हैं…" : "बोल रहे हैं…")
+                : defaultStateCopy.hi)
+            : nativeLanguage === "English"
+              ? [tutorName, defaultStateCopy.en].filter(Boolean).join(" · ")
+              : defaultStateCopy.en;
+  const copy = {
+    primary: primaryStatus,
+    secondary: state === "thinking" || state === "speaking"
+      ? [tutorName, defaultStateCopy.en].filter(Boolean).join(" ")
+      : defaultStateCopy.en,
+    hint: defaultStateCopy.hint,
+  };
   const active = state !== "off";
   const showBars = state === "listening" || state === "speaking";
 
@@ -92,7 +117,7 @@ export function VoiceControlBar({
 
   return (
     <div
-      className={`rounded-xl border px-2 py-1 transition-colors ${
+      className={`rounded-xl border px-3 py-2 transition-colors ${
         state === "listening"
           ? "border-green-300 bg-green-50"
           : state === "speaking"
@@ -102,12 +127,12 @@ export function VoiceControlBar({
               : "border-border bg-background"
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={active ? onPauseResume : onToggleLive}
-          aria-label={active ? `Live voice, ${copy.en}` : "Start live voice conversation"}
-          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow-md transition active:translate-y-0.5 ${
+          aria-label={active ? `Live voice, ${copy.secondary}` : "Start live voice conversation"}
+          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm transition active:translate-y-0.5 ${
             state === "listening"
               ? "bg-green-600 ring-4 ring-green-200"
               : state === "speaking"
@@ -117,15 +142,17 @@ export function VoiceControlBar({
                   : "bg-primary"
           }`}
         >
-          {state === "thinking" ? <Loader2 className="h-6 w-6 animate-spin" /> : <MicGlyph />}
+          {state === "thinking" ? <Loader2 className="h-5 w-5 animate-spin" /> : <MicGlyph />}
         </button>
 
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-extrabold leading-tight">
-            {copy.hi}
-            <span className="ml-1 font-semibold text-muted-foreground">/ {copy.en}</span>
+          <p className="truncate text-xs font-extrabold leading-tight text-slate-900">
+            {copy.primary}
+            {copy.primary !== copy.secondary && (
+              <span className="ml-1.5 font-semibold text-slate-500">· {copy.secondary}</span>
+            )}
           </p>
-          <p className="truncate text-xs text-muted-foreground" lang={nativeLanguage !== "English" ? undefined : "en"}>
+          <p className="truncate text-[11px] text-slate-600" lang={nativeLanguage !== "English" ? undefined : "en"}>
             {copy.hint}
           </p>
         </div>
@@ -136,7 +163,7 @@ export function VoiceControlBar({
               <span
                 key={i}
                 className={`w-1 rounded-full transition-all duration-100 ${state === "listening" ? "bg-green-600" : "bg-blue-600"}`}
-                style={{ height: `${6 + h * 26}px` }}
+                style={{ height: `${6 + h * 24}px` }}
               />
             ))}
           </div>
@@ -146,7 +173,7 @@ export function VoiceControlBar({
           <button
             type="button"
             onClick={onToggleLive}
-            className="shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold text-muted-foreground hover:bg-muted"
+            className="shrink-0 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
             End
           </button>
@@ -186,43 +213,75 @@ export function SuggestedReplyChips({
   nativeLanguage,
   onPick,
   onListen,
+  title,
+  subtitle,
+  useThisLabel = "Use this",
+  listenLabel = "Hear",
 }: {
   replies: SuggestedReply[];
   nativeLanguage: string;
   onPick: (text: string) => void;
   onListen: (text: string) => void;
+  title?: string;
+  subtitle?: string;
+  useThisLabel?: string;
+  listenLabel?: string;
 }) {
   if (!replies.length) return null;
+  const heading = title ?? (nativeLanguage === "English" ? "Try saying one of these:" : "What to say");
   return (
-    <div className="rounded-2xl border border-dashed border-green-300 bg-green-50/60 p-2.5">
-      <p className="mb-1.5 flex items-center gap-1.5 text-xs font-extrabold text-green-900">
-        <Sparkles className="h-3.5 w-3.5" />
-        क्या बोलें? <span className="font-semibold text-green-800/80">/ What to say</span>
-      </p>
-      <div className="flex flex-col gap-2">
+    <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-2.5 sm:p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+        <p className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
+          <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+          <span>{heading}</span>
+        </p>
+        {subtitle && (
+          <p className="text-[11px] text-emerald-800/80">{subtitle}</p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
         {replies.map((r, i) => (
-          <div key={i} className="flex items-center gap-2 rounded-xl border border-green-200 bg-white px-2.5 py-1.5">
+          <div
+            key={i}
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-white px-3 py-2 shadow-2xs transition hover:border-emerald-400"
+          >
             <button
               type="button"
               onClick={() => onPick(r.en)}
-              className="min-w-0 min-h-[44px] flex-1 py-1 text-left"
-              aria-label={`Say: ${r.en}`}
+              className="min-w-0 min-h-10 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg py-0.5"
+              aria-label={`${useThisLabel}: ${r.en}`}
             >
-              <span className="block truncate text-sm font-bold text-secondary">{r.en}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {r.phonetic}
-                {r.native && <span className="mx-1">·</span>}
-                {r.native}
+              <span className="block text-sm sm:text-[15px] font-bold text-slate-900 leading-snug">
+                {r.en}
               </span>
+              {(r.phonetic || r.native) && (
+                <span className="mt-0.5 block text-xs text-slate-600 leading-snug">
+                  {r.phonetic}
+                  {r.phonetic && r.native && <span className="mx-1.5 text-slate-300">·</span>}
+                  {r.native}
+                </span>
+              )}
             </button>
-            <button
-              type="button"
-              onClick={() => onListen(r.en)}
-              aria-label={`Listen to ${r.en}`}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-100 text-green-700 hover:bg-green-200 active:scale-95 transition-transform"
-            >
-              <Volume2 className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => onListen(r.en)}
+                aria-label={`Listen to ${r.en}`}
+                className="inline-flex min-h-10 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 active:scale-95 transition"
+              >
+                <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{listenLabel}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPick(r.en)}
+                className="inline-flex min-h-10 items-center gap-1 rounded-full bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition"
+              >
+                <span>{useThisLabel}</span>
+                <ArrowRight className="h-3 w-3 shrink-0" />
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -243,6 +302,14 @@ export function TutorBubble({
   onSlow,
   onWordClick,
   learnedWords,
+  translatedText,
+  translating = false,
+  listenLabel = "Listen",
+  slowLabel = "Slow (0.75x)",
+  meaningShowLabel,
+  meaningHideLabel = "Hide meaning",
+  meaningLoadingLabel = "Getting meaning…",
+  fullWidth = false,
 }: {
   text: string;
   nativeLanguage: string;
@@ -252,27 +319,51 @@ export function TutorBubble({
   onSlow: () => void;
   onWordClick: (entry: WordPowerEntry) => void;
   learnedWords: string[];
+  translatedText?: string;
+  translating?: boolean;
+  listenLabel?: string;
+  slowLabel?: string;
+  meaningShowLabel?: string;
+  meaningHideLabel?: string;
+  meaningLoadingLabel?: string;
+  fullWidth?: boolean;
 }) {
+  const showMeaningLabel = meaningShowLabel ?? `Meaning in ${nativeLanguage}`;
   return (
-    <div className="min-w-0 w-full sm:max-w-[92%]">
-      <div className="rounded-2xl bg-muted px-3.5 sm:px-4 py-2.5 text-sm leading-relaxed text-secondary whitespace-pre-wrap break-words">
+    <div className={`min-w-0 w-full ${fullWidth ? "" : "sm:max-w-[94%]"}`}>
+      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 px-4 py-3 text-[15px] sm:text-base leading-relaxed font-medium text-slate-900 whitespace-pre-wrap break-words">
         <WordPowerText
-          text={showNative ? text : keepOnlyNativeScript(text, nativeLanguage) || text}
+          text={text}
           onWordClick={onWordClick}
           learnedWords={learnedWords}
         />
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <MiniAction icon={<Play className="h-3.5 w-3.5" />} label="Play" onClick={onPlay} />
-        <MiniAction icon={<Play className="h-3.5 w-3.5" />} label="Slow" onClick={onSlow} />
-        {nativeLanguage !== "English" && (
-          <MiniAction
-            icon={<ArrowRight className="h-3.5 w-3.5" />}
-            label={showNative ? "Hide translation" : "Show translation"}
-            onClick={onToggleNative}
-            active={showNative}
-          />
-        )}
+      {showNative && (
+        <div className="mt-2 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-3.5 py-2.5 text-xs sm:text-sm text-indigo-950">
+          <span className="font-bold text-indigo-800 mr-1.5">
+            {nativeLanguage}:
+          </span>
+          {translating ? (
+            <span className="inline-flex items-center gap-1.5 text-indigo-700">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {meaningLoadingLabel}
+            </span>
+          ) : translatedText ? (
+            <span className="leading-relaxed">{translatedText}</span>
+          ) : (
+            <span className="text-indigo-700">Tap Listen above to hear each word clearly.</span>
+          )}
+        </div>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <MiniAction icon={<Volume2 className="h-3.5 w-3.5 text-orange-600" />} label={listenLabel} onClick={onPlay} />
+        <MiniAction icon={<Play className="h-3.5 w-3.5 text-slate-600" />} label={slowLabel} onClick={onSlow} />
+        <MiniAction
+          icon={<ArrowRight className="h-3.5 w-3.5" />}
+          label={showNative ? meaningHideLabel : showMeaningLabel}
+          onClick={onToggleNative}
+          active={showNative}
+        />
       </div>
     </div>
   );
@@ -315,33 +406,46 @@ export function GentleCoachStrip({
   nativeLanguage,
   onTry,
   onListen,
+  title,
+  whyPrefix = "",
+  tryLabel = "Try this sentence",
+  listenLabel = "Listen",
 }: {
   note: CoachNote;
   nativeLanguage: string;
   onTry: (text: string) => void;
   onListen: (text: string) => void;
+  title?: string;
+  whyPrefix?: string;
+  tryLabel?: string;
+  listenLabel?: string;
 }) {
+  const heading = title ?? (nativeLanguage === "Hindi" ? "सही तरीका / Gentle coach" : "Even Better Way to Say It");
   return (
-    <div className="mt-1 max-w-[90%] self-end rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+    <div className="mt-1.5 max-w-[92%] self-end rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5">
       <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-amber-800">
-        <Sparkles className="h-3 w-3" /> सही तरीका <span className="font-semibold normal-case tracking-normal text-amber-700/80">/ Gentle coach</span>
+        <Sparkles className="h-3 w-3 shrink-0" /> {heading}
       </p>
       <p className="mt-1 text-sm font-bold text-amber-950">{note.better}</p>
-      <p className="mt-0.5 text-xs text-amber-800" lang={nativeLanguage !== "English" ? undefined : "en"}>{note.why}</p>
-      <div className="mt-1.5 flex gap-1.5">
+      {note.why && (
+        <p className="mt-0.5 text-xs text-amber-900/85" lang={nativeLanguage !== "English" ? undefined : "en"}>
+          {whyPrefix ? `${whyPrefix} ` : ""}{note.why}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5">
         <button
           type="button"
           onClick={() => onTry(note.better)}
-          className="rounded-full bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+          className="rounded-full bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
         >
-          Try saying this
+          {tryLabel}
         </button>
         <button
           type="button"
           onClick={() => onListen(note.better)}
-          className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+          className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-3 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
         >
-          <Volume2 className="h-3 w-3" /> Listen
+          <Volume2 className="h-3 w-3" /> {listenLabel}
         </button>
       </div>
     </div>

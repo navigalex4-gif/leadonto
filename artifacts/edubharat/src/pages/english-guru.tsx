@@ -25,7 +25,7 @@ import { trackFirstValue, trackFunnel } from "@/lib/analytics";
 import { exportConversationPdf, exportConversationWord } from "@/lib/export-conversation";
 import {
   Mic, MessageCircle, Loader2, StopCircle, ChevronRight, ChevronDown,
-  Users, FileText, FileDown, XCircle, Flame, Sparkles, Trophy,
+  Users, FileText, FileDown, XCircle, Flame, Sparkles, Trophy, Globe, Volume2, HelpCircle,
   Radio, Play, Pause, Send, PhoneCall, BookOpen, Briefcase, AlertCircle, CheckCircle2,
 } from "lucide-react";
 import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/lib/english-tools";
@@ -34,6 +34,15 @@ import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { getSavedLanguageSettings, saveLanguageSettings } from "@/components/shared/language-sheet";
+import {
+  getWorkspaceCopy,
+  HELPER_LANGUAGE_OPTIONS,
+  getHelperLanguageDisplay,
+  getScenarioRepliesForLanguage,
+  getLevelCheckReplies,
+  getTopicLabel,
+  INSTANT_QUESTION_MEANINGS,
+} from "@/lib/english-guru-ui";
 
 const EnglishGuruRedesign = lazy(() => import("@/pages/english-guru-redesign"));
 import {
@@ -862,24 +871,41 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const convInputRef = useRef<HTMLInputElement>(null);
   const convScrollRef = useRef<HTMLDivElement>(null);
   // Suggested replies for the latest tutor turn, plus tracker for which tutor
-  // messages are showing their native translation.
+  // messages are showing their helper-language translation.
   const [suggestions, setSuggestions] = useState<SuggestedReply[]>([]);
   const [showNativeFor, setShowNativeFor] = useState<Record<number, boolean>>({});
+  const [messageTranslations, setMessageTranslations] = useState<Record<number, { lang: string; text: string }>>({});
+  const [translatingMsgIdx, setTranslatingMsgIdx] = useState<number | null>(null);
   const [coachNotes, setCoachNotes] = useState<Record<number, CoachNote>>({});
+  const [activeScenarioId, setActiveScenarioId] = useState<string>(() => {
+    const goalParam = (requestedGoal || "intro").toLowerCase();
+    return (
+      SCENARIOS.find(s => s.id === goalParam || goalParam.includes(s.id) || s.en.toLowerCase().includes(goalParam))?.id
+      ?? SCENARIOS[0]!.id
+    );
+  });
+  const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("edubharat_hide_intro_guide") !== "1";
+    } catch {
+      return true;
+    }
+  });
   const suggestionsRef = useRef<SuggestedReply[]>([]);
   useEffect(() => { suggestionsRef.current = suggestions; }, [suggestions]);
 
   // Track asked questions so the AI never repeats questions
   const askedQuestionsRef = useRef<string[]>([]);
 
-  // Phase 2: Start immediately with teacher question/exercise (no greeting/scripted intro)
+  // Phase 2: Start immediately with teacher question/exercise in the learner's chosen Helper Language
   useEffect(() => {
     if (convHistory.length === 0) {
       const goalParam = (requestedGoal || "intro").toLowerCase();
       const match = SCENARIOS.find(s => s.id === goalParam || goalParam.includes(s.id) || s.en.toLowerCase().includes(goalParam)) ?? SCENARIOS[0]!;
       scenarioRef.current = match;
+      setActiveScenarioId(match.id);
       setConvHistory([{ role: "ai", text: match.firstLine }]);
-      setSuggestions(match.replies);
+      setSuggestions(getScenarioRepliesForLanguage(match.id, match.replies, uiLang));
       askedQuestionsRef.current = [match.firstLine];
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -957,12 +983,24 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     }
   }, [embedded, profile.preferredLanguage, requestedLang, updateProfile]);
 
+  // Keep Turn 1 starter replies synchronized whenever uiLang changes (initial hydration or selector)
   useEffect(() => {
-    const el = convInputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [convInput]);
+    if (
+      convHistory.length === 1
+      && convHistory[0]?.role === "ai"
+      && levelCheckQuestionIdx === null
+      && scenarioRef.current
+      && convHistory[0].text === scenarioRef.current.firstLine
+    ) {
+      setSuggestions(
+        getScenarioRepliesForLanguage(
+          scenarioRef.current.id,
+          scenarioRef.current.replies,
+          uiLang,
+        ),
+      );
+    }
+  }, [uiLang, convHistory, levelCheckQuestionIdx]);
 
   useEffect(() => { convHistoryRef.current = convHistory; }, [convHistory]);
 
@@ -1269,7 +1307,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   ) => {
     if (!tutorReply.trim()) return;
     const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
-    const nativeTarget = helperLanguage === "English" ? "Hindi" : helperLanguage;
+    const useEnglishOnlyHints = helperLanguage === "English";
+    const nativeTarget = useEnglishOnlyHints ? "English" : helperLanguage;
     const spokeNative = /[ऀ-ൿঀ-৿਀-੿઀-૿଀-୿஀-௿ఀ-౿ಀ-೿ഀ-ൿ؀-ۿ]/.test(studentSaid);
     const wantCoach = spokeNative || studentSaid.trim().split(/\s+/).filter(Boolean).length < 5;
 
@@ -1283,16 +1322,24 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
     const [replyRes, coachRes] = await Promise.allSettled([
       askAi(
-        `You help an absolute-beginner Indian English learner. Read the tutor's last message and write 3 short replies the student could say next. Rules:
+        useEnglishOnlyHints
+          ? `You help an absolute-beginner English learner. Read the tutor's last message and write 3 short replies the student could say next. Rules:
+- Each "en" reply is at most 8 words, simple everyday English, a natural answer to the tutor.
+- "phonetic" is a friendly pronunciation syllable hint in plain Latin letters (e.g. "Say: Eye live in Mumbai").
+- "native" is a short 4-to-7 word English tip explaining when to use it.
+Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."}]}. No markdown, no extra keys.`
+          : `You help an absolute-beginner Indian English learner whose Helper Language is ${nativeTarget}. Read the tutor's last message and write 3 short replies the student could say next. Rules:
 - Each English reply is at most 8 words, simple everyday English, a natural answer to the tutor.
 - "phonetic" is that English sentence spelled out in ${nativeTarget === "Hindi" ? "Devanagari" : `${nativeTarget} script`} exactly as a beginner would pronounce it.
-- "native" is the ${nativeTarget} translation of the same sentence.
+- "native" is the accurate ${nativeTarget} translation of the same sentence.
 Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."}]}. No markdown, no extra keys.`,
         tutorReply.slice(0, 600),
       ),
       wantCoach
         ? askAi(
-            `You are a kind English coach for an Indian beginner. Given what the student said, return STRICT JSON: {"better":"...","why":"..."} where "better" is the natural English way to say the same thing (max 12 words), and "why" is ONE short warm sentence in ${nativeTarget} (native script) explaining the change. If the student's sentence is already good English, return {"better":"","why":""}. No markdown.`,
+            useEnglishOnlyHints
+              ? `You are a kind English coach for a first-time beginner. Given what the student said, return STRICT JSON: {"better":"...","why":"..."} where "better" is the natural simple English way to say the same thing (max 12 words), and "why" is ONE short gentle sentence in plain simple English explaining why. If the student's sentence is already good English, return {"better":"","why":""}. No markdown.`
+              : `You are a kind English coach for an Indian beginner whose Helper Language is ${nativeTarget}. Given what the student said, return STRICT JSON: {"better":"...","why":"..."} where "better" is the natural English way to say the same thing (max 12 words), and "why" is ONE short warm sentence in ${nativeTarget} (native script) explaining the change. If the student's sentence is already good English, return {"better":"","why":""}. No markdown.`,
             studentSaid.slice(0, 400),
           )
         : Promise.resolve(null),
@@ -1633,14 +1680,14 @@ Rules for spoken replies:
 - End every reply with exactly ONE clear, easy follow-up question that a beginner could answer in a few words. Never end with a statement, and never ask two questions in a row.
 - Spoken reply length: exactly 1 to 3 short sentences. Never give long speeches or textbook lectures.
 - MISTAKE CORRECTION (Mandatory): If the student makes a mistake in grammar, verb tense, preposition, or word choice:
-  1) Explain the mistake kindly in simple conversational Hindi in ONE short sentence (e.g. "यहाँ 'I has' नहीं, 'I have' बोलिए क्योंकि 'I' के साथ 'have' आता है।").
+  1) Explain the mistake kindly in ${responseHelperLanguage === "English" ? "plain simple English" : `simple conversational ${responseHelperLanguage}`} in ONE short sentence.
   2) Then show the corrected English sentence clearly (e.g. "Correct sentence: 'I have two brothers.'").
   3) Then ask the next short question or exercise.
 - If their sentence was correct and natural: warmly acknowledge in 1 brief sentence, then ask the next question.
 - NEVER repeat a question already asked. Questions already asked in this session:
 ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n")}
 - Adapt to the student's level (${level}):
-  * Beginner: use simple common words, short sentences, and Hindi guidance when helpful.
+  * Beginner: use simple common words, short sentences, and ${responseHelperLanguage === "English" ? "gentle clarifying examples" : `${responseHelperLanguage} guidance`} when helpful.
   * Intermediate: natural conversational pacing, better vocabulary choices.
   * Advanced: fluency, professional idioms, and nuanced expressions.
 - Feedback and encouragement must NEVER repeat boilerplate phrases.
@@ -2187,6 +2234,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     await handleConvPhrase(userMsg);
   }, [convInput, handleConvPhrase]);
 
+  // Single-turn speech capture (Tap to Speak) — records one answer cleanly and sends it
   const handleTopMicClick = useCallback(() => {
     unlockAudio();
     if (liveChat) {
@@ -2202,28 +2250,25 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       if (!speech.finishCurrentSpeech()) {
         speech.stop();
       }
-    } else if (autoMicRef.current) {
-      // Auto Mic ON: enter hands-free live loop (pauses mic when AI speaks, reopens when AI finishes)
-      void toggleLiveChat();
-    } else {
-      void speechRef.current.prepareMicrophone().then((ok) => {
-        if (!ok) {
-          toast({
-            title: "माइक बंद है · Microphone blocked",
-            description: "ऊपर ताला (🔒) दबाकर माइक Allow करें या नीचे टाइप करें।",
-            variant: "destructive",
-          });
-          return;
-        }
-        speech.start((text) => {
-          const clean = text.trim();
-          if (clean) {
-            void handleConvSend(clean);
-          }
-        });
-      });
+      return;
     }
-  }, [liveChat, speech, toggleLiveChat, togglePauseLiveChat, handleConvSend, toast]);
+    void speechRef.current.prepareMicrophone().then((ok) => {
+      if (!ok) {
+        toast({
+          title: "Microphone permission needed",
+          description: "Allow mic access in your browser bar (🔒) or type your answer below.",
+          variant: "destructive",
+        });
+        return;
+      }
+      speech.start((text) => {
+        const clean = text.trim();
+        if (clean) {
+          void handleConvSend(clean);
+        }
+      });
+    });
+  }, [liveChat, speech, togglePauseLiveChat, handleConvSend, toast]);
 
   const toggleAutoMic = useCallback(() => {
     unlockAudio();
@@ -2253,25 +2298,98 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     setUiLang(normalized);
     saveLanguageSettings({ helpLang: normalized });
     updateProfile({ preferredLanguage: normalized });
+    setMessageTranslations({});
+    // Keep Turn 1 starter replies aligned immediately when switching Helper Language before replying
+    if (
+      convHistoryRef.current.length === 1
+      && convHistoryRef.current[0]?.role === "ai"
+      && scenarioRef.current
+    ) {
+      setSuggestions(
+        getScenarioRepliesForLanguage(
+          scenarioRef.current.id,
+          scenarioRef.current.replies,
+          normalized,
+        ),
+      );
+    }
   }, [uiLang, updateProfile]);
+
+  const handlePickScenario = useCallback((scenario: Scenario) => {
+    unlockAudio();
+    scenarioRef.current = scenario;
+    setActiveScenarioId(scenario.id);
+    setLevelCheckQuestionIdx(null);
+    const localizedReplies = getScenarioRepliesForLanguage(scenario.id, scenario.replies, uiLang);
+    const hasUserReplies = convHistoryRef.current.some(m => m.role === "user");
+    if (!hasUserReplies) {
+      setConvHistory([{ role: "ai", text: scenario.firstLine }]);
+      setShowNativeFor({});
+      setMessageTranslations({});
+      askedQuestionsRef.current = [scenario.firstLine];
+    } else {
+      setConvHistory(h => [...h, { role: "ai", text: scenario.firstLine }]);
+      askedQuestionsRef.current.push(scenario.firstLine);
+    }
+    setSuggestions(localizedReplies);
+    void speakRef.current(scenario.firstLine, "English", undefined, {
+      voiceGender: tutor.voiceGender,
+      voiceStyle: tutor.voiceStyle,
+      rate: ENGLISH_GURU_SPEECH_RATE,
+    });
+  }, [uiLang, tutor.voiceGender, tutor.voiceStyle]);
+
+  const handleToggleMessageTranslation = useCallback(async (idx: number, rawText: string) => {
+    const isCurrentlyOpen = Boolean(showNativeFor[idx]);
+    setShowNativeFor(prev => ({ ...prev, [idx]: !isCurrentlyOpen }));
+    if (isCurrentlyOpen) return;
+
+    const cached = messageTranslations[idx];
+    if (cached && cached.lang === uiLang) return;
+
+    const clean = rawText.trim();
+    const instantMeaning = INSTANT_QUESTION_MEANINGS[clean]?.[uiLang];
+    if (instantMeaning) {
+      setMessageTranslations(prev => ({ ...prev, [idx]: { lang: uiLang, text: instantMeaning } }));
+      return;
+    }
+
+    setTranslatingMsgIdx(idx);
+    try {
+      const translated = await requestTranslation(
+        clean,
+        uiLang as TranslationLanguage,
+        "explain",
+      );
+      setMessageTranslations(prev => ({ ...prev, [idx]: { lang: uiLang, text: translated } }));
+    } catch {
+      setMessageTranslations(prev => ({
+        ...prev,
+        [idx]: {
+          lang: uiLang,
+          text: uiLang === "English"
+            ? "Tap Listen or Slow above to hear each word clearly."
+            : `${clean} (Tap Listen or Slow to hear clearly)`,
+        },
+      }));
+    } finally {
+      setTranslatingMsgIdx(curr => (curr === idx ? null : curr));
+    }
+  }, [showNativeFor, messageTranslations, uiLang]);
 
   const startLevelCheck = useCallback(() => {
     unlockAudio();
     const firstQ = "Let's check your English level in 3 quick questions. Question 1: What did you do this morning?";
     setLevelCheckQuestionIdx(1);
     setConvHistory((h) => [...h, { role: "ai", text: firstQ }]);
-    setSuggestions([
-      { en: "I woke up at 7 and had tea.", phonetic: "आइ वोक अप एट सेवेन एंड हैड टी", native: "मैं 7 बजे उठा और चाय पी।" },
-      { en: "I got ready and went to work.", phonetic: "आइ गॉट रेडी एंड वेंट टू वर्क", native: "मैं तैयार हुआ और काम पर गया।" },
-      { en: "I studied for one hour in the morning.", phonetic: "आइ स्टडीड फॉर वन आवर इन द मॉर्निंग", native: "मैंने सुबह एक घंटे पढ़ाई की।" },
-    ]);
+    setSuggestions(getLevelCheckReplies(uiLang));
     askedQuestionsRef.current.push(firstQ);
     void speakRef.current(firstQ, "English", undefined, {
       voiceGender: tutor.voiceGender,
       voiceStyle: tutor.voiceStyle,
       rate: 1.0,
     });
-  }, [tutor.voiceGender, tutor.voiceStyle]);
+  }, [tutor.voiceGender, tutor.voiceStyle, uiLang]);
 
   if (embedded) {
     return (
@@ -2311,61 +2429,56 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     );
   }
 
-  return (
-    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 md:pb-8 ${embedded ? "" : "max-w-6xl"}`}>
-      {/* ── CLEAN RESPONSIVE TOP BAR (Mobile 2-row compact, Tablet & Desktop single row) ── */}
-      <div className="sticky top-0 z-30 mb-2 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 rounded-2xl border border-slate-200/90 bg-white/95 px-2.5 sm:px-3 py-1.5 shadow-xs backdrop-blur-sm">
-        <div className="flex items-center justify-between md:justify-start gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <GuruHomeButton
-              variant="pill"
-              isDirty={convHistory.length > 0 || liveChat}
-              onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
-              className="min-h-10 px-2.5 shrink-0"
-            />
-            <button
-              type="button"
-              onClick={() => setShowTutorPicker(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50/70 hover:bg-orange-100 px-2.5 py-1 text-xs font-bold text-slate-900 min-h-10 transition-colors min-w-0"
-              title="शिक्षक बदलें · Choose AI Teacher"
-            >
-              <img src={tutor.imageSrc} alt={tutor.name} className="w-6 h-6 rounded-full object-cover object-top border border-orange-300 shrink-0" />
-              <span className="truncate max-w-[88px] sm:max-w-[130px]">{tutor.name}</span>
-              <span className="text-[10px] text-orange-700 font-semibold hidden lg:inline shrink-0">· बदलें</span>
-            </button>
-          </div>
+  const copy = getWorkspaceCopy(uiLang);
+  const helperDisplay = getHelperLanguageDisplay(uiLang);
+  const hasUserMessages = convHistory.some(m => m.role === "user");
+  const activeScenarioObj = SCENARIOS.find(s => s.id === activeScenarioId) ?? SCENARIOS[0]!;
+  const sidebarScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
 
-          <div className="md:hidden shrink-0">
-            <Select value={uiLang} onValueChange={handleLanguageSelect}>
-              <SelectTrigger className="h-10 text-xs w-[104px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
-                <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
-                <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
-                <SelectItem value="English">🇬🇧 English</SelectItem>
-                {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
-                  <SelectItem key={l} value={l}>{l}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+  return (
+    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-hidden container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
+      {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
+      <header className="sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm">
+        <div className="flex items-center gap-2 min-w-0">
+          <GuruHomeButton
+            variant="pill"
+            isDirty={convHistory.length > 0 || liveChat}
+            onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
+            className="min-h-10 px-2.5 shrink-0"
+          />
+          <div className="hidden sm:flex items-center gap-1.5 min-w-0">
+            <span className="text-sm font-extrabold tracking-tight text-slate-900">English Guru</span>
+            <span className="rounded-full bg-orange-50 border border-orange-200/80 px-2 py-0.5 text-[10px] font-bold text-orange-800 whitespace-nowrap">
+              {copy.beginnerBadge}
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between md:justify-end gap-1.5 flex-wrap md:flex-nowrap border-t border-slate-100 pt-1.5 md:border-t-0 md:pt-0">
-          <div className="hidden md:block shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* EXPLICIT HELPER LANGUAGE SELECTOR */}
+          <div
+            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-10"
+            title={copy.helperLangExplain}
+          >
+            <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-extrabold text-orange-900 whitespace-nowrap">
+              {copy.helperLangShort}:
+            </span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
-              <SelectTrigger className="h-10 text-xs w-[100px] lg:w-[108px] rounded-full border-slate-300 bg-white font-semibold" aria-label="सहायक भाषा · Helper language">
-                <SelectValue />
+              <SelectTrigger
+                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[106px] sm:min-w-[126px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
+                aria-label={copy.helperLangFull}
+              >
+                <SelectValue>{helperDisplay.shortTag}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="Hindi">🇮🇳 Hindi</SelectItem>
-                <SelectItem value="Tamil">🇮🇳 Tamil</SelectItem>
-                <SelectItem value="Telugu">🇮🇳 Telugu</SelectItem>
-                <SelectItem value="English">🇬🇧 English</SelectItem>
-                {INDIAN_LANGUAGES.filter(l => !["Hindi", "Tamil", "Telugu"].includes(l)).map(l => (
-                  <SelectItem key={l} value={l}>{l}</SelectItem>
+                {HELPER_LANGUAGE_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    <span className="font-semibold">{opt.nativeName}</span>
+                    {opt.value !== "English" && (
+                      <span className="ml-1.5 text-xs text-slate-500">({opt.englishName})</span>
+                    )}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -2376,7 +2489,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="h-10 text-xs w-[94px] sm:w-[98px] rounded-full border-dashed font-medium shrink-0" aria-label="English level">
+            <SelectTrigger className="min-h-10 text-xs w-[108px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2389,533 +2502,275 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             variant="outline"
             size="sm"
             onClick={startLevelCheck}
-            className="h-10 rounded-full px-2.5 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50 shrink-0"
+            className="min-h-10 rounded-full px-3 text-xs font-bold border-blue-200 bg-blue-50/50 text-blue-800 hover:bg-blue-100 shrink-0"
             title="3-question quick English level check"
           >
-            Level Check
+            {copy.levelCheckBtn}
           </Button>
 
           {user ? (
-            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-10 shrink-0 whitespace-nowrap">
+            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-10 shrink-0 whitespace-nowrap">
               <span>{balance ?? "…"} cr</span>
             </Link>
           ) : (
-            <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold min-h-10 shrink-0 whitespace-nowrap ${
-              guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-green-50 border-green-200 text-green-800"
+            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold min-h-10 shrink-0 whitespace-nowrap ${
+              guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-emerald-50 border-emerald-200 text-emerald-800"
             }`}>
               {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
-            </span>
+            </Link>
           )}
 
-          {convHistory.some(m => m.role === "user") && (
+          {hasUserMessages && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => setShowSessionSummary(true)}
-              className="h-10 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+              className="min-h-10 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
             >
               Summary
             </Button>
           )}
         </div>
-      </div>
+      </header>
       {showTutorPicker && (
         <TutorSelector currentId={tutorId} onSelect={handleSelectTutor} onClose={() => setShowTutorPicker(false)} />
       )}
 
-      <div className={`grid gap-3 ${embedded ? "" : "lg:grid-cols-[200px_1fr]"}`}>
-        {/* Sidebar */}
-        <aside className={`hidden order-2 space-y-2 lg:order-1 lg:flex lg:flex-col lg:overflow-y-auto lg:min-h-0 ${embedded ? "lg:hidden" : ""}`}>
-          {/* Change Teacher — top of page CTA */}
-          <Button
-            variant="default"
-            className="w-full font-semibold rounded-xl h-9"
-            onClick={() => setShowTutorPicker(true)}
-          >
-            <Users className="w-4 h-4 mr-2" />Change Teacher
-          </Button>
+      <div className={`grid gap-3.5 ${embedded ? "" : "lg:grid-cols-[248px_1fr]"}`}>
+        {/* ── CALM SIDEBAR (SINGLE COACH CARD, FRIENDLY NAME PROMPT, TOPIC STARTERS) ── */}
+        <aside className={`hidden order-2 space-y-2.5 lg:order-1 lg:flex lg:flex-col lg:min-h-0 ${embedded ? "lg:hidden" : ""}`}>
+          {/* Unified Coach Card — zero redundant top button or duplicate language badges */}
+          <div className="flex flex-col items-center rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3.5 shadow-xs text-center">
+            <AnimatedAvatar
+              name={tutor.name}
+              subtitle={tutor.role}
+              isSpeaking={synth.isSpeaking}
+              isThinking={isStreaming}
+              gender={tutor.gender}
+              size="lg"
+              imageSrc={tutor.imageSrc}
+            />
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              &ldquo;{tutor.intro}&rdquo;
+            </p>
+            <div className="mt-2 w-full rounded-xl bg-slate-50 border border-slate-200/70 px-2.5 py-1.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                {copy.canHelpIn}
+              </span>
+              <span className="text-xs font-semibold text-slate-800">
+                {tutor.languages.join(" · ")}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2.5 w-full min-h-9 rounded-xl border-orange-200 bg-orange-50/70 text-orange-900 font-bold hover:bg-orange-100"
+              onClick={() => setShowTutorPicker(true)}
+            >
+              <Users className="w-3.5 h-3.5 mr-1.5 text-orange-700" />
+              {copy.switchTeacherBtn}
+            </Button>
+            {liveChat && (
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-0.5 text-xs text-green-800 font-bold animate-pulse">
+                <span className="w-2 h-2 rounded-full bg-green-600 inline-block" />Live ON
+              </div>
+            )}
+          </div>
 
-          {/* Student Name */}
-          <Card className="border shadow-sm">
-            <CardContent className="pt-2 pb-2 space-y-2">
+          {/* Friendly Name Card */}
+          <Card className="border border-slate-200/90 shadow-xs bg-white">
+            <CardContent className="pt-3 pb-3 space-y-1">
               <label className="block space-y-1">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Student Name</span>
+                <span className="text-xs font-bold text-slate-900">{copy.nameLabel}</span>
+                <span className="block text-[11px] text-slate-500 leading-snug">{copy.nameHelper}</span>
                 <Input
                   value={profile.name}
                   onChange={(e) => updateProfile({ name: e.target.value })}
-                  placeholder={user?.name ?? "Your name"}
-                  className="h-8 text-sm"
+                  placeholder={user?.name ?? copy.namePlaceholder}
+                  className="mt-1 h-9 text-sm bg-slate-50/70 border-slate-200 rounded-xl"
                 />
               </label>
             </CardContent>
           </Card>
 
-          {/* Desktop avatar card */}
-            <div className="hidden min-h-[320px] flex-col items-center overflow-visible rounded-2xl border bg-card px-2 py-3 shadow-sm lg:flex">
-            <AnimatedAvatar
-              name={tutor.name}
-              subtitle={tutor.role}
-              isSpeaking={synth.isSpeaking}
-              isThinking={isStreaming}
-              gender={tutor.gender}
-               size="xl"
-              imageSrc={tutor.imageSrc}
-            />
-             <Badge variant="secondary" className="mt-1 text-[10px] font-medium">
-               Speaks: {tutor.languages.filter(l => l !== "English").concat("English").join(" + ")}
-             </Badge>
-             <div className="mt-1 max-w-full px-1 text-center">
-               <p className="line-clamp-1 text-[10px] leading-tight text-muted-foreground italic">"{tutor.intro}"</p>
-            </div>
-             <div className="mt-1 flex flex-wrap justify-center gap-1">
-               {tutor.languages.slice(0, 3).map(l => (
-                <span key={l} className="text-[10px] bg-muted rounded-full px-2 py-0.5 text-muted-foreground">{l}</span>
-              ))}
-            </div>
-            {liveChat && (
-              <div className="mt-2 flex items-center gap-1.5 text-xs text-green-600 font-semibold animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-green-500 inline-block" />Live ON
+          {/* Beginner Topic Switcher */}
+          <Card className="border border-slate-200/90 shadow-xs bg-white">
+            <CardContent className="pt-3 pb-3 space-y-1.5">
+              <p className="text-xs font-bold text-slate-900">{copy.topicsLabel}</p>
+              <div className="flex flex-col gap-1">
+                {sidebarScenarios.map((sc) => {
+                  const active = sc.id === activeScenarioId;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => handlePickScenario(sc)}
+                      className={`w-full rounded-xl px-3 py-1.5 text-left text-xs font-semibold transition border ${
+                        active
+                          ? "border-orange-300 bg-orange-50 text-orange-950 font-bold"
+                          : "border-transparent bg-slate-50/80 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {getTopicLabel(sc.id, uiLang, sc.en)}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </div>
-
-          {/* Mobile avatar bar — hidden; portrait is now at the top of main content */}
-          <div className="hidden items-center gap-3 p-3 bg-card rounded-xl border shadow-sm">
-            <AnimatedAvatar
-              name={tutor.name}
-              subtitle={tutor.role}
-              isSpeaking={synth.isSpeaking}
-              isThinking={isStreaming}
-              gender={tutor.gender}
-              size="md"
-              imageSrc={tutor.imageSrc}
-            />
-            <div className="flex-1 min-w-0">
-              <p className="font-bold text-sm">{tutor.name}</p>
-              <p className="text-xs text-muted-foreground">{tutor.role}</p>
-              <Badge variant="secondary" className="text-xs mt-0.5">{level}</Badge>
-              {liveChat && <div className="text-xs text-green-600 font-semibold mt-0.5 animate-pulse">● Live</div>}
-            </div>
-            <Button variant="ghost" size="sm" className="text-xs shrink-0" onClick={() => setShowTutorPicker(true)}>
-              <Users className="w-3.5 h-3.5" />
-            </Button>
-          </div>
+            </CardContent>
+          </Card>
         </aside>
 
-        {/* Main content — Live Conversation immediately above the fold */}
-        <main className="order-1 min-w-0 flex flex-col gap-3 lg:order-2">
+        {/* ── MAIN FIRST-TIME FRIENDLY LEARNING WORKSPACE ── */}
+        <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
-          {/* ── LIVE CONVERSATION — top section above the fold ── */}
-              <section id="english-guru-live" className="flex flex-col min-h-0">
-            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/30" : "border-green-200/70 bg-green-50/10"}`}>
-            <CardContent className="pt-3 pb-3 space-y-2 flex min-h-0 flex-col">
-          {liveChat && (
-            <div className="mt-1 min-w-0">
-              <VoiceControlBar
-                state={
-                  !liveChat
-                    ? "off"
-                    : livePaused
-                      ? "paused"
-                      : convFlowState === "ai-thinking"
-                        ? "thinking"
-                        : convFlowState === "ai-speaking"
-                          ? "speaking"
-                          : "listening"
-                }
-                audioLevel={speech.audioLevel}
-                nativeLanguage={uiLang}
-                tutorName={tutor.name}
-                tutorGender={tutor.voiceGender}
-                onToggleLive={() => void toggleLiveChat()}
-                onPauseResume={togglePauseLiveChat}
-              />
+          {/* Mobile / Tablet Compact Coach + Topics Strip */}
+          <div className="lg:hidden space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={tutor.imageSrc}
+                  alt={tutor.name}
+                  className="h-11 w-11 shrink-0 rounded-full object-cover object-top border-2 border-orange-300"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-slate-900 truncate">{tutor.name}</p>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    {copy.canHelpIn}: {tutor.languages.slice(0, 3).join(" · ")}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowTutorPicker(true)}
+                className="min-h-10 rounded-full border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-900 shrink-0"
+              >
+                {copy.switchTeacherBtn}
+              </Button>
             </div>
-          )}
-              {/* ── TOP MIC & VOICE CONTROLS (ALWAYS AT TOP OF LIVE WORKSPACE) ── */}
-              <div className="relative z-10 rounded-2xl border-2 border-orange-200/90 bg-white p-3 shadow-sm">
-                {liveChat ? (
-                  /* Live Call HUD */
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-3 w-full sm:w-auto">
-                      <button
-                        type="button"
-                        onClick={() => setShowTutorPicker(true)}
-                        className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full overflow-hidden border-2 border-green-500 shadow-2xs"
-                        title="Change Teacher"
-                      >
-                        <img src={tutor.imageSrc} alt={tutor.name} className="h-full w-full object-cover object-top" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold text-green-800">
-                            🟢 लाइव बातचीत · Live Call
-                          </span>
-                          <span className="text-[11px] font-bold text-slate-600 tabular-nums">
-                            {formatLiveTime(liveElapsedSeconds)}
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold text-slate-800 truncate mt-0.5">
-                          {convFlowState === "user-speaking"
-                            ? "🎤 सुन रहे हैं · Listening... बोलिए!"
-                            : convFlowState === "ai-thinking"
-                              ? `🤔 ${tutor.name} ${tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"}... · Teacher is thinking`
-                              : convFlowState === "ai-speaking"
-                                ? `🔊 ${tutor.name} ${tutor.voiceGender === "female" ? "बोल रही हैं" : "बोल रहे हैं"}... · Speaking`
-                                : livePaused
-                                  ? "⏸️ रुका हुआ है · Paused"
-                                  : "तैयार · Ready"}
-                        </p>
-                      </div>
-                    </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
+              {sidebarScenarios.map((sc) => {
+                const active = sc.id === activeScenarioId;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => handlePickScenario(sc)}
+                    className={`shrink-0 min-h-9 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
+                      active
+                        ? "border-orange-300 bg-orange-100 text-orange-950 font-bold"
+                        : "border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    {getTopicLabel(sc.id, uiLang, sc.en)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
-                      {speech.isListening && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => speech.finishCurrentSpeech()}
-                          className="font-bold text-xs h-10 px-3 rounded-xl bg-green-600 hover:bg-green-700 text-white"
-                        >
-                          बोल लिया · Send Now
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={togglePauseLiveChat}
-                        className="font-bold text-xs h-10 px-3 rounded-xl"
-                      >
-                        {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        onClick={toggleLiveChat}
-                        className="font-bold text-xs h-10 px-3 rounded-xl"
-                      >
-                        <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
-                      </Button>
-                    </div>
+          {/* Warm First-Time Beginner Guide + Explicit Helper Language Callout (compact so controls fit above fold on 800px) */}
+          {showWelcomeGuide && !hasUserMessages && (
+            <section
+              aria-label="First-time learner guide"
+              className="rounded-2xl border border-orange-200/80 bg-gradient-to-br from-orange-50/80 via-white to-amber-50/40 px-3.5 py-2.5 shadow-xs space-y-2"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug">
+                    {copy.welcomeTitle}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-700">
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step1Title}
+                    </span>
+                    <span className="text-slate-400">→</span>
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step2Title}
+                    </span>
+                    <span className="text-slate-400">→</span>
+                    <span className="inline-flex items-center rounded-lg bg-white border border-orange-100 px-2 py-0.5 font-bold text-orange-900">
+                      {copy.step3Title}
+                    </span>
                   </div>
-                ) : (
-                  /* Standard Mode: Prominent Teacher Strip (mobile/tablet) + Crisp Responsive Mic Controls */
-                  <div className="flex flex-col gap-2.5">
-                    <div className="lg:hidden flex items-center justify-between gap-2.5 pb-2 border-b border-orange-100">
-                      <button
-                        type="button"
-                        onClick={() => setShowTutorPicker(true)}
-                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-xl py-0.5 active:scale-[0.99] transition-transform"
-                        title="शिक्षक बदलें · Change Teacher"
-                      >
-                        <img
-                          src={tutor.imageSrc}
-                          alt={tutor.name}
-                          className="h-12 w-12 shrink-0 rounded-full object-cover object-top border-2 border-orange-300 shadow-2xs"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-sm font-extrabold text-slate-900 truncate">{tutor.name}</p>
-                          <p className="text-[11px] font-medium text-slate-500 truncate">{tutor.role}</p>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowTutorPicker(true)}
-                        className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-3 text-xs font-bold text-orange-800 hover:bg-orange-100 active:scale-95 transition-all"
-                      >
-                        बदलें · Teacher
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        onClick={handleTopMicClick}
-                        disabled={!speech.isSupported}
-                        aria-label={speech.isListening ? "Send speech" : "Start speaking"}
-                        title={speech.isListening ? "Send speech" : "Start speaking"}
-                        className={`font-extrabold text-xs h-11 w-11 shrink-0 p-0 rounded-xl shadow-xs transition-all active:scale-95 flex items-center justify-center ${
-                          speech.isListening
-                            ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
-                            : "bg-orange-600 hover:bg-orange-700 text-white"
-                        }`}
-                      >
-                        {speech.isListening ? (
-                          <>
-                            <span className="relative flex h-3 w-3 shrink-0">
-                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
-                              <span className="relative inline-flex rounded-full h-3 w-3 bg-white" />
-                            </span>
-                            <span className="sr-only">Send</span>
-                          </>
-                        ) : (
-                          <>
-                            <Mic className="h-5 w-5 shrink-0" />
-                            <span className="sr-only">Start speaking</span>
-                          </>
-                        )}
-                      </Button>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        
-
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={toggleLiveChat}
-                          disabled={!speech.isSupported}
-                          className="font-bold text-xs h-11 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white shadow-xs w-full sm:w-auto whitespace-nowrap"
-                        >
-                          <Radio className="w-3.5 h-3.5 mr-1.5 animate-pulse shrink-0" />
-                          <span>Live Call</span>
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Visual voice state & Teacher is thinking indicator */}
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className={`inline-flex items-center gap-1.5 font-semibold ${
-                        isStreaming || convFlowState === "ai-thinking"
-                          ? "text-orange-700"
-                          : synth.isSpeaking || convFlowState === "ai-speaking"
-                            ? "text-green-700"
-                            : speech.isListening
-                              ? "text-red-600"
-                              : "text-slate-500"
-                      }`}>
-                        {isStreaming || convFlowState === "ai-thinking" ? (
-                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />{tutor.name} {tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"} · Teacher is thinking...</>
-                        ) : synth.isSpeaking || convFlowState === "ai-speaking" ? (
-                          <>🔊 {tutor.name} {tutor.voiceGender === "female" ? "बोल रही हैं" : "बोल रहे हैं"} · Speaking...</>
-                        ) : speech.status === "processing" ? (
-                          <><Loader2 className="h-3.5 w-3.5 animate-spin" />आवाज़ समझ रहे हैं · Processing...</>
-                        ) : speech.isListening ? (
-                          <>🎤 सुन रहे हैं · बोलें या नीचे Send दबाएं</>
-                        ) : (
-                          <>👋 अंग्रेज़ी या {uiLang} में बोलें — सही जवाब तुरंत सीखें</>
-                        )}
-                      </span>
-                      {levelCheckQuestionIdx !== null && (
-                        <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
-                          Level Check {levelCheckQuestionIdx}/3
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Quick Text / Dictation Input Bar */}
-                    <div className="flex items-center gap-1.5">
-                      <Input
-                        ref={convInputRef}
-                        type="text"
-                        value={convInput}
-                        placeholder={uiLang === "English" ? "Or type in English here..." : `यहाँ अंग्रेज़ी या ${uiLang} में लिखें या बोलें...`}
-                        onChange={e => setConvInput(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
-                            if (convInput.trim()) void handleConvSend();
-                          }
-                        }}
-                        className="h-11 text-xs sm:text-sm bg-slate-50 border-slate-200 rounded-xl flex-1"
-                      />
-                      <Button
-                        type="button"
-                        disabled={isStreaming || !convInput.trim()}
-                        onClick={() => void handleConvSend()}
-                        className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
-                        aria-label="Send message"
-                      >
-                        {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                      </Button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                      {user ? (
-                        <><span>Uses <strong className="text-slate-700">1 credit / 12 min</strong> · Balance: <strong className="text-slate-700">{balance ?? "…"}</strong></span> <Link href="/buy-credits" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Top up</Link></>
-                      ) : guestLiveLeft > 0 ? (
-                        <><span className="font-semibold text-green-700">{Math.ceil(guestLiveLeft / 60)} min free left</span> <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Sign in free to save progress</Link></>
-                      ) : (
-                        <><span>Free trial used up</span> <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="inline-flex min-h-10 items-center text-orange-600 font-bold hover:underline">Create free account (20 cr)</Link></>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Clear Bilingual Error Banner whenever Mic is Blocked or Fails */}
-                {speech.error && (
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                    <div className="flex items-start gap-2 min-w-0 flex-1">
-                      <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-                      <span className="leading-snug">{speech.error}</span>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void speechRef.current.prepareMicrophone().then((ok) => {
-                        if (ok) {
-                          speech.reset();
-                          if (liveChat) {
-                            speech.startContinuous((p) => handleConvPhraseRef.current?.(p));
-                          }
-                        }
-                      })}
-                      className="min-h-10 px-3 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
-                    >
-                      Retry Mic
-                    </Button>
-                  </div>
-                )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWelcomeGuide(false);
+                    try { localStorage.setItem("edubharat_hide_intro_guide", "1"); } catch { /* ignore */ }
+                  }}
+                  aria-label="Hide welcome guide"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0"
+                >
+                  <XCircle className="h-4 w-4" />
+                </button>
               </div>
 
-              {liveChat && aiError && (
-                <div className="mx-1 px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
-                  {aiError} — tap mic to try again
+              {/* Explicit Helper Language Quick-Switch Strip */}
+              <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white/95 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                  <Globe className="h-4 w-4 text-orange-600 shrink-0" />
+                  <p className="truncate sm:whitespace-normal">
+                    <strong className="text-slate-900">{copy.helperLangFull}: </strong>
+                    <span className="text-slate-600">{copy.helperLangExplain}</span>
+                  </p>
                 </div>
-              )}
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  {["Hindi", "Marathi", "Tamil", "Telugu", "Bengali", "English"].map((langCode) => {
+                    const opt = getHelperLanguageDisplay(langCode);
+                    const selected = uiLang === langCode;
+                    return (
+                      <button
+                        key={langCode}
+                        type="button"
+                        onClick={() => handleLanguageSelect(langCode)}
+                        aria-pressed={selected}
+                        className={`min-h-8 sm:min-h-8 rounded-full px-2.5 py-1 text-[11px] font-bold border transition ${
+                          selected
+                            ? "border-orange-500 bg-orange-600 text-white"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-orange-300"
+                        }`}
+                      >
+                        {opt.nativeName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
 
-              {/* ── FRESH LATEST CONVERSATION (ALWAYS AT TOP) ── */}
-              <div ref={convScrollRef} className="flex flex-col gap-3 pt-2 scroll-mt-28">
-                {/* 1. Real-time User Speech Transcription (if currently speaking) */}
-                {speech.interimTranscript && (
-                  <div className="flex justify-end">
-                    <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs">
-                      <span className="text-[10px] uppercase font-bold text-orange-200 block mb-0.5">आप बोल रहे हैं · You are saying:</span>
-                      <p className="italic leading-relaxed whitespace-pre-wrap">{speech.interimTranscript}</p>
-                      <span className="inline-block w-1.5 h-3.5 ml-1 bg-white animate-pulse align-middle" />
-                    </div>
-                  </div>
-                )}
+          {/* ── CHRONOLOGICAL CONVERSATION CARD (QUESTION FIRST → SUGGESTIONS → REPLY) ── */}
+          <section id="english-guru-live" className="flex flex-col min-h-0">
+            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20" : "border-slate-200/90 bg-white"}`}>
+              <CardContent className="pt-3 pb-3 space-y-3 flex min-h-0 flex-col">
 
-                {/* 2. Real-time AI Streaming/Thinking (if currently replying) */}
-                {isStreaming && (
-                  <div className="flex justify-start">
-                    <div className="max-w-[90%] rounded-2xl bg-slate-100 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
-                      <div className="flex items-center gap-1.5 mb-1 text-[10px] font-bold text-orange-700">
-                        <Sparkles className="h-3 w-3 animate-spin" />
-                        <span>{tutor.name} {tutor.voiceGender === "female" ? "जवाब दे रही हैं" : "जवाब दे रहे हैं"} · Replying...</span>
-                      </div>
-                      {aiText ? (
-                        <WordPowerText
-                          text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
-                          onWordClick={openWordCard}
-                          learnedWords={gam.wordsLearned}
-                        />
-                      ) : (
-                        <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
-                          <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
-                          <span>{tutor.voiceGender === "female" ? "सोच रही हैं" : "सोच रहे हैं"} · Thinking...</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Initial scenario pickers if no history yet */}
-                {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
-                  <div className="rounded-2xl border border-dashed border-green-300 bg-white/80 p-4 shadow-2xs">
-                    <p className="text-sm font-bold text-secondary">कहाँ से शुरू करें? <span className="font-semibold text-muted-foreground">/ Pick a scenario</span></p>
-                    <p className="mt-1 text-xs text-muted-foreground">ऊपर माइक दबाकर सीधे बोलें, या नीचे दिए गए किसी विषय पर क्लिक करके अभ्यास शुरू करें।</p>
-                    <div className="mt-3">
-                      <ScenarioChips
-                        onPick={(scenario: Scenario) => {
-                          scenarioRef.current = scenario;
-                          setSuggestions(scenario.replies);
-                          setConvHistory([{ role: "ai", text: scenario.firstLine }]);
-                          setConvFlowState("ai-speaking");
-                          aiBusyRef.current = true;
-                          askedQuestionsRef.current = [scenario.firstLine];
-                          void speakRef.current(scenario.firstLine, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: ENGLISH_GURU_SPEECH_RATE });
-                        }}
-                        onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.95 })}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. The Latest Completed Turn */}
-                {convHistory.length > 0 && (() => {
-                  const latestIdx = convHistory.length - 1;
-                  const latestMsg = convHistory[latestIdx]!;
-                  return (
-                    <div className="rounded-2xl border-2 border-orange-200/90 bg-orange-50/40 p-3 sm:p-3.5 shadow-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-800">
-                          ⭐ ताज़ा सवाल · Latest conversation ({tutor.name})
-                        </span>
-                        {latestMsg.role === "ai" && (
-                          <span className="text-[10px] text-slate-500 font-semibold">
-                            ऊपर माइक दबाकर बोलें या नीचे सुझाव चुनें
-                          </span>
-                        )}
-                      </div>
-
-                      {latestMsg.role === "ai" ? (
-                        <div className="space-y-2.5">
-                          <TutorBubble
-                            text={sanitizeNativeDisplay(formatGeneratedText(latestMsg.text), uiLang !== "English")}
-                            nativeLanguage={uiLang}
-                            showNative={Boolean(showNativeFor[latestIdx])}
-                            onToggleNative={() => setShowNativeFor((prev) => ({ ...prev, [latestIdx]: !prev[latestIdx] }))}
-                            onPlay={() => speakRef.current(sanitizeNativeDisplay(formatGeneratedText(latestMsg.text), uiLang !== "English"), "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                            onSlow={() => speakRef.current(sanitizeNativeDisplay(formatGeneratedText(latestMsg.text), uiLang !== "English"), "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
-                            onWordClick={openWordCard}
-                            learnedWords={gam.wordsLearned}
-                          />
-
-                          {/* Suggested replies for THIS latest question */}
-                          {suggestions.length > 0 && !isStreaming && (
-                            <div className="pt-1">
-                              <SuggestedReplyChips
-                                replies={suggestions}
-                                nativeLanguage={uiLang}
-                                onPick={(text) => void handleConvSend(text)}
-                                onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-end gap-1">
-                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm text-white shadow-xs">
-                            {latestMsg.text}
-                          </div>
-                          {coachNotes[latestIdx] && (
-                            <GentleCoachStrip
-                              note={coachNotes[latestIdx]!}
-                              nativeLanguage={uiLang}
-                              onTry={(text) => void handleConvSend(text)}
-                              onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* 4. Previous Turns (Descending Older History: newest-to-oldest) */}
+                {/* Earlier turns (Chronological oldest -> second-latest) when chat grows */}
                 {convHistory.length > 1 && (
-                  <div className="mt-2 space-y-2 border-t border-slate-200/80 pt-3">
+                  <div className="space-y-2.5 border-b border-slate-100 pb-3">
                     <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      पिछली बातचीत · Previous Conversation ({convHistory.length - 1})
+                      {copy.previousTitle} ({convHistory.length - 1})
                     </p>
-                    <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                      {convHistory.slice(0, -1).reverse().map((msg, i) => {
-                        const originalIndex = convHistory.length - 2 - i;
+                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                      {convHistory.slice(0, -1).map((msg, idx) => {
                         if (msg.role === "user") {
                           return (
-                            <div key={originalIndex} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-700 px-3.5 py-2 text-xs text-white">
+                            <div key={idx} className="flex flex-col items-end gap-0.5">
+                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
                                 {msg.text}
                               </div>
-                              {coachNotes[originalIndex] && (
+                              {coachNotes[idx] && (
                                 <GentleCoachStrip
-                                  note={coachNotes[originalIndex]!}
+                                  note={coachNotes[idx]!}
                                   nativeLanguage={uiLang}
+                                  title={copy.gentleCoachTitle}
+                                  whyPrefix={copy.gentleCoachWhyPrefix}
+                                  tryLabel={copy.trySayingBtn}
+                                  listenLabel={copy.listenBtn}
                                   onTry={(text) => void handleConvSend(text)}
                                   onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
                                 />
@@ -2923,15 +2778,26 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             </div>
                           );
                         }
+                        const cleanText = sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English");
+                        const cachedTrans = messageTranslations[idx]?.lang === uiLang
+                          ? messageTranslations[idx]!.text
+                          : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
                         return (
-                          <div key={i} className="flex justify-start">
+                          <div key={idx} className="flex justify-start">
                             <TutorBubble
-                              text={sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English")}
+                              text={cleanText}
                               nativeLanguage={uiLang}
-                              showNative={Boolean(showNativeFor[originalIndex])}
-                              onToggleNative={() => setShowNativeFor((prev) => ({ ...prev, [originalIndex]: !prev[originalIndex] }))}
-                              onPlay={() => speakRef.current(sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English"), "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                              onSlow={() => speakRef.current(sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English"), "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                              showNative={Boolean(showNativeFor[idx])}
+                              translatedText={cachedTrans}
+                              translating={translatingMsgIdx === idx}
+                              listenLabel={copy.listenBtn}
+                              slowLabel={copy.listenSlowBtn}
+                              meaningShowLabel={copy.meaningBtnShow}
+                              meaningHideLabel={copy.meaningBtnHide}
+                              meaningLoadingLabel={copy.meaningLoading}
+                              onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
+                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
+                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
                               onWordClick={openWordCard}
                               learnedWords={gam.wordsLearned}
                             />
@@ -2941,49 +2807,450 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* Chat management actions */}
-              {convHistory.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                  <button type="button" onClick={toggleAutoMic} aria-pressed={autoMic} className="min-h-11 rounded-lg border px-3 text-xs font-semibold">Hands-free: {autoMic ? "On" : "Off"}</button>
-                   <span className="text-xs font-semibold text-muted-foreground mr-1">Save chat:</span>
-                  <Button variant="outline" size="sm" className="text-xs min-h-10 px-3 rounded-lg"
-                    onClick={() => exportConversationPdf(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
-                    <FileDown className="w-3.5 h-3.5 mr-1.5" />PDF
-                  </Button>
-                  <Button variant="outline" size="sm" className="text-xs min-h-10 px-3 rounded-lg"
-                    onClick={() => exportConversationWord(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
-                    <FileText className="w-3.5 h-3.5 mr-1.5" />Word
-                  </Button>
-                  <Button variant="ghost" size="sm" className="ml-auto min-h-10 px-3 text-xs text-slate-600 hover:text-slate-900"
-                    onClick={() => {
-                      setConvHistory([]);
-                      lastSubstantiveTutorQuestionRef.current = "";
-                      lastLanguageTaskRef.current = null;
-                      explicitQuestionReferentRef.current = null;
-                      void endLiveBlock(liveIdRef.current ?? undefined);
-                      liveIdRef.current = null;
-                      setLiveChat(false);
-                      speech.stop();
-                      setConvFlowState("idle");
-                    }}>
-                    Clear & Start Over
-                  </Button>
+                {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
+                {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
+                  <div className="rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/40 p-4">
+                    <p className="text-sm font-extrabold text-slate-900">{copy.pickTopicTitle}</p>
+                    <p className="mt-1 text-xs text-slate-600">{copy.micHintIdle}</p>
+                    <div className="mt-3">
+                      <ScenarioChips
+                        onPick={handlePickScenario}
+                        onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.95 })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* ── 1. ACTIVE QUESTION STAGE (FIRST THING A BEGINNER SEES!) ── */}
+                {convHistory.length > 0 && (() => {
+                  const latestIdx = convHistory.length - 1;
+                  const latestMsg = convHistory[latestIdx]!;
+                  const activeTopicTitle = getTopicLabel(activeScenarioObj.id, uiLang, activeScenarioObj.en);
+                  const cleanLatestText = latestMsg.role === "ai"
+                    ? sanitizeNativeDisplay(formatGeneratedText(latestMsg.text), uiLang !== "English")
+                    : latestMsg.text;
+                  const cachedLatestMeaning = latestMsg.role === "ai"
+                    ? (messageTranslations[latestIdx]?.lang === uiLang
+                        ? messageTranslations[latestIdx]!.text
+                        : INSTANT_QUESTION_MEANINGS[cleanLatestText]?.[uiLang])
+                    : undefined;
+
+                  return (
+                    <div ref={convScrollRef} className="space-y-3 scroll-mt-24">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={tutor.imageSrc}
+                            alt=""
+                            className="h-7 w-7 rounded-full object-cover object-top border border-orange-300 shrink-0"
+                          />
+                          <span className="text-xs font-extrabold text-slate-900 truncate">
+                            {tutor.name}
+                          </span>
+                          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-900">
+                            {copy.coachAskedTag}
+                          </span>
+                          <span className="hidden sm:inline rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {activeTopicTitle}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {levelCheckQuestionIdx !== null && (
+                            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800">
+                              Level Check {levelCheckQuestionIdx}/3
+                            </span>
+                          )}
+                          {(!showWelcomeGuide || hasUserMessages) && (
+                            <button
+                              type="button"
+                              onClick={() => setShowWelcomeGuide(prev => !prev)}
+                              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                            >
+                              <HelpCircle className="h-3 w-3 text-orange-600" />
+                              Guide
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {latestMsg.role === "ai" ? (
+                        <div className="space-y-3">
+                          <TutorBubble
+                            fullWidth
+                            text={cleanLatestText}
+                            nativeLanguage={uiLang}
+                            showNative={Boolean(showNativeFor[latestIdx])}
+                            translatedText={cachedLatestMeaning}
+                            translating={translatingMsgIdx === latestIdx}
+                            listenLabel={copy.listenBtn}
+                            slowLabel={copy.listenSlowBtn}
+                            meaningShowLabel={copy.meaningBtnShow}
+                            meaningHideLabel={copy.meaningBtnHide}
+                            meaningLoadingLabel={copy.meaningLoading}
+                            onToggleNative={() => void handleToggleMessageTranslation(latestIdx, cleanLatestText)}
+                            onPlay={() => speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
+                            onSlow={() => speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                            onWordClick={openWordCard}
+                            learnedWords={gam.wordsLearned}
+                          />
+
+                          {/* 2. HELPFUL STARTER REPLIES RIGHT UNDER THE QUESTION */}
+                          {suggestions.length > 0 && !isStreaming && (
+                            <SuggestedReplyChips
+                              replies={suggestions}
+                              nativeLanguage={uiLang}
+                              title={copy.whatToSayTitle}
+                              subtitle={copy.whatToSaySub}
+                              useThisLabel={copy.useThisBtn}
+                              listenLabel={copy.listenBtn}
+                              onPick={(text) => void handleConvSend(text)}
+                              onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-end gap-1.5">
+                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs">
+                            {latestMsg.text}
+                          </div>
+                          {coachNotes[latestIdx] && (
+                            <GentleCoachStrip
+                              note={coachNotes[latestIdx]!}
+                              nativeLanguage={uiLang}
+                              title={copy.gentleCoachTitle}
+                              whyPrefix={copy.gentleCoachWhyPrefix}
+                              tryLabel={copy.trySayingBtn}
+                              listenLabel={copy.listenBtn}
+                              onTry={(text) => void handleConvSend(text)}
+                              onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      {/* Live Interim User Speech */}
+                      {speech.interimTranscript && (
+                        <div className="flex justify-end">
+                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs">
+                            <span className="text-[10px] uppercase font-bold text-orange-200 block mb-0.5">
+                              {copy.micHintListening}
+                            </span>
+                            <p className="italic leading-relaxed whitespace-pre-wrap">{speech.interimTranscript}</p>
+                            <span className="inline-block w-1.5 h-3.5 ml-1 bg-white animate-pulse align-middle" />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Live Streaming AI Reply */}
+                      {isStreaming && (
+                        <div className="flex justify-start">
+                          <div className="max-w-[94%] rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
+                            <div className="flex items-center gap-1.5 mb-1 text-[11px] font-bold text-orange-700">
+                              <Sparkles className="h-3.5 w-3.5 animate-spin" />
+                              <span>{copy.thinkingLabel}</span>
+                            </div>
+                            {aiText ? (
+                              <WordPowerText
+                                text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
+                                onWordClick={openWordCard}
+                                learnedWords={gam.wordsLearned}
+                              />
+                            ) : (
+                              <div className="flex items-center gap-2 text-xs text-slate-500 py-0.5">
+                                <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
+                                <span>{copy.thinkingLabel}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* ── 3. CLEAR, CALM REPLY COMPOSER (DIRECTLY BELOW QUESTION & REPLIES) ── */}
+                <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3 sm:p-3.5 space-y-2.5">
+                  {liveChat ? (
+                    /* Active Live Call HUD */
+                    <div className="space-y-3">
+                      <VoiceControlBar
+                        state={
+                          !liveChat
+                            ? "off"
+                            : livePaused
+                              ? "paused"
+                              : convFlowState === "ai-thinking"
+                                ? "thinking"
+                                : convFlowState === "ai-speaking"
+                                  ? "speaking"
+                                  : "listening"
+                        }
+                        audioLevel={speech.audioLevel}
+                        nativeLanguage={uiLang}
+                        tutorName={tutor.name}
+                        tutorGender={tutor.voiceGender}
+                        listeningLabel={copy.micHintListening}
+                        thinkingLabel={copy.thinkingLabel}
+                        speakingLabel={copy.speakingLabel}
+                        onToggleLive={() => void toggleLiveChat()}
+                        onPauseResume={togglePauseLiveChat}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-bold text-green-800">
+                            <span className="h-2 w-2 rounded-full bg-green-600 animate-pulse" />
+                            {copy.liveActiveBadge}
+                          </span>
+                          <span className="text-xs font-bold text-slate-700 tabular-nums">
+                            {formatLiveTime(liveElapsedSeconds)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {speech.isListening && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => speech.finishCurrentSpeech()}
+                              className="font-bold text-xs h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                            >
+                              {copy.sendNowBtn}
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={togglePauseLiveChat}
+                            className="font-bold text-xs h-10 px-3 rounded-xl bg-white"
+                          >
+                            {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            onClick={toggleLiveChat}
+                            className="font-bold text-xs h-10 px-3 rounded-xl"
+                          >
+                            <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Standard First-Time Mode: Unmistakably clear Speaking vs Live Call + Text */
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs font-extrabold uppercase tracking-wide text-slate-700">
+                          {copy.yourReplyHeading}
+                        </p>
+                        <p className={`text-xs font-medium ${
+                          isStreaming || convFlowState === "ai-thinking"
+                            ? "text-orange-700"
+                            : synth.isSpeaking || convFlowState === "ai-speaking"
+                              ? "text-emerald-700"
+                              : speech.isListening
+                                ? "text-red-600 font-bold"
+                                : "text-slate-500"
+                        }`}>
+                          {isStreaming || convFlowState === "ai-thinking"
+                            ? copy.thinkingLabel
+                            : synth.isSpeaking || convFlowState === "ai-speaking"
+                              ? copy.speakingLabel
+                              : speech.status === "processing"
+                                ? copy.micHintProcessing
+                                : speech.isListening
+                                  ? copy.micHintListening
+                                  : copy.micHintIdle}
+                        </p>
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <Button
+                          type="button"
+                          onClick={handleTopMicClick}
+                          disabled={!speech.isSupported}
+                          className={`h-11 rounded-xl font-bold text-xs sm:text-sm px-4 justify-center shadow-2xs transition ${
+                            speech.isListening
+                              ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
+                              : "bg-[#F97316] hover:bg-[#EA580C] text-white"
+                          }`}
+                        >
+                          {speech.isListening ? (
+                            <>
+                              <StopCircle className="h-4 w-4 mr-2 shrink-0" />
+                              <span>{copy.tapToStopSpeakBtn}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Mic className="h-4 w-4 mr-2 shrink-0" />
+                              <span>{copy.tapToSpeakBtn}</span>
+                            </>
+                          )}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={toggleLiveChat}
+                          disabled={!speech.isSupported}
+                          className="h-11 rounded-xl border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 font-bold text-xs sm:text-sm px-4 justify-center"
+                        >
+                          <PhoneCall className="w-4 h-4 mr-2 text-emerald-700 shrink-0" />
+                          <span>{copy.liveCallBtn}</span>
+                        </Button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label htmlFor="guru-reply-input" className="block text-[11px] font-semibold text-slate-600">
+                          {copy.orTypeHint}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="guru-reply-input"
+                            ref={convInputRef}
+                            type="text"
+                            value={convInput}
+                            placeholder={copy.inputPlaceholder}
+                            onChange={e => setConvInput(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                if (convInput.trim()) void handleConvSend();
+                              }
+                            }}
+                            className="h-11 min-h-11 text-sm bg-white border-slate-200 rounded-xl flex-1"
+                          />
+                          <Button
+                            type="button"
+                            disabled={isStreaming || !convInput.trim()}
+                            onClick={() => void handleConvSend()}
+                            className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
+                            aria-label={copy.sendBtnLabel}
+                          >
+                            {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : (
+                              <span className="inline-flex items-center gap-1.5">
+                                <Send className="h-4 w-4" />
+                                <span className="hidden sm:inline text-xs">{copy.sendBtnLabel}</span>
+                              </span>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        {user ? (
+                          <span>
+                            Live Call uses 1 credit / 12 min · Guided replies &amp; text help are included ({balance ?? "…"} credits available)
+                          </span>
+                        ) : guestLiveLeft > 0 ? (
+                          <span>
+                            {Math.ceil(guestLiveLeft / 60)} min free voice trial ·{" "}
+                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
+                              Sign in free to save progress
+                            </Link>
+                          </span>
+                        ) : (
+                          <span>
+                            Voice trial finished ·{" "}
+                            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className="font-bold text-orange-700 hover:underline">
+                              Create free account (20 credits)
+                            </Link>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Clear Error Banner whenever Mic is Blocked */}
+                  {speech.error && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                        <span className="leading-snug">{speech.error}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void speechRef.current.prepareMicrophone().then((ok) => {
+                          if (ok) {
+                            speech.reset();
+                            if (liveChat) {
+                              speech.startContinuous((p) => handleConvPhraseRef.current?.(p));
+                            }
+                          }
+                        })}
+                        className="min-h-9 px-3 rounded-lg border-red-300 bg-white text-red-800 hover:bg-red-100 text-xs font-bold shrink-0"
+                      >
+                        Retry Mic
+                      </Button>
+                    </div>
+                  )}
                 </div>
-              )}
-              {!speech.isSupported && (
-                <p className="text-xs text-muted-foreground text-center">Voice requires Chrome or Edge browser</p>
-              )}
-            </CardContent>
-          </Card>
+
+                {liveChat && aiError && (
+                  <div className="px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
+                    {aiError} — tap mic to try again
+                  </div>
+                )}
+
+                {/* Secondary Utilities: revealed cleanly once learner sends their first reply */}
+                {hasUserMessages && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={toggleAutoMic}
+                      aria-pressed={autoMic}
+                      className={`h-9 rounded-lg border px-3 text-xs font-semibold transition ${
+                        autoMic ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-600"
+                      }`}
+                    >
+                      {copy.autoListenLabel}: {autoMic ? "On" : "Off"}
+                    </button>
+                    <span className="text-xs font-semibold text-slate-500 ml-1">{copy.saveChatLabel}</span>
+                    <Button variant="outline" size="sm" className="text-xs h-9 px-3 rounded-lg"
+                      onClick={() => exportConversationPdf(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
+                      <FileDown className="w-3.5 h-3.5 mr-1.5" />PDF
+                    </Button>
+                    <Button variant="outline" size="sm" className="text-xs h-9 px-3 rounded-lg"
+                      onClick={() => exportConversationWord(convHistory, { aiName: teacherShort, userName: profile.name || "You" })}>
+                      <FileText className="w-3.5 h-3.5 mr-1.5" />Word
+                    </Button>
+                    <Button variant="ghost" size="sm" className="ml-auto h-9 px-3 text-xs text-slate-600 hover:text-slate-900"
+                      onClick={() => {
+                        setConvHistory([{ role: "ai", text: activeScenarioObj.firstLine }]);
+                        setSuggestions(getScenarioRepliesForLanguage(activeScenarioObj.id, activeScenarioObj.replies, uiLang));
+                        setShowNativeFor({});
+                        setMessageTranslations({});
+                        setCoachNotes({});
+                        lastSubstantiveTutorQuestionRef.current = "";
+                        lastLanguageTaskRef.current = null;
+                        explicitQuestionReferentRef.current = null;
+                        void endLiveBlock(liveIdRef.current ?? undefined);
+                        liveIdRef.current = null;
+                        setLiveChat(false);
+                        speech.stop();
+                        setConvFlowState("idle");
+                      }}>
+                      {copy.startFreshLabel}
+                    </Button>
+                  </div>
+                )}
+
+                {!speech.isSupported && (
+                  <p className="text-xs text-muted-foreground text-center">Voice requires Chrome or Edge browser — typing and guided replies work on every browser.</p>
+                )}
+              </CardContent>
+            </Card>
           </section>
-
-
 
           {/* ── BELOW THE FOLD: Collapsible Lessons, Unit 1 Roadmap & 7 Activities ── */}
           {!embedded && (
-            <section className="mt-3 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowRoadmap((prev) => !prev)}
@@ -2995,10 +3262,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-extrabold text-slate-900 truncate">
-                      पाठ, रोडमैप और 7 अभ्यास · Lessons, Roadmap & 7 Activities
+                      {copy.roadmapHeading}
                     </p>
                     <p className="text-xs text-slate-500 truncate">
-                      Unit 1 Path, Word Power, Grammar, Listening & Real-Life Scenarios
+                      {copy.roadmapSub}
                     </p>
                   </div>
                 </div>
@@ -3013,7 +3280,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               )}
             </section>
           )}
-
         </main>
       </div>
       {showSessionSummary && (
