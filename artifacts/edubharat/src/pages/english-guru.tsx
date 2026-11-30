@@ -2473,13 +2473,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   return (
     <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
-      <header ref={headerRef} className={`${liveChat ? "relative lg:sticky" : "sticky"} top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-sm`}>
+      <header ref={headerRef} className={`${liveChat ? "relative lg:sticky" : "sticky"} top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
             isDirty={convHistory.length > 0 || liveChat}
             onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
-            className="min-h-10 px-2.5 shrink-0"
+            className="min-h-7 sm:min-h-10 px-2.5 shrink-0"
           />
           <div className="hidden sm:flex items-center gap-1.5 min-w-0">
             <span className="text-sm font-extrabold tracking-tight text-slate-900">English Guru</span>
@@ -2489,17 +2489,17 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {/* EXPLICIT HELPER LANGUAGE SELECTOR */}
           <div
-            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-10"
+            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-7 sm:min-h-10"
             title={copy.helperLangExplain}
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
             <span className="text-xs font-extrabold text-orange-900 whitespace-nowrap">Helper Language:</span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
               <SelectTrigger
-                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[110px] sm:min-w-[145px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
+                className="h-7 sm:h-8 min-h-7 sm:min-h-[34px] text-xs min-w-[85px] sm:min-w-[145px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
                 aria-label={copy.helperLangFull}
               >
                 <SelectValue>{helperDisplay.shortTag}</SelectValue>
@@ -2525,7 +2525,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="min-h-10 text-xs w-[108px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
+            <SelectTrigger className="min-h-7 sm:min-h-10 text-xs w-[85px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2538,18 +2538,18 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             variant="outline"
             size="sm"
             onClick={startLevelCheck}
-            className="min-h-10 rounded-full px-3 text-xs font-bold border-blue-200 bg-blue-50/50 text-blue-800 hover:bg-blue-100 shrink-0"
+            className="min-h-7 sm:min-h-10 rounded-full px-2 sm:px-3 text-xs font-bold border-blue-200 bg-blue-50/50 text-blue-800 hover:bg-blue-100 shrink-0"
             title="3-question quick English level check"
           >
             {copy.levelCheckBtn}
           </Button>
 
           {user ? (
-            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-10 shrink-0 whitespace-nowrap">
+            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 sm:px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap">
               <span>{balance ?? "…"} cr</span>
             </Link>
           ) : (
-            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold min-h-10 shrink-0 whitespace-nowrap ${
+            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-3 py-1 text-xs font-bold min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap ${
               guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-emerald-50 border-emerald-200 text-emerald-800"
             }`}>
               {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
@@ -2562,7 +2562,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               variant="ghost"
               size="sm"
               onClick={() => setShowSessionSummary(true)}
-              className="min-h-10 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+              className="min-h-7 sm:min-h-10 rounded-full px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
             >
               Summary
             </Button>
@@ -2662,10 +2662,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3.5 space-y-2 shadow-sm ${liveChat ? "top-0 lg:top-[var(--guru-header-offset)]" : "top-[var(--guru-header-offset)]"}`} style={{ "--guru-header-offset": `${headerHeight + 8}px` } as CSSProperties}>
+                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm ${liveChat ? "top-0 lg:top-[var(--guru-header-offset)]" : "top-[var(--guru-header-offset)]"}`} style={{ "--guru-header-offset": `${headerHeight + 8}px` } as CSSProperties}>
                   {liveChat ? (
                     /* Active Live Call HUD */
-                    <div className="space-y-3">
+                    <div className="space-y-1 sm:space-y-3 [&_button]:max-sm:min-h-7 [&_button]:max-sm:h-7">
                       <VoiceControlBar
                         state={
                           !liveChat
@@ -2689,8 +2689,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         onPauseResume={togglePauseLiveChat}
                       />
 
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+                        <div className="flex items-center gap-1 sm:gap-2">
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-bold text-green-800">
                             <span className="h-2 w-2 rounded-full bg-green-600 animate-pulse" />
                             {copy.liveActiveBadge}
@@ -2700,13 +2700,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
                           {speech.isListening && (
                             <Button
                               type="button"
                               size="sm"
                               onClick={() => speech.finishCurrentSpeech()}
-                              className="font-bold text-xs h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                              className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
                             >
                               {copy.sendNowBtn}
                             </Button>
@@ -2716,7 +2716,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             size="sm"
                             variant="outline"
                             onClick={togglePauseLiveChat}
-                            className="font-bold text-xs h-10 px-3 rounded-xl bg-white"
+                            className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3 rounded-xl bg-white"
                           >
                             {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
                           </Button>
@@ -2725,7 +2725,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             size="sm"
                             variant="destructive"
                             onClick={toggleLiveChat}
-                            className="font-bold text-xs h-10 px-3 rounded-xl"
+                            className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3 rounded-xl"
                           >
                             <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
                           </Button>
@@ -2886,8 +2886,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
-            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20" : "border-slate-200/90 bg-white"}`}>
-              <CardContent className="pt-3 pb-3 space-y-3 flex min-h-0 flex-col">
+            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[55dvh] lg:min-h-[50dvh]" : "border-slate-200/90 bg-white"}`}>
+              <CardContent className="pt-2 pb-2 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
                 {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
@@ -2918,7 +2918,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className="min-w-0 space-y-3 scroll-mt-24" aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[40dvh] max-h-[65dvh] overflow-y-auto overscroll-contain" : ""}`} aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
