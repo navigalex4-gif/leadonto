@@ -940,7 +940,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Keep the legacy label for the hook's start-message contract; the server
   // intentionally ignores it for the live multilingual path.
   const recognitionLang = "English";
-  const speech = useSpeechRecognition(recognitionLang, { realtime: true });
+  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 1000 });
   /**
    * speechRef — always-current speech handle so handleConvPhrase doesn't need
    * `speech` in its deps (speech changes every render because it's an object
@@ -1736,13 +1736,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               || turnGeneration !== liveTurnGenerationRef.current
               || (liveChatRef.current && livePausedRef.current)
             ) return;
-            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{14,}?[.!?।])(?:\s|$)/);
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{8,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
             if (!rawFirst) return;
+            if (nativeInputDetected && !isUsableNativeResponse(rawFirst, responseHelperLanguage)) return;
             const firstClean = sanitizeNativeDisplay(
-              cleanSpokenReply(rawFirst, false, tutor.voiceGender, responseHelperLanguage, true),
-              false,
+              cleanSpokenReply(rawFirst, nativeInputDetected, tutor.voiceGender, responseHelperLanguage, true),
+              nativeInputDetected,
             );
             if (!firstClean || firstClean.length < 8) return;
             firstSentenceStarted = true;
@@ -1757,7 +1758,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             }, {
               voiceGender: tutor.voiceGender,
               voiceStyle: tutor.voiceStyle,
-              rate: 1.0,
+              rate: ENGLISH_GURU_SPEECH_RATE,
+              nativeLanguage: nativeInputDetected ? responseHelperLanguage : undefined,
+              forceNativeLanguage: nativeInputDetected,
             });
           },
             {
@@ -1950,7 +1953,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           // Refresh beginner aids for the newest tutor turn. Both are quiet,
           // non-blocking calls: the conversation never waits on them.
           const repliedIndex = convHistoryRef.current.length;
-          void buildTurnAids(cleanResponse, userMsg, replyNativeLanguage, repliedIndex);
+          if (!liveChatRef.current) void buildTurnAids(cleanResponse, userMsg, replyNativeLanguage, repliedIndex);
           track("English Guru", "Live Conversation");
           trackFirstValue(
             structuredLanguageSucceeded ? "english_guru_language_help" : "english_guru_reply",
@@ -1991,7 +1994,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                 queueSpeech: true,
                 voiceGender: tutor.voiceGender,
                 voiceStyle: tutor.voiceStyle,
-                rate: 1.0,
+                rate: ENGLISH_GURU_SPEECH_RATE,
                 nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
                 forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
               });
@@ -2004,7 +2007,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             speakRef.current(cleanResponse, "English", releaseTurn, {
               voiceGender: tutor.voiceGender,
               voiceStyle: tutor.voiceStyle,
-              rate: 1.0,
+              rate: ENGLISH_GURU_SPEECH_RATE,
               nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
               forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
             });
