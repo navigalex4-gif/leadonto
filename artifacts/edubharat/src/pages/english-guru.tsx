@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { INDIAN_LANGUAGES } from "@/lib/constants";
@@ -776,6 +776,20 @@ export default function EnglishGuru({ embedded = false }: { embedded?: boolean }
 }
 
 function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
+  useEffect(() => {
+    if (embedded) return;
+    const previousRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    const top = () => window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    top();
+    const frame = requestAnimationFrame(top);
+    window.addEventListener("pageshow", top);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pageshow", top);
+      window.history.scrollRestoration = previousRestoration;
+    };
+  }, [embedded]);
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const { balance } = useCredits();
@@ -1008,7 +1022,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const el = convScrollRef.current;
     if (!el) return;
     // Keep the active conversation visible even when the page itself scrolls.
-    if (!convHistory.length && !isStreaming && !speech.interimTranscript) return;
+    if (!convHistory.some(message => message.role === "user") && !isStreaming && !speech.interimTranscript) return;
     const frame = requestAnimationFrame(() => {
       el.scrollIntoView({ block: "start", behavior: "instant" });
     });
@@ -2461,17 +2475,16 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             title={copy.helperLangExplain}
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
-            <span className="text-[11px] font-extrabold text-orange-900 whitespace-nowrap">
-              Helper Language:
-            </span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
               <SelectTrigger
-                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[106px] sm:min-w-[126px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
+                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[180px] sm:min-w-[210px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
                 aria-label={copy.helperLangFull}
               >
-                <SelectValue>{helperDisplay.shortTag}</SelectValue>
+                <SelectValue>Helper Language: {helperDisplay.shortTag}</SelectValue>
               </SelectTrigger>
               <SelectContent>
+                <SelectGroup>
+                  <SelectLabel className="font-bold text-slate-900">Helper Language</SelectLabel>
                 {HELPER_LANGUAGE_OPTIONS.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
                     <span className="font-semibold">{opt.nativeName}</span>
@@ -2480,6 +2493,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     )}
                   </SelectItem>
                 ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           </div>
