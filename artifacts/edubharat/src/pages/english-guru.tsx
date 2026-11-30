@@ -2473,7 +2473,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   return (
     <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
-      <header ref={headerRef} className={`${liveChat ? "relative lg:sticky" : "sticky"} top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
+      <header ref={headerRef} className={`sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
@@ -2918,7 +2918,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[40dvh] max-h-[65dvh] overflow-y-auto overscroll-contain" : ""}`} aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[45dvh] max-h-[75dvh] overflow-y-auto overscroll-contain" : ""}`} aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -2955,6 +2955,30 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           )}
                         </div>
                       </div>
+
+                      {/* Live Streaming AI Reply */}
+                      {isStreaming && (
+                        <div className="flex justify-start">
+                          <div className="max-w-[94%] rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
+                            <div className="flex items-center gap-1.5 mb-1 text-[11px] font-bold text-orange-700">
+                              <Sparkles className="h-3.5 w-3.5 animate-spin" />
+                              <span>{copy.thinkingLabel}</span>
+                            </div>
+                            {aiText ? (
+                              <WordPowerText
+                                text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
+                                onWordClick={openWordCard}
+                                learnedWords={gam.wordsLearned}
+                              />
+                            ) : (
+                              <div className="flex items-center gap-2 text-xs text-slate-500 py-0.5">
+                                <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
+                                <span>{copy.thinkingLabel}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {latestMsg.role === "ai" ? (
                         <div className="space-y-3">
@@ -3024,42 +3048,69 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </div>
                       )}
 
-                      {/* Live Streaming AI Reply */}
-                      {isStreaming && (
-                        <div className="flex justify-start">
-                          <div className="max-w-[94%] rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
-                            <div className="flex items-center gap-1.5 mb-1 text-[11px] font-bold text-orange-700">
-                              <Sparkles className="h-3.5 w-3.5 animate-spin" />
-                              <span>{copy.thinkingLabel}</span>
-                            </div>
-                            {aiText ? (
-                              <WordPowerText
-                                text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
-                                onWordClick={openWordCard}
-                                learnedWords={gam.wordsLearned}
-                              />
-                            ) : (
-                              <div className="flex items-center gap-2 text-xs text-slate-500 py-0.5">
-                                <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
-                                <span>{copy.thinkingLabel}</span>
+
+                      {convHistory.slice(Math.max(0, convHistory.length - 6), -1).reverse().map((msg, reverseIdx) => {
+                        const idx = convHistory.length - 2 - reverseIdx;
+                        if (msg.role === "user") {
+                          return (
+                            <div key={idx} className="flex flex-col items-end gap-0.5">
+                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
+                                {msg.text}
                               </div>
-                            )}
+                              {coachNotes[idx] && (
+                                <GentleCoachStrip
+                                  note={coachNotes[idx]!}
+                                  nativeLanguage={uiLang}
+                                  title={copy.gentleCoachTitle}
+                                  whyPrefix={copy.gentleCoachWhyPrefix}
+                                  tryLabel={copy.trySayingBtn}
+                                  listenLabel={copy.listenBtn}
+                                  onTry={(text) => void handleConvSend(text)}
+                                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+                                />
+                              )}
+                            </div>
+                          );
+                        }
+                        const cleanText = sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English");
+                        const cachedTrans = messageTranslations[idx]?.lang === uiLang
+                          ? messageTranslations[idx]!.text
+                          : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
+                        return (
+                          <div key={idx} className="flex justify-start">
+                            <TutorBubble
+                              text={cleanText}
+                              nativeLanguage={uiLang}
+                              showNative={Boolean(showNativeFor[idx])}
+                              translatedText={cachedTrans}
+                              translating={translatingMsgIdx === idx}
+                              listenLabel={copy.listenBtn}
+                              slowLabel={copy.listenSlowBtn}
+                              meaningShowLabel={copy.meaningBtnShow}
+                              meaningHideLabel={copy.meaningBtnHide}
+                              meaningLoadingLabel={copy.meaningLoading}
+                              onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
+                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
+                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                              onWordClick={openWordCard}
+                              learnedWords={gam.wordsLearned}
+                            />
                           </div>
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
                   );
                 })()}
 
                 {/* Earlier turns stay collapsed beneath the current conversation on every screen. */}
-                {convHistory.length > 1 && (
+                {convHistory.length > 6 && (
                   <details key={convHistory.length} className="min-w-0 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3" data-testid="guru-earlier-conversation">
                     <summary className="cursor-pointer select-none text-xs font-bold text-slate-600">
-                      {copy.previousTitle} ({convHistory.length - 1})
+                      {copy.previousTitle} ({convHistory.length - 6})
                     </summary>
                     <div className="mt-3 space-y-2.5 max-h-[240px] sm:max-h-[320px] overflow-y-auto overscroll-contain pr-1">
-                      {convHistory.slice(0, -1).reverse().map((msg, reverseIdx) => {
-                        const idx = convHistory.length - 2 - reverseIdx;
+                      {convHistory.slice(0, -6).reverse().map((msg, reverseIdx) => {
+                        const idx = convHistory.length - 7 - reverseIdx;
                         if (msg.role === "user") {
                           return (
                             <div key={idx} className="flex flex-col items-end gap-0.5">
