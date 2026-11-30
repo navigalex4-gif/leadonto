@@ -1022,7 +1022,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const el = convScrollRef.current;
     if (!el) return;
     // Keep the active conversation visible even when the page itself scrolls.
-    if (!convHistory.some(message => message.role === "user") && !isStreaming && !speech.interimTranscript) return;
+    if (!isStreaming && !speech.interimTranscript) return;
     const frame = requestAnimationFrame(() => {
       el.scrollIntoView({ block: "start", behavior: "instant" });
     });
@@ -2475,12 +2475,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             title={copy.helperLangExplain}
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
+            <span className="text-xs font-extrabold text-orange-900 whitespace-nowrap">Helper Language:</span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
               <SelectTrigger
-                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[180px] sm:min-w-[210px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
+                className="h-8 sm:h-8 min-h-[34px] text-xs min-w-[110px] sm:min-w-[145px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
                 aria-label={copy.helperLangFull}
               >
-                <SelectValue>Helper Language: {helperDisplay.shortTag}</SelectValue>
+                <SelectValue>{helperDisplay.shortTag}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
