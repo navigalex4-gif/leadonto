@@ -343,6 +343,7 @@ async function streamGemini(
   maxTokens: number,
   state: { wrote: boolean },
 ) {
+  const fastTurn = req.query.fast === "1";
   const ai = getAI();
   const contents = buildContents(prompt, system);
 
@@ -373,6 +374,7 @@ async function streamGemini(
         res.end();
         return;
       } catch (err) {
+        if (fastTurn && (isAuthError(err) || isRateLimit(err))) throw err;
         const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
         if (!isLast) {
           req.log.warn({ model, err }, "Vertex Gemini issue  -  trying next model");
@@ -421,11 +423,12 @@ async function streamGemini(
       res.end();
       return;
     } catch (err) {
+      if (state.wrote || (fastTurn && (isAuthError(err) || isRateLimit(err)))) throw err;
       const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
       if (!isLast) {
         req.log.warn({ model, err }, "Rate limited  -  trying fallback model");
         const delay = retryDelayMs(err);
-        if (delay < 5000) await new Promise((r) => setTimeout(r, delay));
+        if (!fastTurn && delay < 5000) await new Promise((r) => setTimeout(r, delay));
         continue;
       }
       throw err;
@@ -741,7 +744,7 @@ router.post("/ai/conversation", async (req, res) => {
         req.log.warn({ err: geminiError }, "Gemini conversation failed - trying Groq");
       }
     }
-    if (isQualityProviderReady("groq")) {
+    if (!preferGroq && isQualityProviderReady("groq")) {
       try {
         await streamGroq(req, res, prompt, system, convTokens, state);
         return;
