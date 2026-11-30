@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -1031,18 +1031,17 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => {
     const el = convScrollRef.current;
-    if (!el) return;
-    // Keep the active conversation visible even when the page itself scrolls.
-    if (!liveChat && !isStreaming && !speech.interimTranscript) return;
+    if (!el || (!liveChat && !isStreaming && !speech.interimTranscript && !convHistory.some(message => message.role === "user"))) return;
     const frame = requestAnimationFrame(() => {
-      if (liveChat) {
-        const controls = el.closest("main")?.firstElementChild;
-        const offset = (controls?.getBoundingClientRect().height ?? 0) + 12;
-        if (el.getBoundingClientRect().top > offset + 40) {
-          window.scrollBy({ top: el.getBoundingClientRect().top - offset, behavior: "instant" });
-        }
-      } else {
-        el.scrollIntoView({ block: "start", behavior: "instant" });
+      const controls = el.closest("main")?.firstElementChild;
+      const header = headerRef.current;
+      const headerOffset = header && getComputedStyle(header).position === "sticky"
+        ? header.getBoundingClientRect().height + 8 : 0;
+      const controlHeight = controls?.getBoundingClientRect().height ?? 0;
+      const targetTop = headerOffset + controlHeight + 12;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < targetTop - 12 || rect.top > targetTop + 24) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - targetTop), behavior: "instant" });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -2660,7 +2659,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className="sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-3.5 space-y-2.5 shadow-sm" style={{ top: liveChat ? 0 : headerHeight + 8 }}>
+                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3.5 space-y-2 shadow-sm ${liveChat ? "top-0 lg:top-[var(--guru-header-offset)]" : "top-[var(--guru-header-offset)]"}`} style={{ "--guru-header-offset": `${headerHeight + 8}px` } as CSSProperties}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-3">
@@ -2916,7 +2915,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} className="space-y-3 scroll-mt-24">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className="min-w-0 space-y-3 scroll-mt-24" aria-label="Latest conversation">
+                      <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <img
@@ -3048,14 +3048,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   );
                 })()}
 
-                {/* Earlier turns (Chronological oldest -> second-latest) when chat grows */}
+                {/* Earlier turns stay collapsed beneath the current conversation on every screen. */}
                 {convHistory.length > 1 && (
-                  <div className="space-y-2.5 border-b border-slate-100 pb-3">
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <details key={convHistory.length} className="min-w-0 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3" data-testid="guru-earlier-conversation">
+                    <summary className="cursor-pointer select-none text-xs font-bold text-slate-600">
                       {copy.previousTitle} ({convHistory.length - 1})
-                    </p>
-                    <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                      {convHistory.slice(0, -1).map((msg, idx) => {
+                    </summary>
+                    <div className="mt-3 space-y-2.5 max-h-[240px] sm:max-h-[320px] overflow-y-auto overscroll-contain pr-1">
+                      {convHistory.slice(0, -1).reverse().map((msg, reverseIdx) => {
+                        const idx = convHistory.length - 2 - reverseIdx;
                         if (msg.role === "user") {
                           return (
                             <div key={idx} className="flex flex-col items-end gap-0.5">
@@ -3104,7 +3105,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         );
                       })}
                     </div>
-                  </div>
+                  </details>
                 )}
 
                 {liveChat && aiError && (
