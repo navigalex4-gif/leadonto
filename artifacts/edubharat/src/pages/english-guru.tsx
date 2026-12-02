@@ -791,6 +791,18 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     };
   }, [embedded]);
   const headerRef = useRef<HTMLElement>(null);
+  const replyDockRef = useRef<HTMLElement>(null);
+  const replyOptionsRef = useRef<HTMLDetailsElement>(null);
+  const [replyDockHeight, setReplyDockHeight] = useState(150);
+  useEffect(() => {
+    const dock = replyDockRef.current;
+    if (!dock) return;
+    const measure = () => setReplyDockHeight(Math.ceil(dock.getBoundingClientRect().height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [embedded]);
   const [headerHeight, setHeaderHeight] = useState(64);
   useEffect(() => {
     const header = headerRef.current;
@@ -1405,7 +1417,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     }
   }, []);
 
-  const handleConvPhrase = useCallback((phrase: string) => {
+  const handleConvPhrase = useCallback((phrase: string, typed = false) => {
     const isSilenceProbe = phrase === SILENCE_MARKER;
     // Guard: normal phrases need content; silence probes just need the channel to be free.
     if (!isSilenceProbe && (
@@ -1418,7 +1430,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // MediaRecorder/Web Speech can emit the same final result twice during a
     // recorder handoff. Without this guard one utterance creates two AI turns,
     // which looks like the tutor is repeating itself.
-    if (!isSilenceProbe) {
+    if (!isSilenceProbe && !typed) {
       const normalizedPhrase = phrase.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       const now = Date.now();
       if (
@@ -1437,7 +1449,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // Echo guard: a phrase arriving within ~3.5s of the AI finishing, that closely
     // matches what the AI just said, is the mic hearing the speaker — not the user.
     // Drop it so the teacher never "replies to its own voice".
-    if (!isSilenceProbe && Date.now() - lastAiSpeechEndRef.current < 6000) {
+    if (!isSilenceProbe && !typed && Date.now() - lastAiSpeechEndRef.current < 6000) {
       const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       const p = norm(phrase);
       const ai = norm(lastAiSpeechRef.current);
@@ -1470,7 +1482,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     setConvFlowState("ai-thinking");
     void (async () => {
       try {
-        const userMsg = isSilenceProbe ? "" : collapseRepeatedSpeech(phrase);
+        const userMsg = isSilenceProbe ? "" : typed ? phrase : collapseRepeatedSpeech(phrase);
         const directLanguageCommand = !isSilenceProbe && isDirectHelperLanguageCommand(userMsg);
         const languageRequest = !isSilenceProbe
           ? requestedHelperLanguage(userMsg) ?? (directLanguageCommand && uiLang !== "English" ? uiLang : null)
@@ -2035,6 +2047,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         }
       }
     })();
+    return true;
   // `speech` and `speak` intentionally removed from deps — accessed via
   // speechRef/speakRef so the callback isn't re-created on every render.
   // `level` and `uiLang` ARE deps so a filter change is picked up on the very
@@ -2265,8 +2278,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const handleConvSend = useCallback(async (override?: string) => {
     const userMsg = (override ?? convInput).trim();
     if (!userMsg) return;
-    if (!override) setConvInput("");
-    await handleConvPhrase(userMsg);
+    if (handleConvPhrase(userMsg, true) && !override) setConvInput("");
   }, [convInput, handleConvPhrase]);
 
   // Single-turn speech capture (Tap to Speak) — records one answer cleanly and sends it
@@ -2468,10 +2480,20 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const helperDisplay = getHelperLanguageDisplay(uiLang);
   const hasUserMessages = convHistory.some(m => m.role === "user");
   const activeScenarioObj = SCENARIOS.find(s => s.id === activeScenarioId) ?? SCENARIOS[0]!;
-  const sidebarScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
+  const beginnerScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
+
+  const replyBlocked = isStreaming || synth.isSpeaking || livePaused
+    || convFlowState === "ai-thinking" || convFlowState === "ai-speaking";
+  const replyIdeas: SuggestedReply[] = liveChat || !suggestions.length
+    ? [
+        { en: "Could you give me an example?", native: "", phonetic: "" },
+        { en: "Can you explain that in simple words?", native: "", phonetic: "" },
+        { en: "Can we try another question?", native: "", phonetic: "" },
+      ]
+    : suggestions;
 
   return (
-    <div className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
+    <div style={{ paddingBottom: replyDockHeight + 16 }} className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
       <header ref={headerRef} className={`sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
@@ -2631,31 +2653,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </CardContent>
           </Card>
 
-          {/* Beginner Topic Switcher */}
-          <Card className="border border-slate-200/90 shadow-xs bg-white">
-            <CardContent className="pt-3 pb-3 space-y-1.5">
-              <p className="text-xs font-bold text-slate-900">{copy.topicsLabel}</p>
-              <div className="flex flex-col gap-1">
-                {sidebarScenarios.map((sc) => {
-                  const active = sc.id === activeScenarioId;
-                  return (
-                    <button
-                      key={sc.id}
-                      type="button"
-                      onClick={() => handlePickScenario(sc)}
-                      className={`w-full rounded-xl px-3 py-1.5 text-left text-xs font-semibold transition border ${
-                        active
-                          ? "border-orange-300 bg-orange-50 text-orange-950 font-bold"
-                          : "border-transparent bg-slate-50/80 text-slate-700 hover:bg-slate-100"
-                      }`}
-                    >
-                      {getTopicLabel(sc.id, uiLang, sc.en)}
-                    </button>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
         </aside>
 
         {/* ── MAIN FIRST-TIME FRIENDLY LEARNING WORKSPACE ── */}
@@ -2794,43 +2791,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           <PhoneCall className="w-4 h-4 mr-2 text-emerald-700 shrink-0" />
                           <span>{copy.liveCallBtn}</span>
                         </Button>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label htmlFor="guru-reply-input" className="block text-[11px] font-semibold text-slate-600">
-                          {copy.orTypeHint}
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id="guru-reply-input"
-                            ref={convInputRef}
-                            type="text"
-                            value={convInput}
-                            placeholder={copy.inputPlaceholder}
-                            onChange={e => setConvInput(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === "Enter" && !e.shiftKey) {
-                                e.preventDefault();
-                                if (convInput.trim()) void handleConvSend();
-                              }
-                            }}
-                            className="h-11 min-h-11 text-sm bg-white border-slate-200 rounded-xl flex-1"
-                          />
-                          <Button
-                            type="button"
-                            disabled={isStreaming || !convInput.trim()}
-                            onClick={() => void handleConvSend()}
-                            className="h-11 px-4 rounded-xl font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
-                            aria-label={copy.sendBtnLabel}
-                          >
-                            {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : (
-                              <span className="inline-flex items-center gap-1.5">
-                                <Send className="h-4 w-4" />
-                                <span className="hidden sm:inline text-xs">{copy.sendBtnLabel}</span>
-                              </span>
-                            )}
-                          </Button>
-                        </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -3244,25 +3204,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                 {copy.switchTeacherBtn}
               </Button>
             </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
-              {sidebarScenarios.map((sc) => {
-                const active = sc.id === activeScenarioId;
-                return (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => handlePickScenario(sc)}
-                    className={`shrink-0 min-h-9 rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
-                      active
-                        ? "border-orange-300 bg-orange-100 text-orange-950 font-bold"
-                        : "border-slate-200 bg-slate-50 text-slate-700"
-                    }`}
-                  >
-                    {getTopicLabel(sc.id, uiLang, sc.en)}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Warm First-Time Beginner Guide + Explicit Helper Language Callout (compact so controls fit above fold on 800px) */}
@@ -3508,6 +3449,90 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           onClose={() => setWordPopup(null)}
         />
       )}
+
+      <section
+        ref={replyDockRef}
+        aria-label={copy.topicsLabel}
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white shadow-lg"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <div className="mx-auto max-w-6xl space-y-1.5 px-2.5 py-2 sm:px-4">
+          <p className="text-xs font-bold text-slate-900">{copy.topicsLabel}</p>
+          <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
+            {beginnerScenarios.map((scenario) => {
+              const active = scenario.id === activeScenarioId;
+              return (
+                <button
+                  key={scenario.id}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={replyBlocked}
+                  onClick={() => handlePickScenario(scenario)}
+                  className={`min-h-8 rounded-lg border px-1.5 py-1 text-xs font-semibold leading-tight disabled:opacity-65 ${
+                    active
+                      ? "border-orange-300 bg-orange-50 text-orange-950"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {getTopicLabel(scenario.id, uiLang, scenario.en)}
+                </button>
+              );
+            })}
+          </div>
+          <form
+            className="flex min-w-0 items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!replyBlocked && convInput.trim()) {
+                if (replyOptionsRef.current) replyOptionsRef.current.open = false;
+                void handleConvSend();
+              }
+            }}
+          >
+            <Input
+              ref={convInputRef}
+              value={convInput}
+              aria-label={copy.orTypeHint}
+              placeholder={copy.inputPlaceholder}
+              onChange={(event) => setConvInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+              }}
+              className="h-10 min-w-0 flex-1 text-base sm:text-sm"
+            />
+            <Button type="submit" size="sm" disabled={replyBlocked || !convInput.trim()} aria-label={copy.sendBtnLabel}>
+              <Send className="h-4 w-4" />
+              <span className="hidden sm:inline">{copy.sendBtnLabel}</span>
+            </Button>
+            <details ref={replyOptionsRef} className="shrink-0" onKeyDown={(event) => {
+              if (event.key === "Escape" && event.currentTarget.open) {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}>
+              <summary className="flex h-9 cursor-pointer list-none items-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+                {uiLang === "Hindi" ? "सुझाव" : "Suggestions"}
+              </summary>
+              <div className="absolute bottom-full right-2 mb-1 max-h-[45dvh] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:right-4">
+                <SuggestedReplyChips
+                  replies={replyIdeas}
+                  nativeLanguage={uiLang}
+                  title={copy.whatToSayTitle}
+                  subtitle={copy.whatToSaySub}
+                  useThisLabel={copy.useThisBtn}
+                  listenLabel={copy.listenBtn}
+                  onPick={(text) => {
+                    setConvInput(text);
+                    if (replyOptionsRef.current) replyOptionsRef.current.open = false;
+                    convInputRef.current?.focus();
+                  }}
+                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+                />
+              </div>
+            </details>
+          </form>
+        </div>
+      </section>
     </div>
   );
 }
