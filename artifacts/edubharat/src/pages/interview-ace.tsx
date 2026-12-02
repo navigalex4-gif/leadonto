@@ -321,11 +321,31 @@ function humourGuidance(answer: string, seed: string, turn: number, weak: boolea
     : "HUMOUR MODE: neutral this turn. Keep the natural warmth, but do not force a joke.";
 }
 
+const NO_REPLY_AUTO_END_MS = 33_000;
+
+function naturalOpeningRole(role: string, type: string): string {
+  const cleaned = role.replace(/\s*\/\s*/g, " or ").trim();
+  if (type === "freshers" || /\bfreshers?\b/i.test(cleaned)) {
+    return "entry-level";
+  }
+  return cleaned;
+}
+
 const INTERVIEW_OPENINGS = [
-  (_name: string, role: string) => `Tell me about yourself and one thing that makes you a good fit for ${role} work.`,
-  (_name: string, role: string) => `Briefly introduce yourself and share a task or experience relevant to ${role}.`,
-  (_name: string, _role: string) => `Give me a quick self-introduction and one problem you solved recently.`,
-  (_name: string, role: string) => `Why are you interested in ${role} work, and what is your key strength?`,
+  (coachName: string, role: string, type: string) =>
+    type === "freshers"
+      ? `Hi! I'm ${coachName}. Thanks for joining me today — to get us started, tell me a little about yourself and what kind of role you're excited to step into after college.`
+      : `Hi! I'm ${coachName}. Thanks for joining me today — to kick things off, tell me a little about yourself and what draws you to ${naturalOpeningRole(role, type)} roles.`,
+  (coachName: string, role: string, type: string) =>
+    type === "freshers"
+      ? `Welcome! I'm ${coachName}. Why don't you start by introducing yourself and sharing one project or campus experience you're really proud of?`
+      : `Welcome! I'm ${coachName}. Let's start with a quick introduction — tell me about your background and one piece of work you're proud of in ${naturalOpeningRole(role, type)}.`,
+  (coachName: string, _role: string, _type: string) =>
+    `Good to meet you! I'm ${coachName}. Walk me through your background briefly, and tell me about a challenge you enjoyed figuring out recently.`,
+  (coachName: string, role: string, type: string) =>
+    type === "freshers"
+      ? `Great to have you here — I'm ${coachName}. To start, tell me a bit about yourself and one skill you've worked hard to build lately.`
+      : `Great to have you here — I'm ${coachName}. Tell me a bit about yourself and the biggest strength you'd bring to a ${naturalOpeningRole(role, type)} team.`,
 ];
 
 const AREA_FALLBACK_QUESTIONS: Record<string, string[]> = {
@@ -1032,6 +1052,7 @@ function InterviewAceContent() {
     setPhase("setup");
     setQuestions([]);
     setReport(null);
+    setAutoEndMessage(null);
     setSaved(false);
     // Strip the flag so it doesn't re-trigger on the next unrelated re-render
     // and doesn't fight with the user pressing Begin themselves.
@@ -1085,6 +1106,7 @@ function InterviewAceContent() {
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [showLangSheet, setShowLangSheet] = useState(false);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [autoEndMessage, setAutoEndMessage] = useState<string | null>(null);
   const [strengthOpen, setStrengthOpen] = useState(false);
   const autoSubmitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // No-reply watchdog: if the candidate says NOTHING for 33 s after a question is
@@ -1388,9 +1410,15 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setIsRecording(false);
     setAutoListenEnabled(false);
     const firstName = (profile.name || "there").split(" ")[0];
-    speakCoach(`It looks like we've lost you there, ${firstName}. No problem — I'll wrap up here and get your feedback ready.`, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle });
-    setTimeout(() => setPhase("report"), 2600);
-  }, [resetStream, clearAutoSubmitTimer, speech, profile.name, coach.gender, speakCoach]);
+    const closingMessage = `It looks like there's no reply right now, ${firstName}. Thank you for your time — I'll wrap up the interview here and get your feedback ready.`;
+    setAutoEndMessage(closingMessage);
+    toast({
+      title: "Interview ended automatically",
+      description: "No reply was received for 33 seconds. Preparing your feedback report…",
+    });
+    speakCoach(closingMessage, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle });
+    setTimeout(() => setPhase("report"), 3400);
+  }, [resetStream, clearAutoSubmitTimer, speech, profile.name, coach.gender, coach.voiceStyle, speakCoach, toast]);
 
   // Live ref so the 30 s timer (armed inside the auto-listen effect) always calls
   // the latest concludeNoReply without adding it to that effect's deps.
@@ -1540,6 +1568,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const opening = INTERVIEW_OPENINGS[interviewSeededIndex(sessionVariation, INTERVIEW_OPENINGS.length)]!(
       displayCoachName,
       spokenInterviewRoleLabel,
+      typeMeta.value,
     );
     // Now that a real interview is starting:
     // - Valid B2B token: company pays on completion — no charge to the candidate
@@ -2104,12 +2133,7 @@ Next: <the interview question only>`,
     // are not submitted as separate one-line turns.
     const silenceMs = 1_600;
     setIsRecording(true);
-    // Arm the no-reply watchdog: if the candidate never says a word for 30 s after
-    // this question, conclude the interview and generate feedback. Cleared the
-    // moment any speech arrives (clearAutoSubmitTimer in the chunk handler clears
-    // it too). Clear any stale timer first so a mic restart can't stack two.
-    if (noReplyRef.current) clearTimeout(noReplyRef.current);
-    noReplyRef.current = setTimeout(() => { concludeNoReplyRef.current(); }, 30_000);
+    // No-reply watchdog is managed by the dedicated 33 s effect below.
     const handleCandidatePhrase = (text: string) => {
       const chunk = text.trim();
       if (!chunk) return;
@@ -2148,6 +2172,36 @@ Next: <the interview question only>`,
   useEffect(() => {
     if (speech.interimTranscript.trim() && isRecording) clearAutoSubmitTimer();
   }, [speech.interimTranscript, isRecording, clearAutoSubmitTimer]);
+
+  // Auto-end interview with an ending message after 33 s if there is no reply from the user.
+  useEffect(() => {
+    if (noReplyRef.current) {
+      clearTimeout(noReplyRef.current);
+      noReplyRef.current = null;
+    }
+    if (
+      phase !== "interview" ||
+      !currentQ ||
+      isStreaming ||
+      synth.isSpeaking ||
+      coachSpeaking ||
+      endingRef.current ||
+      Boolean(autoEndMessage) ||
+      Boolean(answer.trim()) ||
+      Boolean(speech.interimTranscript.trim())
+    ) {
+      return;
+    }
+    noReplyRef.current = setTimeout(() => {
+      concludeNoReplyRef.current();
+    }, NO_REPLY_AUTO_END_MS);
+    return () => {
+      if (noReplyRef.current) {
+        clearTimeout(noReplyRef.current);
+        noReplyRef.current = null;
+      }
+    };
+  }, [phase, currentQ, isStreaming, synth.isSpeaking, coachSpeaking, autoEndMessage, answer, speech.interimTranscript]);
 
   // Watchdog: if isRecording is true but the recognition has silently died
   // (speech status is "idle" for 4+ seconds while nothing else is blocking),
@@ -2584,6 +2638,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
               setPhase("setup");
               setQuestions([]);
               setReport(null);
+              setAutoEndMessage(null);
               setSaved(false);
               interviewGamAwardedRef.current = false;
             }}
@@ -2598,6 +2653,11 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             <AnimatedAvatar name={displayCoachName} subtitle={coach.role} isSpeaking={false} gender={coach.gender} size="lg" imageSrc={coach.imageSrc} />
           </div>
           <h1 className="text-3xl sm:text-4xl font-display font-bold text-secondary mt-2 mb-3">Interview Complete!</h1>
+          {autoEndMessage && (
+            <div className="mx-auto mb-4 max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+              {autoEndMessage}
+            </div>
+          )}
 
           {report ? (
             <>
@@ -2958,7 +3018,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
   // ── Interview — Video Call Mode ────────────────────────────────────────────
   return (
-    <div className={`fixed inset-0 bg-white text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
+    <div className={`fixed inset-0 bg-slate-50 text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
 
       {/* ── Top HUD ──────────────────────────────────────────────────────── */}
       <div className="shrink-0 flex items-center justify-between px-2.5 sm:px-4 py-1.5 sm:py-2 bg-white border-b border-slate-200 shadow-sm z-10 gap-2">
@@ -3030,7 +3090,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Main stage + current question ── */}
       <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-2.5 sm:px-4 pt-2 sm:pt-3 gap-2">
-        <div className="relative shrink-0 sm:flex-1 h-[clamp(92px,21dvh,156px)] sm:min-h-[190px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+        <div className="relative shrink-0 sm:flex-1 h-[clamp(92px,21dvh,156px)] sm:min-h-[190px] rounded-2xl bg-gradient-to-br from-slate-100 via-stone-100 to-amber-50/70 border border-slate-200 shadow-sm overflow-hidden">
 
            {/* Candidate camera — tidy bottom-right picture-in-picture */}
            <div className={`absolute right-2 sm:right-3 bottom-2 sm:bottom-3 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-lg overflow-hidden transition-[width,height] duration-200 ${
@@ -3078,7 +3138,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer picture-in-picture */}
-           <div className="absolute left-2 sm:left-1/2 top-2 sm:top-3 bottom-2 sm:bottom-3 right-[118px] sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-white border border-slate-200 flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
+           <div className="absolute left-2 sm:left-1/2 top-2 sm:top-3 bottom-2 sm:bottom-3 right-[118px] sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-gradient-to-b from-slate-200/80 via-stone-100 to-amber-50/80 border border-slate-300/70 shadow-inner flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
              {(synth.isSpeaking || coachSpeaking) && (
                <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2 py-0.5 text-[9px] font-bold text-white shadow-xs animate-pulse">
@@ -3142,6 +3202,14 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             <p className="text-slate-800 text-[10px] font-semibold truncate max-w-full">{displayCoachName}</p>
           </div>
         </div>
+
+        {autoEndMessage && (
+          <div className="shrink-0">
+            <div className="mx-auto max-w-2xl rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-center text-sm font-semibold text-amber-900 shadow-sm">
+              {autoEndMessage}
+            </div>
+          </div>
+        )}
 
         {/* Current question — readable card with wrapped actions and STAR method */}
         {currentQ && (
