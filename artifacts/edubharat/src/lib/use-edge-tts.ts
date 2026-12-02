@@ -431,7 +431,8 @@ function chooseBrowserVoice(language: string, gender: "male" | "female"): Speech
   const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
   const languagePrefix = languageCode.slice(0, 2).toLowerCase();
   const languageVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(languagePrefix));
-  const candidates = languageVoices.length > 0
+  const exactVoices = languageVoices.filter(voice => voice.lang.toLowerCase() === languageCode.toLowerCase());
+  const candidates = exactVoices.length > 0 ? exactVoices : languageVoices.length > 0
     ? languageVoices
     : voices.filter((voice) => voice.lang.toLowerCase().startsWith("en"));
   const genderHints = gender === "female"

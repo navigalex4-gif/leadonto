@@ -1047,19 +1047,15 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => {
     const el = convScrollRef.current;
-    if (!el || (!liveChat && !isStreaming && !speech.interimTranscript && !convHistory.some(message => message.role === "user"))) return;
+    const content = contentRef.current;
+    if (!el || !content || (!liveChat && !isStreaming && !speech.interimTranscript && !convHistory.some(message => message.role === "user"))) return;
     const frame = requestAnimationFrame(() => {
-      const controls = el.closest("main")?.querySelector(".guru-call-controls");
-      const controlHeight = controls && getComputedStyle(controls).position === "sticky"
-        ? controls.getBoundingClientRect().height : 0;
-      const content = contentRef.current;
-      if (!content) return;
-      if (liveChat) el.scrollTop = 0;
-      const targetTop = content.getBoundingClientRect().top + controlHeight + 8;
+      // Keep a single natural scrolling history. New turns are inserted at its top.
       const rect = el.getBoundingClientRect();
-      if (rect.top < targetTop - 12 || rect.top > targetTop + 24) {
-        content.scrollTo({ top: Math.max(0, content.scrollTop + rect.top - targetTop), behavior: "instant" });
-      }
+      const controls = el.closest("main")?.querySelector(".guru-call-controls");
+      const offset = controls && getComputedStyle(controls).position === "sticky" ? controls.getBoundingClientRect().height + 4 : 4;
+      const targetTop = content.getBoundingClientRect().top + offset;
+      content.scrollTo({ top: Math.max(0, content.scrollTop + rect.top - targetTop), behavior: "auto" });
     });
     return () => cancelAnimationFrame(frame);
   }, [convHistory.length, isStreaming, Boolean(speech.interimTranscript), liveChat]);
@@ -2506,7 +2502,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             variant="pill"
             isDirty={convHistory.length > 0 || liveChat}
             onLeave={() => { speechRef.current?.stop(); synth.stop(); }}
-            className="min-h-7 sm:min-h-10 px-2.5 shrink-0"
+            className="guru-compact-home min-h-7 sm:min-h-10 px-2.5 shrink-0"
           />
           <div className="hidden sm:flex items-center gap-1.5 min-w-0">
             <span className="text-sm font-extrabold tracking-tight text-slate-900">English Guru</span>
@@ -2519,7 +2515,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {/* EXPLICIT HELPER LANGUAGE SELECTOR */}
           <div
-            className="inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-7 sm:min-h-10"
+            className="guru-helper-control inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-7 sm:min-h-10"
             title={copy.helperLangExplain}
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
@@ -2547,7 +2543,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </Select>
           </div>
 
-          <label className="inline-flex items-center gap-1 rounded-full border bg-white px-2 text-xs font-semibold">
+          <label className="guru-practice-control inline-flex items-center gap-1 rounded-full border bg-white px-2 text-xs font-semibold">
             <span>{uiLang === "Hindi" ? "अभ्यास" : "Practice"}</span>
             <select value={practiceStyle} onChange={event => setPracticeStyle(event.target.value as PracticeStyle)}
               className="min-h-8 max-w-32 bg-transparent sm:min-h-10">
@@ -2561,7 +2557,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="min-h-7 sm:min-h-10 text-xs w-auto min-w-[98px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
+            <SelectTrigger className="guru-level-control min-h-7 sm:min-h-10 text-xs w-auto min-w-[98px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2675,7 +2671,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm top-0 guru-call-controls`} data-live={liveChat}>
+                <div className={`relative z-10 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls`} data-live={liveChat}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">
@@ -2862,7 +2858,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
-            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[60dvh] flex-1" : "border-slate-200/90 bg-white"}`}>
+            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 flex-1" : "border-slate-200/90 bg-white"}`}>
               <CardContent className="pt-2 pb-3 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
@@ -2894,7 +2890,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[50dvh] overflow-y-auto overscroll-contain pr-1" : ""}`} aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className="min-w-0 space-y-1.5" aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -3025,7 +3021,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       )}
 
 
-                      {convHistory.slice(Math.max(0, convHistory.length - 6), -1).reverse().map((msg, reverseIdx) => {
+                      {convHistory.slice(0, -1).reverse().map((msg, reverseIdx) => {
                         const idx = convHistory.length - 2 - reverseIdx;
                         if (msg.role === "user") {
                           return (
@@ -3078,65 +3074,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   );
                 })()}
 
-                {/* Earlier turns stay collapsed beneath the current conversation on every screen. */}
-                {convHistory.length > 6 && (
-                  <details key={convHistory.length} className="min-w-0 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3" data-testid="guru-earlier-conversation">
-                    <summary className="cursor-pointer select-none text-xs font-bold text-slate-600">
-                      {copy.previousTitle} ({convHistory.length - 6})
-                    </summary>
-                    <div className="mt-3 space-y-2.5 max-h-[240px] sm:max-h-[320px] overflow-y-auto overscroll-contain pr-1">
-                      {convHistory.slice(0, -6).reverse().map((msg, reverseIdx) => {
-                        const idx = convHistory.length - 7 - reverseIdx;
-                        if (msg.role === "user") {
-                          return (
-                            <div key={idx} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-4 py-2.5 text-base leading-relaxed text-white">
-                                {msg.text}
-                              </div>
-                              {coachNotes[idx] && (
-                                <GentleCoachStrip
-                                  note={coachNotes[idx]!}
-                                  nativeLanguage={uiLang}
-                                  title={copy.gentleCoachTitle}
-                                  whyPrefix={copy.gentleCoachWhyPrefix}
-                                  tryLabel={copy.trySayingBtn}
-                                  listenLabel={copy.listenBtn}
-                                  onTry={(text) => void handleConvSend(text)}
-                                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
-                                />
-                              )}
-                            </div>
-                          );
-                        }
-                        const cleanText = sanitizeNativeDisplay(formatGeneratedText(msg.text), uiLang !== "English");
-                        const cachedTrans = messageTranslations[idx]?.lang === uiLang
-                          ? messageTranslations[idx]!.text
-                          : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
-                        return (
-                          <div key={idx} className="flex justify-start">
-                            <TutorBubble
-                              text={cleanText}
-                              nativeLanguage={uiLang}
-                              showNative={Boolean(showNativeFor[idx])}
-                              translatedText={cachedTrans}
-                              translating={translatingMsgIdx === idx}
-                              listenLabel={copy.listenBtn}
-                              slowLabel={copy.listenSlowBtn}
-                              meaningShowLabel={copy.meaningBtnShow}
-                              meaningHideLabel={copy.meaningBtnHide}
-                              meaningLoadingLabel={copy.meaningLoading}
-                              onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
-                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
-                              onWordClick={openWordCard}
-                              learnedWords={gam.wordsLearned}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </details>
-                )}
+
 
                 {liveChat && aiError && (
                   <div className="px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">

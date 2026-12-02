@@ -387,7 +387,9 @@ router.post("/tts", async (req, res) => {
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
   const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak the transcript verbatim in a natural conversational voice. ${typeof speechStyle === "string" ? speechStyle.slice(0, 500) : ""}`;
-  const preferEdge = req.query.provider === "edge";
+  const interviewVoice = /^(ananya|priya_coach|raj|vikram|meera_coach|kabir|sanjay|aryan)$/.test(character);
+  // For interviewer English, prefer explicitly Indian neural voices rather than an accent prompt.
+  const preferEdge = req.query.provider === "edge" || (interviewVoice && effectiveScriptLang === "English");
   const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {

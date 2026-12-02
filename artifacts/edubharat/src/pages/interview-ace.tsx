@@ -1383,7 +1383,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
           structure: clamp(j.relevance ?? j.structure),
           fluency: clamp(j.accuracy ?? j.fluency),
         });
-        setStrengthOpen(true);
+        setStrengthOpen(false);
         // Keep the live inline feedback card updated without forcefully modal-hijacking Question 2 mid-speech;
         // candidates can tap "Full Feedback Card" whenever they want to inspect it.
       }
@@ -3208,7 +3208,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
   return (
     <div
       data-testid="interview-shell"
-      className={`fixed inset-x-0 top-0 bg-slate-50 text-slate-900 flex flex-col overflow-hidden z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}
+      className={`fixed inset-x-0 top-0 bg-white text-slate-900 flex flex-col overflow-hidden z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}
       style={{ height: visibleViewportHeight ? `${visibleViewportHeight}px` : "100dvh" }}
     >
       <Navbar />
@@ -3282,7 +3282,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Compact Interviewer Stage (keeps >=60% viewport for conversation on mobile) ── */}
       <div className="shrink-0 px-2 sm:px-4 pt-1.5 sm:pt-2">
-        <div className="relative mx-auto max-w-4xl h-[76px] sm:h-[148px] rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden">
+        <div className="relative mx-auto max-w-4xl h-[64px] sm:h-[112px] rounded-2xl bg-white overflow-hidden">
           {/* Candidate camera — compact PiP */}
           <div
             className={`absolute right-1.5 sm:right-3 bottom-1.5 sm:bottom-2 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-md overflow-hidden transition-[width,height] duration-200 ${
@@ -3327,10 +3327,10 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer studio card — warm non-white backdrop */}
-          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[86px] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-slate-50 flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-2.5 sm:p-2 overflow-hidden">
+          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[86px] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-white flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-2.5 sm:p-2 overflow-hidden">
             <button
               type="button"
-              className={`rounded-full transition-all duration-300 shrink-0 appearance-none border-0 bg-transparent p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}
+              className={`interview-portrait rounded-full transition-all duration-300 shrink-0 appearance-none border-0 bg-white p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}
               style={synth.isSpeaking ? { boxShadow: "0 0 0 6px rgba(249,115,22,0.16)" } : {}}
               onClick={synth.isSpeaking ? interruptCoach : undefined}
               aria-label={synth.isSpeaking ? "Tap to interrupt and respond" : undefined}
@@ -3377,28 +3377,17 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         </div>
       </div>
 
-      {/* ── Enlarged Scrollable Conversation Window (dominant viewport area) ── */}
-      <div className="relative flex-1 min-h-0 flex flex-col">
-        <div
-          ref={conversationScrollRef}
-          data-testid="interview-conversation-window"
-          onScroll={handleConversationScroll}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 sm:px-6 py-2.5"
-        >
-          <div className="max-w-4xl mx-auto w-full space-y-3 pb-4">
-            {autoEndMessage && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-center text-base font-semibold text-amber-900 shadow-xs">
-                {autoEndMessage}
-              </div>
-            )}
-
-            {questions.map((q, idx) => {
+      {/* Active question remains in view regardless of transcript or feedback scrolling. */}
+      <section key={currentIdx} data-testid="interview-active-question" aria-label="Current interview question" className="shrink-0 bg-white px-2.5 sm:px-6 pt-1">
+        <div className="mx-auto max-w-4xl">
+            {questions.slice(currentIdx, currentIdx + 1).map((q) => {
+              const idx = currentIdx;
               const isLatest = idx === currentIdx;
               return (
                 <div key={idx} className="space-y-2.5">
                   {/* Interviewer Question Bubble */}
                   <div className="flex justify-start">
-                    <div className="w-full sm:max-w-[88%] rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs space-y-2">
+                    <div className="w-full sm:max-w-[88%] rounded-2xl border border-slate-200 bg-white px-3 py-2 space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           {displayCoachName} · Question {idx + 1}
@@ -3419,7 +3408,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                         )}
                       </div>
 
-                      <p className="text-slate-900 text-base sm:text-[17px] font-semibold leading-relaxed">
+                      <p className="text-slate-900 text-sm sm:text-[17px] font-semibold leading-snug">
                         {q.question}
                       </p>
 
@@ -3428,14 +3417,14 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                             <button
                               type="button"
-                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-slate-100 hover:bg-slate-200 px-3 py-1 text-xs font-semibold text-primary"
+                              className="inline-flex min-h-7 items-center gap-1 rounded-full bg-slate-100 hover:bg-slate-200 px-3 py-1 text-xs font-semibold text-primary"
                               onClick={() => speakCoach(q.question, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: coach.gender === "male" ? 0.88 : 1.08 })}
                             >
                               <Volume2 className="w-3.5 h-3.5" /> Repeat
                             </button>
                             <button
                               type="button"
-                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-blue-50 hover:bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700"
+                              className="inline-flex min-h-7 items-center gap-1 rounded-full bg-blue-50 hover:bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700"
                               onClick={() => void handleTranslateQuestion(q.question)}
                               disabled={translatingQuestion}
                               aria-expanded={Boolean(questionTranslation)}
@@ -3445,7 +3434,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                             </button>
                             <button
                               type="button"
-                              className="inline-flex min-h-9 items-center gap-1 rounded-full bg-amber-50 hover:bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800"
+                              className="inline-flex min-h-7 items-center gap-1 rounded-full bg-amber-50 hover:bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800"
                               onClick={() => void openHint()}
                               aria-expanded={hintOpen}
                             >
@@ -3502,18 +3491,35 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                     </div>
                   </div>
 
-                  {/* Candidate Answer Bubble */}
-                  {q.answer && (
-                    <div className="flex justify-end">
-                      <div className="max-w-[90%] sm:max-w-[80%] rounded-2xl bg-slate-800 px-4 py-3 text-base sm:text-[17px] leading-relaxed font-medium text-white shadow-2xs">
-                        {q.answer}
-                      </div>
-                    </div>
-                  )}
+
                 </div>
               );
             })}
 
+
+        </div>
+      </section>
+      {/* ── Enlarged Scrollable Conversation Window (dominant viewport area) ── */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={conversationScrollRef}
+          data-testid="interview-conversation-window"
+          onScroll={handleConversationScroll}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 sm:px-6 py-2.5"
+        >
+          <div className="max-w-4xl mx-auto w-full space-y-3 pb-4">
+            {autoEndMessage && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-center text-base font-semibold text-amber-900 shadow-xs">
+                {autoEndMessage}
+              </div>
+            )}
+
+            {questions.slice(0, currentIdx + 1).map((q, idx) => (
+              <div key={idx} className="space-y-1.5">
+                {idx !== currentIdx && <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">{q.question}</p>}
+                {q.answer && <p className="ml-auto max-w-[90%] rounded-xl bg-slate-800 px-3 py-2 text-sm text-white">{q.answer}</p>}
+              </div>
+            ))}
             {/* Live Interim Voice Answer */}
             {isRecording && speech.interimTranscript && (
               <div className="flex justify-end">
@@ -3585,7 +3591,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
               <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${strengthOpen ? "rotate-180" : ""}`} />
             </button>
             {strengthOpen && microFeedback && (
-              <div className="max-h-40 overflow-y-auto space-y-2 border-t border-slate-200 px-3 py-2 text-left">
+              <div className="max-h-[12dvh] overflow-y-auto space-y-2 border-t border-slate-200 px-3 py-2 text-left">
                 {microFeedback.mistakes && microFeedback.mistakes.length > 0 && (
                   <div className="rounded-lg border border-red-200 bg-red-50/80 px-2.5 py-1.5">
                     <p className="text-[10px] font-extrabold uppercase text-red-800">Specific Mistakes</p>
