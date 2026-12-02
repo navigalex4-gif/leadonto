@@ -108,10 +108,10 @@ export function VoiceControlBar({
     hint: defaultStateCopy.hint,
   };
   const active = state !== "off";
-  const showBars = state === "listening" || state === "speaking";
+  const showBars = active;
 
   const bars = useMemo(() => {
-    const base = state === "listening" ? Math.min(1, audioLevel * 9) : state === "speaking" ? 0.55 : 0;
+    const base = state === "listening" ? Math.min(1, Math.max(0, audioLevel) * 2.5) : state === "speaking" ? 0.55 : 0;
     return [0.45, 0.8, 1, 0.65, 0.95, 0.55, 0.85, 0.4, 0.7].map((shape) => Math.max(0.1, base * shape));
   }, [state, audioLevel]);
 
@@ -159,12 +159,12 @@ export function VoiceControlBar({
         </div>
 
         {showBars && (
-          <div className="flex h-7 shrink-0 items-center gap-0.5" aria-hidden="true">
+          <div className="flex h-6 min-w-[45px] shrink-0 items-center justify-center gap-0.5" role="meter" aria-label={state === "listening" ? "Microphone sound level" : "Voice activity"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={state === "listening" ? Math.round(Math.min(1, audioLevel) * 100) : 0}>
             {bars.map((h, i) => (
               <span
                 key={i}
-                className={`w-1 rounded-full transition-all duration-100 ${state === "listening" ? "bg-green-600" : "bg-blue-600"}`}
-                style={{ height: `${6 + h * 24}px` }}
+                className={`w-[3px] shrink-0 rounded-full transition-[height] duration-75 ${state === "listening" ? "bg-green-600" : state === "speaking" ? "bg-blue-600" : "bg-slate-300"}`}
+                style={{ height: `${3 + h * 21}px` }}
               />
             ))}
           </div>

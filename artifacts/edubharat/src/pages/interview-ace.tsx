@@ -1107,10 +1107,6 @@ function InterviewAceContent() {
   const [companyType, setCompanyType] = useState("mnc");
   const [difficulty, setDifficulty] = useState("medium");
   const [visibleViewportHeight, setVisibleViewportHeight] = useState<number | null>(null);
-  const [streamingReplyPreview, setStreamingReplyPreview] = useState("");
-  const conversationScrollRef = useRef<HTMLDivElement>(null);
-  const isNearBottomRef = useRef(true);
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const invitedCoach = INTERVIEW_COACHES.find(item => item.id === b2bParams.coach);
   const [manualCoach, setManualCoach] = useState<Coach | null>(null);
   const coach = invitedCoach ?? manualCoach ?? recommendedCoachFor(type, round);
@@ -1185,7 +1181,6 @@ function InterviewAceContent() {
   const [showLangSheet, setShowLangSheet] = useState(false);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [autoEndMessage, setAutoEndMessage] = useState<string | null>(null);
-  const [strengthOpen, setStrengthOpen] = useState(false);
   const autoSubmitRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // No-reply watchdog: if the candidate says NOTHING for 33 s after a question is
   // asked (never even starts an answer), we conclude the interview and generate
@@ -1383,7 +1378,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
           structure: clamp(j.relevance ?? j.structure),
           fluency: clamp(j.accuracy ?? j.fluency),
         });
-        setStrengthOpen(false);
         // Keep the live inline feedback card updated without forcefully modal-hijacking Question 2 mid-speech;
         // candidates can tap "Full Feedback Card" whenever they want to inspect it.
       }
@@ -1869,9 +1863,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // SAME area ONCE (a gentle rephrase/hint); if it is still weak we move on to a
     // fresh area instead of dwelling. Refs are committed only after a valid
     // question is produced (below), so an aborted/errored turn never skips.
-    const willRetry = isWeakAnswer && retryRef.current < 1;
+    const willRetry = false;
     const nextRetry = willRetry ? retryRef.current + 1 : 0;
-    const targetBeatIdx = willRetry ? beatIdxRef.current : beatIdxRef.current + 1;
+    const targetBeatIdx = beatIdxRef.current + 1;
     const area = areaForBeat(targetBeatIdx, {
       durationMin: duration,
       experience,
@@ -1898,7 +1892,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     if (willRetry) {
       directive = `${firstName} struggled with that question${saysDontKnow ? " (they said they don't know)" : ` (only ${wordCount} words)`}. Give them ONE more chance on the SAME area, but use a genuinely different question and simpler wording. Do not repeat the earlier wording. Keep it warm and encouraging — this is still about "${area.label}".`;
     } else if (isWeakAnswer) {
-      directive = `${firstName} could not answer that even after a second attempt — do NOT dwell on it or ask it again. Acknowledge briefly and kindly (something like "No problem, let's move on."), then ask a fresh question on a NEW area. New area — ${area.label}. Focus on: ${areaFocus}.`;
+      directive = `${firstName} could not answer that clearly — do NOT dwell on it or ask it again. Acknowledge briefly and kindly (something like "No problem, let's move on."), then ask a fresh question on a NEW area. New area — ${area.label}. Focus on: ${areaFocus}.`;
     } else if (area.kind === "warmup") {
       directive = `Keep the conversation warm and focused on the role. Briefly react to one real detail in ${firstName}'s answer, then ask one fresh question about: ${areaFocus}. Make the bridge sound natural, not like a section change.`;
     } else {
@@ -1927,7 +1921,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     );
 
     setCoachThinking(true);
-    setStreamingReplyPreview("");
     const historyForApi = questionsRef.current.flatMap((q, idx) => {
       const items: Array<{ role: "interviewer" | "candidate"; text: string }> = [
         { role: "interviewer", text: q.question },
@@ -1962,7 +1955,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             variationSeed: questionVariationRef.current,
             isOpening: false,
           },
-          (partial) => setStreamingReplyPreview(partial),
+          () => {},
           7_800,
         ),
         streamDeadlinePromise.then(() => ({ text: "", source: "timeout" })),
@@ -1992,7 +1985,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       );
       response = `Next: ${v2Entry.question}`;
     }
-    setStreamingReplyPreview("");
 
      // Keep a tiny human pause without adding the old multi-second delay. The
      // hard stream deadline plus this pause lets the next question start quickly.
@@ -2647,32 +2639,6 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
     };
   }, [phase]);
 
-  const scrollConversationToBottom = useCallback((smooth = true) => {
-    const el = conversationScrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-    isNearBottomRef.current = true;
-    setShowJumpToLatest(false);
-  }, []);
-
-  const handleConversationScroll = useCallback(() => {
-    const el = conversationScrollRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom < 72;
-    isNearBottomRef.current = nearBottom;
-    if (nearBottom) setShowJumpToLatest(false);
-  }, []);
-
-  useEffect(() => {
-    if (phase !== "interview") return;
-    if (isNearBottomRef.current) {
-      const frame = requestAnimationFrame(() => scrollConversationToBottom(false));
-      return () => cancelAnimationFrame(frame);
-    }
-    setShowJumpToLatest(true);
-    return undefined;
-  }, [phase, questions, streamingReplyPreview, speech.interimTranscript, answer, scrollConversationToBottom]);
 
   // ── Setup ──────────────────────────────────────────────────────────────────
   if (phase === "setup") {
@@ -3499,66 +3465,10 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
         </div>
       </section>
-      {/* ── Enlarged Scrollable Conversation Window (dominant viewport area) ── */}
-      <div className="relative flex-1 min-h-0 flex flex-col">
-        <div
-          ref={conversationScrollRef}
-          data-testid="interview-conversation-window"
-          onScroll={handleConversationScroll}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 sm:px-6 py-2.5"
-        >
-          <div className="max-w-4xl mx-auto w-full space-y-3 pb-4">
-            {autoEndMessage && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-center text-base font-semibold text-amber-900 shadow-xs">
-                {autoEndMessage}
-              </div>
-            )}
-
-            {questions.slice(0, currentIdx + 1).map((q, idx) => (
-              <div key={idx} className="space-y-1.5">
-                {idx !== currentIdx && <p className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">{q.question}</p>}
-                {q.answer && <p className="ml-auto max-w-[90%] rounded-xl bg-slate-800 px-3 py-2 text-sm text-white">{q.answer}</p>}
-              </div>
-            ))}
-            {/* Live Interim Voice Answer */}
-            {isRecording && speech.interimTranscript && (
-              <div className="flex justify-end">
-                <div className="max-w-[90%] sm:max-w-[80%] rounded-2xl bg-emerald-700 px-4 py-3 text-base leading-relaxed text-white shadow-2xs">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-100 mb-0.5">
-                    Listening…
-                  </span>
-                  <span className="italic">{speech.interimTranscript}</span>
-                </div>
-              </div>
-            )}
-
-            {/* Live Streaming Next Question */}
-            {(isStreaming || coachThinking) && !synth.isSpeaking && (
-              <div className="flex justify-start">
-                <div className="w-full sm:max-w-[88%] rounded-2xl border border-orange-200 bg-orange-50/50 px-4 py-3 text-base leading-relaxed text-slate-900">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-orange-700 mb-1">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>{displayCoachName} is replying…</span>
-                  </div>
-                  {streamingReplyPreview && <p>{streamingReplyPreview}</p>}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Floating "Jump to latest" button when user scrolls up */}
-        {showJumpToLatest && (
-          <button
-            type="button"
-            data-testid="interview-jump-latest"
-            onClick={() => scrollConversationToBottom(true)}
-            className="absolute bottom-3 right-3 sm:right-6 z-20 inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-lg hover:bg-slate-800 active:scale-95"
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-            <span>Jump to latest</span>
-          </button>
-        )}
+      {/* No chat history in live interview. Answers remain in the input and internal assessment record. */}
+      <div className="flex-1 min-h-0 overflow-y-auto bg-white px-3" aria-live="polite">
+        {autoEndMessage && <p className="mx-auto max-w-4xl py-2 text-sm font-semibold text-slate-700">{autoEndMessage}</p>}
+        {(isStreaming || coachThinking) && !synth.isSpeaking && <p className="mx-auto max-w-4xl py-2 text-xs text-slate-500">{displayCoachName} is preparing the next question…</p>}
       </div>
 
       {/* ── Pinned Bottom Mic + Input & Action Bar (never scrolls away) ────── */}
@@ -3566,61 +3476,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         data-testid="interview-bottom-bar"
         className="shrink-0 sticky bottom-0 z-20 bg-white border-t border-slate-200 px-2.5 sm:px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
       >
-        {/* Collapsible Micro-feedback strip */}
-        {(feedbackLoading || microFeedback) && (
-          <div className="mx-auto max-w-4xl rounded-xl border border-slate-200 bg-slate-50">
-            <button
-              type="button"
-              onClick={() => setStrengthOpen((v) => !v)}
-              className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left"
-              aria-expanded={strengthOpen}
-            >
-              <span className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Check:</span>
-                {feedbackLoading && !microFeedback ? (
-                  <span className="text-[10px] text-slate-400 animate-pulse font-semibold">Scoring…</span>
-                ) : microFeedback ? (
-                  <>
-                    <MicroScore label="Rel" value={microFeedback.relevance} />
-                    <MicroScore label="Acc" value={microFeedback.accuracy} />
-                    <MicroScore label="Clr" value={microFeedback.clarity} />
-                    <MicroScore label="Conf" value={microFeedback.confidence} />
-                  </>
-                ) : null}
-              </span>
-              <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${strengthOpen ? "rotate-180" : ""}`} />
-            </button>
-            {strengthOpen && microFeedback && (
-              <div className="max-h-[12dvh] overflow-y-auto space-y-2 border-t border-slate-200 px-3 py-2 text-left">
-                {microFeedback.mistakes && microFeedback.mistakes.length > 0 && (
-                  <div className="rounded-lg border border-red-200 bg-red-50/80 px-2.5 py-1.5">
-                    <p className="text-[10px] font-extrabold uppercase text-red-800">Specific Mistakes</p>
-                    <ul className="mt-1 list-disc pl-4 text-xs text-red-950 space-y-0.5">
-                      {microFeedback.mistakes.map((m, mi) => <li key={mi}>{m}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {microFeedback.hindiExplanation && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-950">
-                    {microFeedback.hindiExplanation}
-                  </div>
-                )}
-                {(microFeedback.improvedAnswer || microFeedback.stronger) && (
-                  <div className="rounded-lg border border-green-200 bg-green-50 px-2.5 py-1.5">
-                    <p className="text-[10px] font-extrabold uppercase text-green-800">Improved Sample Answer</p>
-                    <p className="mt-0.5 text-xs font-semibold text-green-950">{microFeedback.improvedAnswer || microFeedback.stronger}</p>
-                  </div>
-                )}
-                {(microFeedback.practicalTip || microFeedback.tip) && (
-                  <p className="text-xs text-slate-700 font-medium">
-                    <strong>Tip:</strong> {microFeedback.practicalTip || microFeedback.tip}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
+        {/* Assessment feedback is reserved for the final report. */}
         {/* Primary Thumb-Friendly Mic (56x56px) + Input + Send + End */}
         <div className="mx-auto max-w-4xl flex items-end gap-2">
           <button

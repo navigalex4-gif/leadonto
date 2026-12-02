@@ -2681,11 +2681,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             ? "off"
                             : livePaused
                               ? "paused"
-                              : convFlowState === "ai-thinking"
-                                ? "thinking"
-                                : convFlowState === "ai-speaking"
-                                  ? "speaking"
-                                  : "listening"
+                              : synth.isSpeaking
+                                ? "speaking"
+                                : speech.isListening
+                                  ? "listening"
+                                  : convFlowState === "ai-thinking"
+                                    ? "thinking"
+                                    : convFlowState === "ai-speaking"
+                                      ? "speaking"
+                                      : "listening"
                         }
                         audioLevel={speech.audioLevel}
                         nativeLanguage={uiLang}

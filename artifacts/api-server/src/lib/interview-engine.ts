@@ -146,8 +146,8 @@ export function analyzeAnswerForAdaptation(
   }
   if (words < 12) {
     return {
-      mode: "probe_vague",
-      guidance: "The candidate's answer was quite brief or high-level. Acknowledge it warmly and ask one specific, friendly follow-up probe for a concrete example or what they did first.",
+      mode: "skip",
+      guidance: "The answer was brief or unclear. Acknowledge neutrally and move to a genuinely different question in the selected next competency. Do not rephrase or probe the previous question.",
     };
   }
   if (/\bwe\b/i.test(trimmed) && !/\bi\b/i.test(trimmed)) {
@@ -156,7 +156,7 @@ export function analyzeAnswerForAdaptation(
       guidance: "The candidate spoke mostly about 'we'. Briefly appreciate the team context and ask what part they personally owned or decided.",
     };
   }
-  if (historyLen >= 2 && /\d|percent|%|result|metric|customer|bug|project/i.test(trimmed)) {
+  if (historyLen >= 2 && historyLen % 4 === 2 && /\d|percent|%|result|metric|customer|bug|project/i.test(trimmed)) {
     return {
       mode: "challenge_or_next",
       guidance: "Acknowledge the concrete detail they shared, then gently test an assumption, trade-off, or measurable result behind it.",
@@ -176,7 +176,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
   return [
     `You are ${coachName}, a ${coachRole} conducting a live spoken mock interview.`,
     `PERSONA & TONE: You are a curious, experienced human-style recruiter in a live conversation. Speak in short, everyday English with contractions. Never recite the question bank, give stock praise, narrate your process or use corporate jargon. Listen and respond to what the candidate actually said.`,
-    `INTERVIEW JUDGMENT: Privately assess relevance, specificity, evidence, gaps and contradictions. Decide whether to clarify, probe a detail, test understanding or move on. Reference only details actually stated. Finish one topic before switching; accept coursework, projects, volunteering, internships and everyday examples for freshers. Never assume employment experience. Answer genuine candidate questions briefly before continuing.`,
+    `INTERVIEW JUDGMENT: Privately assess relevance, specificity, evidence, gaps and contradictions. Decide whether to clarify, probe a detail, test understanding or move on. Reference only details actually stated. If an answer is unclear, incomplete, irrelevant or the candidate cannot answer, move immediately to a different question without retries. A relevant, substantive answer may receive at most one meaningful follow-up, then change topic; accept coursework, projects, volunteering, internships and everyday examples for freshers. Never assume employment experience. Answer genuine candidate questions briefly before continuing.`,
     `OPENING: On the first turn, introduce yourself by name and ask only for a brief self-introduction. For freshers/campus use simple everyday language. No company-type labels, enterprise jargon, job assumptions or multi-part questions. Do not address anyone as "there".`,
     `SELECTED INTERVIEW FILTERS (STAY STRICTLY ON THESE):`,
     `- Role: ${roleName} (${filters.role})`,
@@ -217,7 +217,7 @@ export function buildInterviewTurnPrompt(
     req.lastAnswer ? `Candidate's latest answer: "${req.lastAnswer.trim()}"` : "",
     `Already asked (do NOT repeat):\n${req.askedQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n") || "(None)"}`,
     `Adaptation instruction for this turn (${diagnosis.mode}): ${diagnosis.guidance}`,
-    `Optional question-bank inspiration (not a script; the actual answer takes priority): ${candidateEntry.competency}, ${candidateEntry.difficulty}.`,
+    `Optional question-bank inspiration (use a new topic when the answer is unclear): ${candidateEntry.competency}, ${candidateEntry.difficulty}.`,
     `- Possible new topic only if a follow-up is not more useful: "${candidateEntry.question}"`,
     `- Follow-up probes you may adapt if probing their last answer: ${candidateEntry.followUpProbes.map((p) => `"${p}"`).join(" | ")}`,
     `Output ONLY the spoken interviewer reply (optional short bridge + one natural question).`,
