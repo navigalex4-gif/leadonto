@@ -51,24 +51,7 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* Reserve the right-hand waveform column even when localized status text is long. */
-.guru-voice-meter-row { grid-template-columns: auto minmax(0, 1fr) 45px auto; }
-.guru-voice-meter-panel { box-sizing: border-box; max-width: 100%; }
-.guru-voice-meter-row > div { min-width: 0; }
-.guru-voice-meter-row p { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.guru-workspace-content { overflow-x: hidden; }
-.guru-workspace-content > .grid { grid-template-columns: minmax(0,1fr); min-width: 0; }
-@media (min-width: 1024px) {
-  .guru-workspace-content > .grid { grid-template-columns: 248px minmax(0,1fr); }
-}
-.guru-call-controls, .guru-call-controls[data-live="true"] > div { min-width: 0; max-width: 100%; }
-.guru-call-controls[data-live="true"] > div > div:first-child { min-width: 0; max-width: 100%; }
-@media (max-width: 639px) {
-  .guru-call-controls[data-live="true"] > div > div:last-child,
-  .guru-call-controls[data-live="true"] > div > div:last-child > div { flex-wrap: wrap; min-width: 0; }
-  .guru-call-controls[data-live="true"] > div > div:last-child > div:last-child { flex: 1 1 auto; justify-content: flex-end; }
-  .guru-voice-meter-row { gap: .25rem; }
-}
+
 
 
 
@@ -502,4 +485,23 @@
 [data-testid="interview-shell"] .interview-portrait img { filter: brightness(1.035); }
 @media (max-height: 600px) {
   [data-testid="interview-active-question"] { max-height: 39dvh; }
+}
+
+/* Reserve the right-hand waveform column even when localized status text is long. */
+.guru-voice-meter-row { grid-template-columns: auto minmax(0, 1fr) 45px auto; }
+.guru-voice-meter-panel { box-sizing: border-box; max-width: 100%; }
+.guru-voice-meter-row > div { min-width: 0; }
+.guru-voice-meter-row p { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guru-workspace-content { overflow-x: hidden; }
+.guru-workspace-content > .grid { grid-template-columns: minmax(0,1fr); min-width: 0; }
+@media (min-width: 1024px) {
+  .guru-workspace-content > .grid { grid-template-columns: 248px minmax(0,1fr); }
+}
+.guru-call-controls, .guru-call-controls[data-live="true"] > div { min-width: 0; max-width: 100%; }
+.guru-call-controls[data-live="true"] > div > div:first-child { min-width: 0; max-width: 100%; }
+@media (max-width: 639px) {
+  .guru-call-controls[data-live="true"] > div > div:last-child,
+  .guru-call-controls[data-live="true"] > div > div:last-child > div { flex-wrap: wrap; min-width: 0; }
+  .guru-call-controls[data-live="true"] > div > div:last-child > div:last-child { flex: 1 1 auto; justify-content: flex-end; }
+  .guru-voice-meter-row { gap: .25rem; }
 }
