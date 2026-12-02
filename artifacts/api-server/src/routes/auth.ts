@@ -253,7 +253,7 @@ function setupPassport() {
             })
             .returning();
           await ensureSignupGrant(inserted[0]!.id, email);
-          return done(null, inserted[0]);
+          return done(null, { ...inserted[0], _isNewSignup: true });
         } catch (err) {
           return done(err as Error);
         }
@@ -332,7 +332,7 @@ router.get(
   },
   async (req, res) => {
     if (req.user) {
-      const u = req.user as { id: number; email: string; name?: string };
+      const u = req.user as { id: number; email: string; name?: string; _isNewSignup?: boolean };
       const pendingGuestId = req.session.pendingGuestId;
       const returnTo = req.session.pendingReturnTo;
       // A successful student identity change gets a fresh session. This clears
@@ -349,7 +349,14 @@ router.get(
 
       await saveSession(req);
       void recordLogin(u.id, req);
-      res.redirect(returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/");
+      const safeReturn = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
+      if (u._isNewSignup) {
+        const redirectUrl = new URL(safeReturn, "https://leadonto.local");
+        redirectUrl.searchParams.set("signup", "google");
+        res.redirect(`${redirectUrl.pathname}${redirectUrl.search}${redirectUrl.hash}`);
+      } else {
+        res.redirect(safeReturn);
+      }
       return;
     }
     res.redirect("/");
@@ -445,7 +452,8 @@ router.post("/auth/otp/verify", async (req, res) => {
     clearOtpAttempts(attemptKey);
 
     let user = await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1);
-    if (user.length === 0) {
+    const isNewUser = user.length === 0;
+    if (isNewUser) {
       const inserted = await db.insert(usersTable).values({ email, authProvider: "email" }).returning();
       await ensureSignupGrant(inserted[0]!.id, email);
       user = inserted;
@@ -465,7 +473,7 @@ router.post("/auth/otp/verify", async (req, res) => {
 
     void recordLogin(user[0].id, req);
 
-    res.json({ success: true, user: { id: user[0].id, email: user[0].email, name: user[0].name } });
+    res.json({ success: true, isNewUser, user: { id: user[0].id, email: user[0].email, name: user[0].name } });
   } catch (err) {
     req.log.error({ err }, "OTP verify error");
     res.status(500).json({ error: "Verification failed. Please try again." });

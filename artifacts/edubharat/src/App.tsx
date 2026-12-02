@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Layout } from "@/components/layout";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { reportWebVitals } from "@/lib/web-vitals";
-import { trackFunnel, trackPageView } from "@/lib/analytics";
+import { track, trackFunnel, trackGoogleAdsSignup, trackPageView } from "@/lib/analytics";
 
 const queryClient = new QueryClient();
 
@@ -63,6 +63,17 @@ const BusinessServices = lazy(() => import("@/pages/business-services"));
 function Analytics() {
   const [location] = useLocation();
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("signup") === "google") {
+      params.delete("signup");
+      const qs = params.toString();
+      const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+      window.history.replaceState(null, "", cleanUrl);
+      track("account_created", { auth_method: "google" });
+      trackFunnel("account_created", { method: "google" });
+      trackFunnel("signup_completed", { method: "google" });
+      trackGoogleAdsSignup("google");
+    }
     trackPageView(location);
     if (location === "/") trackFunnel("landing_viewed", { placement: "homepage" });
     if (location === "/pricing") trackFunnel("payment_page_viewed", { placement: "pricing_page" });
