@@ -391,8 +391,9 @@
   display: grid;
   height: 100vh;
   height: var(--guru-visible-height, 100dvh);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
+.guru-persistent-header { min-width: 0; }
 .guru-reply-bar {
   padding-bottom: max(.375rem, env(safe-area-inset-bottom));
 }
@@ -429,7 +430,14 @@
   .guru-reply-tools { grid-column: 1 / -1; }
   .guru-reply-toggle { min-height: 2rem; }
 }
+@media (max-width: 639px) {
+  .guru-session-header { justify-content: flex-start; }
+  .guru-session-header button, .guru-session-header select, .guru-session-header a { min-height: 1.75rem; padding-inline: .375rem; }
+  .guru-session-header svg { width: .875rem; height: .875rem; }
+  .guru-session-header .text-xs { font-size: .7rem; }
+  .guru-persistent-header .leadonto-navbar > div, [data-testid="interview-shell"] .leadonto-navbar > div { height: 2.5rem; }
+  .guru-persistent-header .leadonto-navbar button, [data-testid="interview-shell"] .leadonto-navbar button { min-height: 2rem; min-width: 2rem; }
+}
 @media (max-height: 700px) {
-  .guru-workspace-content > header,
-  .guru-workspace-content main > .sticky { position: static; }
+  .guru-workspace-content main > .guru-call-controls { position: static; }
 }

@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { Link, useLocation } from "wouter";
+import { Navbar } from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1695,7 +1696,22 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       interviewMeterStartedAtRef.current = charge.startedAt ?? Date.now();
     }
     // The opening combines greeting + first question — store as first QA entry
-    const safeOpening = await localizeInterviewQuestion(opening);
+    let openingText = opening;
+    try {
+      const generated = await streamInterviewNextTurn({
+        coachName: displayCoachName, coachRole: coach.role, candidateName: firstName,
+        filters: { role: typeMeta.value, roleLabel: interviewRoleLabel, level: experience,
+          domain: typeMeta.value, companyType, difficulty, round, language: helperLanguage },
+        conversationHistory: [], askedQuestions: [], isOpening: true, variationSeed: sessionVariation,
+      }, () => {}, 4500);
+      const candidate = keepOneSimpleQuestion(generated.text);
+      if (candidate.includes("?") && candidate.toLowerCase().includes(displayCoachName.toLowerCase())
+        && candidate.split(/\s+/).length <= 32
+        && !/structured enterprise|first full-time|freshers?\s*\/\s*campus/i.test(candidate)) {
+        openingText = candidate;
+      }
+    } catch { /* Natural local introduction remains available during provider outages. */ }
+    const safeOpening = await localizeInterviewQuestion(openingText);
     setQuestions([{ question: safeOpening }]);
     setCurrentIdx(0);
     setAnswer("");
@@ -1719,7 +1735,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const pitchVariation = coach.gender === "male" ? 0.88 : 1.08;
     setCoachSpeaking(true);
     setTimeout(() => speakCoach(safeOpening, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation }), 300);
-  }, [typeMeta, experience, duration, coach, stream, resetStream, speakCoach, profile.name, user, authLoading, toast, spokenInterviewRoleLabel]);
+  }, [typeMeta, experience, duration, coach, stream, resetStream, speakCoach, profile.name, user, authLoading, toast, spokenInterviewRoleLabel, displayCoachName, interviewRoleLabel, companyType, difficulty, round, helperLanguage]);
 
   const toggleRecording = useCallback(() => {
     if (autoListenEnabled) {
@@ -1939,9 +1955,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
               language: helperLanguage,
               competency: area.key,
             },
-            conversationHistory: historyForApi,
-            lastAnswer: recordedAnswer,
-            askedQuestions,
+            conversationHistory: historyForApi.slice(-30).map(item => ({ ...item, text: item.text.slice(0, 2000) })),
+            lastAnswer: recordedAnswer.slice(0, 4000),
+            askedQuestions: askedQuestions.slice(-50).map(question => question.slice(0, 500)),
             targetCompetency: area.key,
             variationSeed: questionVariationRef.current,
             isOpening: false,
@@ -2041,7 +2057,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     if (nextQuestion) nextQuestion = nextQuestion.charAt(0).toUpperCase() + nextQuestion.slice(1);
 
     // Safety: never let a parsing failure silently end the interview.
-    if (!nextQuestion || nextQuestion.split(/\s+/).filter(Boolean).length > 24) {
+    if (!nextQuestion || nextQuestion.split(/\s+/).filter(Boolean).length > 38) {
       nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, typeMeta.value, experience, questionVariationRef.current);
     }
 
@@ -2662,6 +2678,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
   if (phase === "setup") {
     return (
       <>
+        <Navbar />
         <InterviewSetupScreen
           user={user}
           profile={profile}
@@ -3194,6 +3211,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
       className={`fixed inset-x-0 top-0 bg-slate-50 text-slate-900 flex flex-col overflow-hidden z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}
       style={{ height: visibleViewportHeight ? `${visibleViewportHeight}px` : "100dvh" }}
     >
+      <Navbar />
       {/* ── Compact Top HUD (minimized vertical footprint on mobile) ──────── */}
       <header className="shrink-0 flex items-center justify-between px-2.5 sm:px-4 py-1 sm:py-2 bg-white border-b border-slate-200 shadow-2xs z-10 gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
@@ -3264,7 +3282,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Compact Interviewer Stage (keeps >=60% viewport for conversation on mobile) ── */}
       <div className="shrink-0 px-2 sm:px-4 pt-1.5 sm:pt-2">
-        <div className="relative mx-auto max-w-4xl h-[76px] sm:h-[148px] rounded-2xl bg-gradient-to-br from-slate-100 via-stone-100 to-amber-50/70 border border-slate-200 shadow-2xs overflow-hidden">
+        <div className="relative mx-auto max-w-4xl h-[76px] sm:h-[148px] rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden">
           {/* Candidate camera — compact PiP */}
           <div
             className={`absolute right-1.5 sm:right-3 bottom-1.5 sm:bottom-2 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-md overflow-hidden transition-[width,height] duration-200 ${
@@ -3309,7 +3327,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer studio card — warm non-white backdrop */}
-          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[86px] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-gradient-to-b from-slate-200/80 via-stone-100 to-amber-50/80 border border-slate-300/70 shadow-inner flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-2.5 sm:p-2 overflow-hidden">
+          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[86px] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-slate-50 flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-2.5 sm:p-2 overflow-hidden">
             <button
               type="button"
               className={`rounded-full transition-all duration-300 shrink-0 appearance-none border-0 bg-transparent p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}

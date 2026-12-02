@@ -1,5 +1,6 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { Link } from "wouter";
+import { Navbar } from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -799,7 +800,6 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       window.history.scrollRestoration = previousRestoration;
     };
   }, [embedded]);
-  const headerRef = useRef<HTMLElement>(null);
   const [replyPanel, setReplyPanel] = useState<"topics" | "suggestions" | null>(null);
   const topicsButton = useRef<HTMLButtonElement>(null);
   const suggestionsButton = useRef<HTMLButtonElement>(null);
@@ -815,16 +815,6 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     resize();
     viewport.addEventListener("resize", resize);
     return () => viewport.removeEventListener("resize", resize);
-  }, [embedded]);
-  const [headerHeight, setHeaderHeight] = useState(64);
-  useEffect(() => {
-    const header = headerRef.current;
-    if (!header) return;
-    const measure = () => setHeaderHeight(Math.ceil(header.getBoundingClientRect().height));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(header);
-    return () => observer.disconnect();
   }, [embedded]);
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
@@ -1060,15 +1050,12 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     if (!el || (!liveChat && !isStreaming && !speech.interimTranscript && !convHistory.some(message => message.role === "user"))) return;
     const frame = requestAnimationFrame(() => {
       const controls = el.closest("main")?.firstElementChild;
-      const header = headerRef.current;
-      const headerOffset = header && getComputedStyle(header).position === "sticky"
-        ? header.getBoundingClientRect().height + 8 : 0;
       const controlHeight = controls && getComputedStyle(controls).position === "sticky"
         ? controls.getBoundingClientRect().height : 0;
       const content = contentRef.current;
       if (!content) return;
       if (liveChat) el.scrollTop = 0;
-      const targetTop = content.getBoundingClientRect().top + headerOffset + controlHeight + 12;
+      const targetTop = content.getBoundingClientRect().top + controlHeight + 8;
       const rect = el.getBoundingClientRect();
       if (rect.top < targetTop - 12 || rect.top > targetTop + 24) {
         content.scrollTo({ top: Math.max(0, content.scrollTop + rect.top - targetTop), behavior: "instant" });
@@ -2510,9 +2497,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
   return (
     <div ref={workspaceRef} className="english-workspace guru-workspace-shell container mx-auto w-full min-w-0 max-w-7xl">
-      <div ref={contentRef} className="guru-workspace-content min-h-0 min-w-0 flex flex-col overflow-y-auto px-2.5 pt-1.5 pb-4 sm:px-4">
+      <div className="guru-persistent-header min-w-0">
+      <Navbar />
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
-      <header ref={headerRef} className={`sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
+      <header className="guru-session-header relative z-20 mx-1.5 my-1 flex flex-wrap items-center justify-between gap-1 rounded-xl border border-slate-200 bg-white px-1.5 py-0.5 sm:mx-4 sm:gap-2 sm:px-3 sm:py-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <GuruHomeButton
             variant="pill"
@@ -2617,6 +2605,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           )}
         </div>
       </header>
+      </div>
+      <div ref={contentRef} className="guru-workspace-content min-h-0 min-w-0 flex flex-col overflow-y-auto px-2.5 pt-1.5 pb-4 sm:px-4">
       {showTutorPicker && (
         <TutorSelector currentId={tutorId} onSelect={handleSelectTutor} onClose={() => setShowTutorPicker(false)} />
       )}
@@ -2685,7 +2675,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm ${liveChat ? "top-0 lg:top-[var(--guru-header-offset)]" : "top-[var(--guru-header-offset)]"}`} style={{ "--guru-header-offset": `${headerHeight + 8}px` } as CSSProperties}>
+                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm top-0 guru-call-controls`}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">

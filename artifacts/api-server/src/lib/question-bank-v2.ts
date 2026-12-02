@@ -629,10 +629,10 @@ export function buildHumanOpeningV2(params: {
   const variants =
     role === "freshers" || level === "Fresher"
       ? [
-          `Hi! I'm ${coachName}. Thanks for joining me today — to get us started, tell me a little about yourself and what kind of role you're excited to step into${companyHint}.`,
-          `Welcome! I'm ${coachName}. Why don't you start by introducing yourself and sharing one project or college experience you're really proud of?`,
-          `Good to meet you! I'm ${coachName}. Walk me through your background briefly, and tell me about a skill you've worked hard to build recently.`,
-          `Great to have you here — I'm ${coachName}. Tell me a bit about yourself and what's drawing you toward ${naturalRole === "entry-level" ? "your first full-time" : naturalRole} work${companyHint}.`,
+          `Hi, I'm ${coachName}. Could you tell me a little about yourself?`,
+          `Hello, I'm ${coachName}. Could you introduce yourself?`,
+          `Nice to meet you. I'm ${coachName}. Tell me a little about yourself.`,
+          `Hi, I'm ${coachName}. How would you introduce yourself?`,
         ]
       : [
           `Hi! I'm ${coachName}. Thanks for making time today — to kick things off, tell me a little about yourself and what draws you to ${naturalRole} roles${companyHint}.`,

@@ -78,7 +78,7 @@ export function InterviewSetupScreen({
       style={{ fontFamily: GURU_FONT }}
     >
       {/* ── HEADER ── */}
-      <header className="sticky top-0 z-30 border-b border-indigo-100 bg-white/95 px-3 sm:px-6 py-2 shadow-sm backdrop-blur-sm">
+      <header className="sticky top-12 md:top-13 z-30 border-b border-indigo-100 bg-white/95 px-3 sm:px-6 py-2 shadow-sm backdrop-blur-sm">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <GuruHomeButton variant="pill" isDirty={false} className="min-h-10 shrink-0" />

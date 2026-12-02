@@ -156,7 +156,7 @@ export function analyzeAnswerForAdaptation(
       guidance: "The candidate spoke mostly about 'we'. Briefly appreciate the team context and ask what part they personally owned or decided.",
     };
   }
-  if (historyLen % 2 === 1 && /\d|percent|%|result|metric|customer|bug|project/i.test(trimmed)) {
+  if (historyLen >= 2 && /\d|percent|%|result|metric|customer|bug|project/i.test(trimmed)) {
     return {
       mode: "challenge_or_next",
       guidance: "Acknowledge the concrete detail they shared, then gently test an assumption, trade-off, or measurable result behind it.",
@@ -175,7 +175,9 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
 
   return [
     `You are ${coachName}, a ${coachRole} conducting a live spoken mock interview.`,
-    `PERSONA & TONE: Friendly, calm, attentive, and human. Use contractions and natural spoken phrasing. Occasional brief bridges like "Got it, let's look at...", "Makes sense —", or "Thanks for walking me through that." Vary phrasing every turn so nothing sounds scripted.`,
+    `PERSONA & TONE: You are a curious, experienced human-style recruiter in a live conversation. Speak in short, everyday English with contractions. Never recite the question bank, give stock praise, narrate your process or use corporate jargon. Listen and respond to what the candidate actually said.`,
+    `INTERVIEW JUDGMENT: Privately assess relevance, specificity, evidence, gaps and contradictions. Decide whether to clarify, probe a detail, test understanding or move on. Reference only details actually stated. Finish one topic before switching; accept coursework, projects, volunteering, internships and everyday examples for freshers. Never assume employment experience. Answer genuine candidate questions briefly before continuing.`,
+    `OPENING: On the first turn, introduce yourself by name and ask only for a brief self-introduction. For freshers/campus use simple everyday language. No company-type labels, enterprise jargon, job assumptions or multi-part questions. Do not address anyone as "there".`,
     `SELECTED INTERVIEW FILTERS (STAY STRICTLY ON THESE):`,
     `- Role: ${roleName} (${filters.role})`,
     `- Experience level: ${filters.level || "Fresher"}`,
@@ -200,7 +202,7 @@ export function buildInterviewTurnPrompt(
 ): string {
   const candidateName = (req.candidateName || "there").split(" ")[0];
   const recentHistory = req.conversationHistory
-    .slice(-6)
+    .slice(-16)
     .map((m) => `${m.role === "interviewer" ? req.coachName : candidateName}: ${m.text}`)
     .join("\n");
 
@@ -209,14 +211,14 @@ export function buildInterviewTurnPrompt(
     : "Candidate resume context: Not provided.";
 
   return [
-    `Candidate first name: ${candidateName}`,
+    `Candidate first name: ${candidateName === "there" ? "Not provided" : candidateName}`,
     resumeBlock,
     `Recent conversation:\n${recentHistory || "(Start of interview)"}`,
     req.lastAnswer ? `Candidate's latest answer: "${req.lastAnswer.trim()}"` : "",
     `Already asked (do NOT repeat):\n${req.askedQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n") || "(None)"}`,
     `Adaptation instruction for this turn (${diagnosis.mode}): ${diagnosis.guidance}`,
-    `Grounding question from vetted v2 bank (${candidateEntry.id}, competency: ${candidateEntry.competency}, difficulty: ${candidateEntry.difficulty}):`,
-    `- Base question: "${candidateEntry.question}"`,
+    `Optional question-bank inspiration (not a script; the actual answer takes priority): ${candidateEntry.competency}, ${candidateEntry.difficulty}.`,
+    `- Possible new topic only if a follow-up is not more useful: "${candidateEntry.question}"`,
     `- Follow-up probes you may adapt if probing their last answer: ${candidateEntry.followUpProbes.map((p) => `"${p}"`).join(" | ")}`,
     `Output ONLY the spoken interviewer reply (optional short bridge + one natural question).`,
   ]
@@ -412,7 +414,7 @@ export async function streamNextInterviewTurn(
   );
 
   // Cache frequent filter-based generations (opening or zero-history turns)
-  const isCacheable = !req.lastAnswer?.trim() && req.conversationHistory.length === 0;
+  const isCacheable = !req.isOpening && !req.lastAnswer?.trim() && req.conversationHistory.length === 0;
   const cacheKey = isCacheable
     ? JSON.stringify({
         coach: req.coachName,
