@@ -36,8 +36,8 @@ export type InterviewTurnResult = {
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;
-const PROVIDER_TIMEOUT_MS = 8_000;
-const MAX_RETRIES = 1;
+const PROVIDER_TIMEOUT_MS = 1_250;
+const MAX_RETRIES = 0;
 
 const responseCache = new Map<string, { value: InterviewTurnResult; expiresAt: number }>();
 
@@ -188,7 +188,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
     `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English question with brief supportive context suited for a ${language} speaker when helpful`}`,
     `HARD RULES (NEVER BREAK):`,
     `1. Ask EXACTLY ONE question per turn. Keep the entire reply to 1–2 short spoken sentences (under 38 words total).`,
-    `2. Plain spoken dialogue ONLY: NO bullet lists, NO numbered lists, NO markdown (**bold**, headings, quotes), NO stage directions.`,
+    `2. Plain spoken dialogue ONLY: NO bullet lists, NO numbered lists, NO markdown, NO stage directions. Never say category, round, experience, competency or filter labels aloud (including Freshers / Campus or translated labels). Use complete, everyday sentences a recruiter would actually speak. For campus candidates, use studies, interests, internships, projects or realistic simple situations, not corporate jargon.`,
     `3. NEVER reveal the ideal answer, scorecard rubric, or expected themes (${candidateEntry.expectedThemes.join(", ")}) to the candidate.`,
     `4. NEVER repeat or closely paraphrase any already-asked question.`,
     `5. Respect the evidence boundary: never assume the candidate worked in a company or industry they didn't mention.`,
@@ -356,7 +356,7 @@ async function runGeminiTurn(
     const stream = await ai.models.generateContentStream({
       model,
       contents,
-      config: { maxOutputTokens: 160, temperature: 0.7, abortSignal: signal },
+      config: { maxOutputTokens: 100, temperature: 0.7, abortSignal: signal, ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
     });
     for await (const chunk of stream) {
       if (signal.aborted) throw new Error("Gemini stream aborted");

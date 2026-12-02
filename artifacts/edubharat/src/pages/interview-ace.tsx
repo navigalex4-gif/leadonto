@@ -98,7 +98,8 @@ function interviewerDisplayName(name: string): string {
 }
 
 function spokenRoleLabel(label: string): string {
-  return (label.split("·")[0] ?? label).replace(/\s+Interview$/i, "").trim() || label;
+  const clean = (label.split("·")[0] ?? label).replace(/\s+Interview$/i, "").trim();
+  return /freshers?|campus|self.intro|communication/i.test(clean) ? "entry-level" : clean || "this job";
 }
 
 type CompetencyRating = { rating: number; comment: string };
@@ -609,6 +610,10 @@ function isRepeatedInterviewQuestion(question: string, askedQuestions: string[])
   });
 }
 
+function hasInterviewLabelLeak(question: string): boolean {
+  return /freshers?\s*[/·]|campus\s*[/·]|कॉलेज फ्रेशर्स|in\s+(?:freshers?|campus|self.intro|communication)\b|structured enterprise|scenario:|competency:/i.test(question);
+}
+
 function isCannedInterviewQuestion(question: string): boolean {
   return /^(?:could|can|would|please)\s+(?:you\s+)?(?:elaborate|tell me more|walk me through)|^can you give me a specific example|^what was the biggest challenge you faced in that situation/i.test(
     normalizeInterviewQuestion(question),
@@ -623,20 +628,28 @@ function nextUnusedInterviewQuestion(
   experience: string,
   variationSeed = "fallback",
 ): string {
-  const blueprint = interviewTurnBlueprint(variationSeed, askedQuestions.length, areaKey);
-  const generatedRecovery = `In ${roleLabel}, imagine ${blueprint.split("; ")[0]!.replace("scenario: ", "")}. What would you do first?`;
-  // Area-specific bank first (shuffled, so repeated fallbacks vary between
-  // sessions and within one), domain questions woven around the actual role,
-  // then the generic bank as a last resort.
-  const candidates = [
-    generatedRecovery,
-    ...shuffled(roleScenarioFallbackQuestions(roleLabel, type, areaKey)),
+  const campus = /freshers?|campus|self.intro|communication|^hr$/i.test(type);
+  const fresherQuestions: Record<string, string[]> = {
+    communication: ["What are you most interested in learning?", "Which subject did you enjoy most at college?", "How would you describe your strengths?"],
+    domainKnowledge: ["Tell me about a subject you know well.", "What skills have you learned that could help you in your first job?"],
+    problemSolving: ["Suppose your assignment is due tomorrow and you are behind schedule. What would you do?", "Tell me about a difficult problem you solved at college."],
+    ownership: ["Tell me about a responsibility you handled on your own.", "How do you make sure you finish your work on time?"],
+    adaptability: ["How do you go about learning something unfamiliar?", "Tell me about a time you had to change your plans."],
+    collaboration: ["Tell me about a group project you worked on.", "What would you do if a teammate disagreed with you?"],
+    itSkills: ["Which computer applications are you comfortable using?", "How have you used Excel or other digital tools in your studies?"],
+  };
+  const cleanRole = spokenRoleLabel(roleLabel);
+  const candidates = campus ? [
+    ...shuffled(fresherQuestions[areaKey] ?? []),
+    ...shuffled(["What are your career plans?", "What have you learned outside your coursework?", "What would you like to improve about yourself?", "How do you prepare for a new responsibility?", "What kind of work interests you?"]),
+  ] : [
+    ...shuffled(roleScenarioFallbackQuestions(cleanRole, type, areaKey)),
     ...shuffled(AREA_FALLBACK_QUESTIONS[areaKey] ?? []),
-    ...(areaKey === "domainKnowledge" ? shuffled(domainFallbackQuestions(roleLabel, type, experience)) : []),
+    ...(areaKey === "domainKnowledge" ? shuffled(domainFallbackQuestions(cleanRole, type, experience)) : []),
     ...shuffled(INTERVIEW_FALLBACK_QUESTIONS),
   ];
   return candidates.find(question =>
-    !isRepeatedInterviewQuestion(question, askedQuestions) && !isCannedInterviewQuestion(question),
+    !hasInterviewLabelLeak(question) && !isRepeatedInterviewQuestion(question, askedQuestions) && !isCannedInterviewQuestion(question),
   ) ?? "What is one new thing you would try next time?";
 }
 
@@ -960,7 +973,7 @@ function InterviewAceContent() {
   const { save } = useHistory();
   const { text: streamText, isStreaming, stream, reset: resetStream } = useGeminiStream();
   const synth = useGoogleTTS();
-  const speech = useSpeechRecognition("English", { realtime: true });
+  const speech = useSpeechRecognition("English", { realtime: true, silenceMs: 650 });
   // Real-time loudness of whatever the coach is currently saying — drives the
   // voice-visualiser bars below with the actual waveform instead of a canned
   // CSS pulse. Closed/zero automatically whenever the coach isn't speaking.
@@ -1019,6 +1032,7 @@ function InterviewAceContent() {
         setCoachSpeaking(false);
       }, {
         ...opts,
+        firstAudioTimeoutMs: 850,
          // Keep interviewer replies brisk and conversational so the candidate
          // gets the next question within the live-turn budget.
          rate: Math.min(
@@ -1807,7 +1821,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
         voiceStyle: coach.voiceStyle,
         pitch: coach.gender === "male" ? 0.88 : 1.08,
       });
-    }, 11_500);
+    }, 3_200);
     clearAutoSubmitTimer();
     setIsRecording(false);
     speech.stop();
@@ -1913,11 +1927,11 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       const words = recordedAnswer.split(/\s+/).filter(Boolean).length;
        const hesitationMs = /\b(um|uh|well|let me think|actually)\b/i.test(recordedAnswer) ? 120 : 0;
         const base = words < 15 ? 300 : words <= 50 ? 410 : 520;
-        return Math.min(680, Math.max(260, base + hesitationMs));
+        return Math.min(180, Math.max(80, (base + hesitationMs) / 4));
     })();
     const turnStartedAt = performance.now();
-      const minWaitPromise = new Promise<void>((resolve) => setTimeout(resolve, 180));
-        const STREAM_DEADLINE_MS = 10_500;
+      const minWaitPromise = Promise.resolve();
+        const STREAM_DEADLINE_MS = 1_500;
     let streamTimedOut = false;
     const streamDeadlinePromise = new Promise<string>(resolve =>
       setTimeout(() => { streamTimedOut = true; resolve(""); }, STREAM_DEADLINE_MS)
@@ -1942,7 +1956,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             candidateName: firstName,
             filters: {
               role: typeMeta.value,
-              roleLabel: interviewRoleLabel,
+              roleLabel: spokenInterviewRoleLabel,
               level: experience,
               domain: typeMeta.value,
               companyType,
@@ -1959,7 +1973,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             isOpening: false,
           },
           () => {},
-          7_800,
+          1_400,
         ),
         streamDeadlinePromise.then(() => ({ text: "", source: "timeout" })),
       ]);
@@ -2061,7 +2075,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       return;
     }
     if (
-      isCannedInterviewQuestion(nextQuestion)
+      hasInterviewLabelLeak(nextQuestion)
+      || isCannedInterviewQuestion(nextQuestion)
       || isRepeatedInterviewQuestion(nextQuestion, askedQuestions)
     ) {
       nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, typeMeta.value, experience, questionVariationRef.current);
@@ -2075,7 +2090,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     turnRecoveryTimerRef.current = null;
     setCoachThinking(false);
 
-    nextQuestion = await localizeInterviewQuestion(nextQuestion);
+    // Translation is optional and must not hold up the spoken turn.
+    nextQuestion = await Promise.race([localizeInterviewQuestion(nextQuestion), new Promise<string>(resolve => setTimeout(() => resolve(nextQuestion!), 150))]);
     if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
     // Commit the beat advance + retry counter now that we have a valid question.
     beatIdxRef.current = targetBeatIdx;
@@ -2217,7 +2233,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // A completed server transcript can arrive just before the candidate adds a
     // final thought. Leave a real conversational pause so fragmented answers
     // are not submitted as separate one-line turns.
-    const silenceMs = 1_600;
+    const silenceMs = 300;
     speech.blockFor(0);
     setIsRecording(true);
     // No-reply watchdog is managed by the dedicated 33 s effect below.
@@ -2268,7 +2284,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
         autoSubmitRef.current = null;
         const latest = answerRef.current.trim();
         if (latest) void submitCurrentAnswerRef.current(latest);
-      }, 1600);
+      }, 300);
     }
   }, [speech.interimTranscript, isRecording, coachSpeaking, coachThinking]);
 

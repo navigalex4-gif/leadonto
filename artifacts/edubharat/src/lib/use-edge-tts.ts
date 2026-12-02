@@ -26,6 +26,8 @@ export type GoogleSpeakOptions = {
   voiceStyle?: string;
   /** Sustained delivery direction sent separately as Gemini speech_metadata.style. */
   speechStyle?: string;
+  /** Fast live interview turns use local speech if the network misses this budget. */
+  firstAudioTimeoutMs?: number;
   /**
    * Native/helper language name (e.g. "Malayalam"). When supplied, the API
    * server splits a mixed reply into native-script and English runs and voices
@@ -579,7 +581,7 @@ function playChunkChain(
       console.error("[TTS] TTS request timed out after 15 seconds");
       ctrl.abort();
     }
-  }, 15_000);
+  }, options.firstAudioTimeoutMs ?? 15_000);
   const next = () => playChunkChain(chunks, index + 1, myGen, gender, options, onAllDone);
   const useFallbackThenNext = () => {
     if (myGen !== _speakGen) return;
@@ -587,7 +589,7 @@ function playChunkChain(
     next();
   };
   const retry = () => {
-    if (attempt >= 1) return false;
+    if (options.firstAudioTimeoutMs || attempt >= 1) return false;
     setTimeout(
       () => playChunkChain(chunks, index, myGen, gender, options, onAllDone, attempt + 1),
       40,
