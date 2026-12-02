@@ -594,14 +594,14 @@ ${paragraphs}
       </div>
 
       {/* Upload zone */}
-       <Card id="resume-upload" className="border-2 border-dashed border-border hover:border-primary/50 transition-colors">
+       <Card id="resume-upload" className="scroll-mt-20 border-2 border-dashed border-border hover:border-primary/50 transition-colors">
         <CardContent className="p-6">
           <label className="flex flex-col items-center justify-center cursor-pointer gap-3">
             <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center">
               {isUploading ? <Loader2 className="w-6 h-6 text-primary animate-spin" /> : <Upload className="w-6 h-6 text-primary" />}
             </div>
             <div className="text-center">
-              <p className="font-semibold text-secondary">{isUploading ? "Uploading…" : "Click or drop your resume here"}</p>
+              <p className="font-semibold text-secondary">{isUploading ? "Uploading…" : "Choose your resume file"}</p>
               <p className="text-xs text-muted-foreground mt-1">PDF or DOCX, up to 5 MB</p>
             </div>
             <input
@@ -620,7 +620,7 @@ ${paragraphs}
         {fileName && (
           <div className="flex items-center gap-2 p-3 bg-muted/50 rounded-xl text-sm">
             <FileText className="w-4 h-4 text-primary" />
-            <span className="font-medium text-secondary">{fileName}</span>
+            <span className="min-w-0 break-all font-medium text-secondary">{fileName}</span>
             {hasResume && <CheckCircle2 className="w-4 h-4 text-green-600 ml-auto" />}
           </div>
         )}

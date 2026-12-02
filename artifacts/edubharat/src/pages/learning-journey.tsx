@@ -664,7 +664,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
 
         {/* ── Stats row ── */}
         {summary && (
-          <div className="grid grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {[
               { label: "Day streak",    value: summary.streak, icon: <Flame className="w-4 h-4" />, color: "text-orange-500" },
               { label: "Studied",       value: studied,                                              color: "text-primary"     },

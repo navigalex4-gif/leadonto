@@ -572,7 +572,7 @@ export default function EnglishGuruRedesign({ embeddedSection = false, onTutorCh
       </div>}
 
       {/* Mobile Bottom Navigation Bar with Home Button (5 items, min 44px) */}
-      {!embeddedSection && <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white lg:hidden" style={{ borderColor: C.line }}>
+      {!embeddedSection && <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white pb-[env(safe-area-inset-bottom)] lg:hidden" style={{ borderColor: C.line }}>
         <GuruHomeButton variant="nav-item" className="min-h-[50px]" />
         {navItems.map(({ href, label, Icon }, i) => (
           <Link

@@ -81,6 +81,13 @@ const TUTOR_TTS_DELIVERY: Record<string, string> = {
   neha: "Clear, gentle and precise. Keep pronunciation crisp while sounding like a person speaking naturally, not a pronunciation recording.",
   rahul: "Measured, clear and analytical. Use natural emphasis on key words, with no exaggerated pauses or classroom narration.",
 };
+const PRACTICE_STYLES = {
+  conversation: { label: "Conversation", hindi: "बातचीत", direction: "Talk about the detail the learner just shared. Use a natural conversational recast only if it helps understanding. Give the learner space to lead." },
+  coaching: { label: "Guided coaching", hindi: "कोच के साथ अभ्यास", direction: "Work on one useful phrase from the learner’s actual reply. If a change would help, model it briefly and invite a retry. Respond to that retry before moving on." },
+  roleplay: { label: "Role-play", hindi: "रोल-प्ले", direction: "Take the other person's part in a realistic scene for the current topic. React in character to the learner's choice. Step out of character when they ask for help, then resume the scene." },
+} as const;
+type PracticeStyle = keyof typeof PRACTICE_STYLES;
+
 const ENERGETIC_TUTOR_DIRECTION =
   "Sound like a real person having a thoughtful conversation, not a presenter or scripted chatbot. Listen to the exact point the learner made and respond to it directly. Use natural contractions, varied sentence lengths, and plain everyday language. Show warmth through relevant responses, not exaggerated praise or forced excitement. Avoid stock openings, repeated acknowledgements, corporate jargon, and unnecessary follow-up questions.";
 
@@ -899,6 +906,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const tutor = getTutorById(tutorId) ?? TUTORS[0]!;
 
   const [convHistory, setConvHistory] = useState<{ role: "user" | "ai"; text: string }[]>([]);
+  const [practiceStyle, setPracticeStyle] = useState<PracticeStyle>("conversation");
   const [convInput, setConvInput] = useState("");
   const [liveChat, setLiveChat] = useState(false);
   const [showCreditGate, setShowCreditGate] = useState(false);
@@ -1721,13 +1729,9 @@ When using Hindi or another gendered Indian-language phrase, keep the teacher's 
 
 Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
-- End every reply with exactly ONE clear, easy follow-up question that a beginner could answer in a few words. Never end with a statement, and never ask two questions in a row.
-- Spoken reply length: exactly 1 to 3 short sentences. Never give long speeches or textbook lectures.
-- MISTAKE CORRECTION (Mandatory): If the student makes a mistake in grammar, verb tense, preposition, or word choice:
-  1) Explain the mistake kindly in ${responseHelperLanguage === "English" ? "plain simple English" : `simple conversational ${responseHelperLanguage}`} in ONE short sentence.
-  2) Then show the corrected English sentence clearly (e.g. "Correct sentence: 'I have two brothers.'").
-  3) Then ask the next short question or exercise.
-- If their sentence was correct and natural: warmly acknowledge in 1 brief sentence, then ask the next question.
+- For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
+- Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
+- Preserve the meaning of the learner’s words. Correct at most one point per turn. If the transcript is unclear, clarify what they meant. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
 ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n")}
 - Adapt to the student's level (${level}):
@@ -2052,7 +2056,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   // speechRef/speakRef so the callback isn't re-created on every render.
   // `level` and `uiLang` ARE deps so a filter change is picked up on the very
   // next turn (handleConvPhraseRef is refreshed by the effect below).
-  }, [stream, resetAI, track, isStreaming, profile.name, tutor.teachingStyle, uiLang, level, teacherShort]);
+  }, [stream, resetAI, track, isStreaming, profile.name, tutor.teachingStyle, uiLang, level, teacherShort, practiceStyle, levelCheckQuestionIdx]);
 
   useEffect(() => { handleConvPhraseRef.current = handleConvPhrase; }, [handleConvPhrase]);
 
@@ -2482,6 +2486,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const activeScenarioObj = SCENARIOS.find(s => s.id === activeScenarioId) ?? SCENARIOS[0]!;
   const beginnerScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
 
+  const lastLearnerIndex = convHistory.map(message => message.role).lastIndexOf("user");
+  const lastLearnerTurn = convHistory[lastLearnerIndex];
   const replyBlocked = isStreaming || synth.isSpeaking || livePaused
     || convFlowState === "ai-thinking" || convFlowState === "ai-speaking";
   const replyIdeas: SuggestedReply[] = liveChat || !suggestions.length
@@ -2542,6 +2548,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </Select>
           </div>
 
+          <label className="inline-flex items-center gap-1 rounded-full border bg-white px-2 text-xs font-semibold">
+            <span>{uiLang === "Hindi" ? "अभ्यास" : "Practice"}</span>
+            <select value={practiceStyle} onChange={event => setPracticeStyle(event.target.value as PracticeStyle)}
+              className="min-h-8 max-w-32 bg-transparent sm:min-h-10">
+              {(Object.keys(PRACTICE_STYLES) as PracticeStyle[]).map(key => (
+                <option key={key} value={key}>{uiLang === "Hindi" ? PRACTICE_STYLES[key].hindi : PRACTICE_STYLES[key].label}</option>
+              ))}
+            </select>
+          </label>
           <Select value={level} onValueChange={(v) => {
             if (v === level) return;
             setLevel(v);
@@ -3314,14 +3329,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       </div>
       {showSessionSummary && (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/50 px-4 backdrop-blur-xs" role="dialog" aria-modal="true">
-          <div className="w-full max-w-md rounded-3xl border bg-white p-5 sm:p-6 shadow-2xl">
+          <div className="max-h-[90dvh] overflow-y-auto w-full max-w-md rounded-3xl border bg-white p-5 sm:p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2.5 py-0.5 text-[11px] font-bold text-green-800">
                   <CheckCircle2 className="h-3.5 w-3.5" /> सत्र पूरा हुआ · Session Summary
                 </p>
                 <h2 className="mt-2 text-lg sm:text-xl font-display font-extrabold text-slate-900">
-                  बहुत बढ़िया अभ्यास! · Great practice today!
+                  {uiLang === "Hindi" ? "आज का अभ्यास" : "Your practice session"}
                 </h2>
               </div>
               <button type="button" onClick={() => setShowSessionSummary(false)} className="rounded-full p-1 text-slate-400 hover:bg-slate-100" aria-label="Close">
@@ -3334,19 +3349,32 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                 <p className="text-lg font-extrabold text-orange-700">
                   {Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60000))} min
                 </p>
-                <p className="text-[11px] font-semibold text-slate-600">आज बोला · Spoken</p>
+                <p className="text-[11px] font-semibold text-slate-600">अभ्यास · Session</p>
               </div>
               <div className="rounded-xl bg-blue-50 border border-blue-200 p-2.5">
                 <p className="text-lg font-extrabold text-blue-700">
                   {convHistory.filter((m) => m.role === "user").length}
                 </p>
-                <p className="text-[11px] font-semibold text-slate-600">वाक्य · Sentences</p>
+                <p className="text-[11px] font-semibold text-slate-600">जवाब · Replies</p>
               </div>
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
-                <p className="text-lg font-extrabold text-amber-700">{streak || 1}</p>
+                <p className="text-lg font-extrabold text-amber-700">{streak || 0}</p>
                 <p className="text-[11px] font-semibold text-slate-600">दिन · Streak</p>
               </div>
             </div>
+
+            {lastLearnerTurn && (
+              <section className="mt-4 space-y-2 rounded-xl border p-3 text-sm">
+                <h3 className="font-bold">{uiLang === "Hindi" ? "आपका आखिरी जवाब" : "Your last reply"}</h3>
+                <blockquote className="break-words">{lastLearnerTurn.text}</blockquote>
+                {coachNotes[lastLearnerIndex] && <p>{coachNotes[lastLearnerIndex]?.better}</p>}
+                <Button size="sm" variant="outline" onClick={() => {
+                  setShowSessionSummary(false);
+                  setConvInput(lastLearnerTurn.text);
+                  requestAnimationFrame(() => convInputRef.current?.focus());
+                }}>{uiLang === "Hindi" ? "फिर से कोशिश करें" : "Revise my reply"}</Button>
+              </section>
+            )}
 
             <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-extrabold text-slate-800">अगला कदम चुनें · Next Recommended Step:</p>

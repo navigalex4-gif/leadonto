@@ -2999,7 +2999,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 min-h-10 shrink-0"
             aria-label="Choose helper language"
           >
-            🌐 <span className="hidden sm:inline">{helperLanguage}</span>
+            <span aria-hidden="true">🌐</span> <span className="max-w-16 truncate sm:max-w-none">{helperLanguage}</span>
           </button>
           <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-900 border border-orange-200 shrink-0">
             ब्लॉक {Math.min(5, Math.floor(elapsedSeconds / interviewBlockSeconds(duration)) + 1)} / 5
@@ -3046,7 +3046,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Main stage + current question ── */}
       <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-2.5 sm:px-4 pt-2 sm:pt-3 gap-2">
-        <div className="relative shrink-0 sm:flex-1 h-[156px] sm:min-h-[190px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+        <div className="relative shrink-0 sm:flex-1 h-[clamp(92px,21dvh,156px)] sm:min-h-[190px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
 
            {/* Candidate camera — tidy bottom-right picture-in-picture */}
            <div className={`absolute right-2 sm:right-3 bottom-2 sm:bottom-3 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-lg overflow-hidden transition-[width,height] duration-200 ${

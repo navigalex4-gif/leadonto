@@ -1278,7 +1278,7 @@ function RozgarSamacharContent() {
             </Button>
           </div>
         </div>
-        <MobilePrimaryCTA label="Browse Jobs Now" onClick={() => document.querySelector<HTMLElement>(".rozgar-theme .grid.flex-1")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+        <MobilePrimaryCTA label="Browse Jobs Now" onClick={() => document.querySelector<HTMLElement>("#rozgar-results")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
 
         {/* ── Responsive filter grid (2-col on mobile without horizontal scroll -> inline wrap on tablet/desktop) ── */}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 rounded-2xl border bg-white/95 p-2.5 sm:px-3 sm:py-2 shadow-2xs">
@@ -1314,7 +1314,7 @@ function RozgarSamacharContent() {
 
         <div className="grid flex-1 min-h-0 gap-4 lg:grid-cols-[210px_1fr]">
           {/* ── Left rail ── */}
-          <aside className="flex min-h-0 flex-col gap-4">
+          <aside className={`flex min-h-0 flex-col gap-4 lg:order-first ${showProfile ? "order-first" : "order-last"}`}>
             {showProfile ? (
               <Card className="border-primary/20 bg-primary/3 shadow-sm rounded-2xl">
                 <CardHeader className="pb-3">
@@ -1452,7 +1452,7 @@ function RozgarSamacharContent() {
           </aside>
 
           {/* ── Right feed ── */}
-          <section className="flex min-h-0 flex-col rounded-2xl border shadow-sm overflow-hidden bg-card">
+          <section id="rozgar-results" className="scroll-mt-20 flex min-w-0 min-h-0 flex-col rounded-2xl border shadow-sm overflow-hidden bg-card">
             {/* Tab bar (clean 3-col fit on mobile -> flex on tablet/desktop, zero overflow) */}
             <div className="grid grid-cols-3 sm:flex sm:items-center gap-1 px-2 sm:px-4 pt-2 sm:pt-3 border-b bg-slate-50/40">
               {[

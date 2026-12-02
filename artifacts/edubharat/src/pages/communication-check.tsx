@@ -681,8 +681,8 @@ Never repeat or paraphrase an earlier question. Return one or two short spoken s
             <h1 className="mt-2 text-3xl font-display font-extrabold">{feedback.headline}</h1>
             <p className="mt-2 max-w-xl text-slate-300">{feedback.summary}</p>
           </div>
-          <CardContent className="space-y-6 p-6 sm:p-8">
-            <div className="flex items-center justify-between gap-3">
+          <CardContent className="space-y-6 p-4 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold text-secondary">Your scorecard</h2>
                  <p className="text-xs text-muted-foreground">Each score is out of 100</p>

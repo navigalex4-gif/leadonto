@@ -375,3 +375,13 @@
   transform-origin: 50% 82%;
   animation: avatarSpeaking 1.65s ease-in-out infinite;
 }
+
+/* Keep mobile text entry readable without zooming the active conversation. */
+@media (max-width: 639px) {
+  #root input:not([type]), #root input:is([type="text"], [type="email"], [type="search"], [type="tel"], [type="password"], [type="number"], [type="url"]), #root textarea {
+    font-size: max(16px, 1rem);
+  }
+  .leadonto-main, .leadonto-main main, .leadonto-main section {
+    min-width: 0;
+  }
+}
