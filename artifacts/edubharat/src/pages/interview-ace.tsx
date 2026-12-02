@@ -1007,13 +1007,13 @@ function InterviewAceContent() {
           // 2.5s after TTS ends. This is the same release contract as Live
           // Conversation and avoids mobile "ting/tong" recognition artefacts
           // being captured as the next candidate turn.
-          speech.suppressUntil(Date.now() + 2500);
+          speech.suppressUntil(Date.now() + 350);
          speech.blockFor(0); // reopen the mic immediately after interviewer audio ends
         setCoachSpeaking(false);
       }, safetyMs);
       void synth.speak(ttsText, getSavedLanguageSettings().questionLang === "english" ? "English" : getSavedLanguageSettings().helpLang, () => {
         if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
-          speech.suppressUntil(Date.now() + 2500);
+          speech.suppressUntil(Date.now() + 350);
          speech.blockFor(0);
          resumeInterviewListeningRef.current?.();
         setCoachSpeaking(false);
@@ -1706,6 +1706,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       }
     } catch { /* Natural local introduction remains available during provider outages. */ }
     const safeOpening = await localizeInterviewQuestion(openingText);
+    turnInFlightRef.current = false;
+    answerRef.current = "";
+    resumeInterviewListeningRef.current = null;
     setQuestions([{ question: safeOpening }]);
     setCurrentIdx(0);
     setAnswer("");
@@ -1829,7 +1832,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     rewardCompletedAnswer(currentIdx);
     // Fire-and-forget: the feedback card appears whenever it's ready and never
     // delays the interviewer's next question.
-    void buildMicroFeedback(currentIdx, recordedAnswer);
+    // Final report performs assessment; do not run a competing AI stream during live turns.
 
     const firstName = (profile.name || "there").split(" ")[0];
 
@@ -2103,9 +2106,10 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   useEffect(() => { submitCurrentAnswerRef.current = submitCurrentAnswer; }, [submitCurrentAnswer]);
 
   const submitAnswer = useCallback(() => {
-    if (!answer.trim() || turnInFlightRef.current) return;
-    void submitCurrentAnswer(answer.trim());
-  }, [answer, submitCurrentAnswer]);
+    const spoken = answerRef.current.trim() || answer.trim() || speech.interimTranscript.trim();
+    if (!spoken || turnInFlightRef.current) return;
+    void submitCurrentAnswer(spoken);
+  }, [answer, speech.interimTranscript, submitCurrentAnswer]);
 
   const nextQuestion = useCallback(() => {
     const nextIdx = currentIdx + 1;
@@ -2203,7 +2207,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   useEffect(() => {
     // coachSpeaking guard: don't start mic while the AI coach is speaking — prevents
     // the mic from activating between when the stream ends and when TTS actually starts.
-    if (phase !== "interview" || !autoListenEnabled || !speech.isSupported || !currentQ || isStreaming || synth.isSpeaking || isRecording || coachSpeaking) return;
+    if (phase !== "interview" || !autoListenEnabled || !speech.isSupported || !currentQ || isStreaming || synth.isSpeaking || isRecording || coachSpeaking || coachThinking || endingRef.current) return;
     // Silence window before auto-submit: under 1 s. Once the candidate starts
     // talking, this gives room for a natural mid-answer pause without cutting
     // off a sentence.
@@ -2214,16 +2218,16 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // final thought. Leave a real conversational pause so fragmented answers
     // are not submitted as separate one-line turns.
     const silenceMs = 1_600;
+    speech.blockFor(0);
     setIsRecording(true);
     // No-reply watchdog is managed by the dedicated 33 s effect below.
     const handleCandidatePhrase = (text: string) => {
       const chunk = text.trim();
       if (!chunk) return;
-      setAnswer(prev => {
-        const next = `${prev ? `${prev} ` : ""}${chunk}`.trim();
-        answerRef.current = next;
-        return next;
-      });
+      if (endingRef.current || turnInFlightRef.current || phaseRef.current !== "interview") return;
+      const next = `${answerRef.current ? `${answerRef.current} ` : ""}${chunk}`.trim();
+      answerRef.current = next;
+      setAnswer(next);
       clearAutoSubmitTimer();
       // 750 ms of quiet → auto-submit. The Submit button stays enabled as a manual
       // override.
@@ -2233,13 +2237,16 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       // it a new reference every second → effect re-runs every second → cleanup
       // fires clearAutoSubmitTimer() before it elapses → answer never submitted.
       autoSubmitRef.current = setTimeout(() => {
+        autoSubmitRef.current = null;
         const latest = answerRef.current.trim();
         if (latest) void submitCurrentAnswerRef.current(latest);
       }, silenceMs);
     };
     resumeInterviewListeningRef.current = () => {
       if (phaseRef.current !== "interview" || !autoListenEnabled || endingRef.current) return;
+      turnInFlightRef.current = false;
       setIsRecording(true);
+      speech.blockFor(0);
       speech.startContinuous(handleCandidatePhrase);
     };
     speech.startContinuous(handleCandidatePhrase);
@@ -2252,8 +2259,18 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   // browser emits a final chunk. Cancel a pending submit immediately so a
   // long answer cannot be cut off mid-sentence.
   useEffect(() => {
-    if (speech.interimTranscript.trim() && isRecording) clearAutoSubmitTimer();
-  }, [speech.interimTranscript, isRecording, clearAutoSubmitTimer]);
+    if (!isRecording || coachSpeaking || coachThinking || endingRef.current) return;
+    if (speech.interimTranscript.trim()) {
+      if (autoSubmitRef.current) clearTimeout(autoSubmitRef.current);
+      autoSubmitRef.current = null;
+    } else if (answerRef.current.trim() && !autoSubmitRef.current && !turnInFlightRef.current) {
+      autoSubmitRef.current = setTimeout(() => {
+        autoSubmitRef.current = null;
+        const latest = answerRef.current.trim();
+        if (latest) void submitCurrentAnswerRef.current(latest);
+      }, 1600);
+    }
+  }, [speech.interimTranscript, isRecording, coachSpeaking, coachThinking]);
 
   // Auto-end interview with an ending message after 33 s if there is no reply from the user.
   useEffect(() => {
@@ -2293,7 +2310,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const id = setInterval(() => {
       if (
         isRecording &&
-        speech.status === "idle" &&
+        (speech.status === "idle" || speech.status === "error") &&
         !coachSpeaking &&
         !synth.isSpeaking &&
         !isStreaming
@@ -3487,8 +3504,11 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 interruptCoach();
               } else if (isRecording && speech.status !== "processing") {
                 speech.finishCurrentSpeech();
-              } else {
-                toggleRecording();
+              } else if (micVisualState !== "processing") {
+                // A tap on an idle microphone always STARTS listening, never disables auto-mic.
+                speech.blockFor(0);
+                setAutoListenEnabled(true);
+                setIsRecording(false);
               }
             }}
             disabled={!speech.isSupported && micVisualState !== "speaking"}
@@ -3545,7 +3565,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             type="button"
             size="sm"
             className="h-12 min-w-[48px] px-3 sm:px-4 font-bold bg-[#EA580C] hover:bg-[#C2410C] text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:opacity-100 shrink-0 rounded-xl"
-            disabled={!answer.trim() || isStreaming || coachSpeaking || coachThinking}
+            disabled={!(answer.trim() || speech.interimTranscript.trim()) || isStreaming || coachSpeaking || coachThinking}
             onClick={submitAnswer}
             aria-label="Submit answer"
           >

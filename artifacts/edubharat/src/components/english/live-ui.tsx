@@ -117,7 +117,7 @@ export function VoiceControlBar({
 
   return (
     <div
-      className={`rounded-xl border px-3 py-2 transition-colors ${
+      className={`guru-voice-meter-panel min-w-0 w-full rounded-xl border px-2 py-1 transition-colors ${
         state === "listening"
           ? "border-green-300 bg-green-50"
           : state === "speaking"
@@ -127,7 +127,7 @@ export function VoiceControlBar({
               : "border-border bg-background"
       }`}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="guru-voice-meter-row grid w-full min-w-0 items-center gap-1.5">
         <button
           type="button"
           data-mic-target="true"
@@ -146,7 +146,7 @@ export function VoiceControlBar({
           {state === "thinking" ? <Loader2 className="h-5 w-5 animate-spin" /> : <MicGlyph />}
         </button>
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 overflow-hidden">
           <p className="truncate text-xs font-extrabold leading-tight text-slate-900">
             {copy.primary}
             {copy.primary !== copy.secondary && (
@@ -159,7 +159,7 @@ export function VoiceControlBar({
         </div>
 
         {showBars && (
-          <div className="flex h-6 min-w-[45px] shrink-0 items-center justify-center gap-0.5" role="meter" aria-label={state === "listening" ? "Microphone sound level" : "Voice activity"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={state === "listening" ? Math.round(Math.min(1, audioLevel) * 100) : 0}>
+          <div className="guru-voice-wave flex h-6 w-[45px] shrink-0 items-center justify-center gap-0.5" role="meter" aria-label={state === "listening" ? "Microphone sound level" : "Voice activity"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={state === "listening" ? Math.round(Math.min(1, audioLevel) * 100) : 0}>
             {bars.map((h, i) => (
               <span
                 key={i}

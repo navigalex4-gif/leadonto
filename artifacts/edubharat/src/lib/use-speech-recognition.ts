@@ -205,6 +205,8 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
   const stopMonitoring = useCallback(() => {
     if (monitorTimerRef.current !== null) clearInterval(monitorTimerRef.current);
     monitorTimerRef.current = null;
+    audioLevelRef.current = 0;
+    setAudioLevel(0);
     cancelRecorder();
   }, [cancelRecorder]);
 
@@ -268,7 +270,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         utteranceIdRef.current += 1;
         setInterimTranscript("");
         stopMonitoring();
-        setStatus("processing");
+        setStatus("listening");
         discardUtteranceRecorder();
         console.info("[voice-latency] final-transcript", {
           elapsedMs: liveSpeechStartedAtRef.current
@@ -278,6 +280,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         socket.close();
         liveSocketRef.current = null;
         onPhraseRef.current?.(message.text);
+        retryCaptureRef.current?.();
       }
     };
     socket.onerror = () => {
@@ -543,7 +546,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         for (const sample of data) sum += sample * sample;
         const rms = Math.sqrt(sum / data.length);
         const normalizedLevel = Math.min(1, rms * 8);
-        if (Math.abs(normalizedLevel - audioLevelRef.current) > 0.025) {
+        if (Math.abs(normalizedLevel - audioLevelRef.current) > 0.005) {
           audioLevelRef.current = normalizedLevel;
           setAudioLevel(normalizedLevel);
         }
