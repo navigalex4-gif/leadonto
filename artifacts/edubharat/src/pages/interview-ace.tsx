@@ -28,7 +28,7 @@ import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { InterviewSetupScreen } from "@/components/interview/interview-setup-screen";
 import { InterviewFeedbackScreen } from "@/components/interview/interview-feedback-screen";
-import { LanguageSheet } from "@/components/shared/language-sheet";
+import { LanguageSheet, getSavedLanguageSettings } from "@/components/shared/language-sheet";
 import {
   Loader2, Mic, MicOff, PlayCircle, ChevronRight, Download, Volume2,
   LogOut, CheckCircle2, ChevronDown, MessageCircle, Pencil, Flame, Brain,
@@ -631,6 +631,22 @@ function nextPracticeActionFor(report: InterviewReport, roleLabel: string): stri
   return actions[lowestKey ?? "communication"] ?? actions.communication!;
 }
 
+function hasAnswerEvidence(answer: string, excerpt: unknown): boolean {
+  if (typeof excerpt !== "string" || !excerpt.trim()) return false;
+  const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+  return normalize(answer).includes(normalize(excerpt));
+}
+
+async function localizeInterviewQuestion(question: string): Promise<string> {
+  const { questionLang, helpLang } = getSavedLanguageSettings();
+  if (questionLang === "english" || helpLang === "English") return question;
+  try {
+    const translated = await requestTranslation(question, helpLang as TranslationLanguage, "translate");
+    if (translated.trim()) return questionLang === "native" ? translated : question + "\n" + translated;
+  } catch { /* Keep the original question available when translation fails. */ }
+  return question;
+}
+
 function parseReportJson(text: string, durationMin: number, candidateAnswers: string[]): InterviewReport | null {
   let cleaned = text.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
   // If the model wrapped the JSON in prose, keep only the outermost {...} block
@@ -904,7 +920,7 @@ function InterviewAceContent() {
          speech.blockFor(0); // reopen the mic immediately after interviewer audio ends
         setCoachSpeaking(false);
       }, safetyMs);
-      void synth.speak(ttsText, "English", () => {
+      void synth.speak(ttsText, getSavedLanguageSettings().questionLang === "english" ? "English" : getSavedLanguageSettings().helpLang, () => {
         if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
           speech.suppressUntil(Date.now() + 2500);
          speech.blockFor(0);
@@ -992,6 +1008,8 @@ function InterviewAceContent() {
 
   const initialType = b2bParams.type || mapPreferredRoleToType(profile.preferredRole);
   const [type, setType] = useState(initialType);
+  const [round, setRound] = useState(["hr", "self_intro", "communication", "freshers"].includes(initialType) ? initialType : "hr");
+  const roundLabel = INTERVIEW_TYPES.find(item => item.value === round)!.label.split("·")[0]!.trim();
   // Fresher is the initial default; preserve the candidate’s chosen experience when changing roles.
   const [experience, setExperience] = useState("Fresher");
   const defaultCoach = recommendedCoachFor(type);
@@ -1149,7 +1167,7 @@ function InterviewAceContent() {
     mapPreferredRoleToType,
   );
   const spokenInterviewRoleLabel = spokenRoleLabel(interviewRoleLabel);
-  const domainExpertise = `${functionalKnowledgeFor(typeMeta.value, interviewRoleLabel)}
+  const domainExpertise = `Interview round: ${roundLabel}. Use this round to choose the competency and the selected role to frame the scenario. For self-introduction focus on presenting relevant experience. For communication assess audience, clarity and listening. For campus interviews accept examples from coursework. Ask one question at a time and probe the candidate’s own example.\n${functionalKnowledgeFor(typeMeta.value, interviewRoleLabel)}
 ${questionFrameworkFor(typeMeta.value, interviewRoleLabel, experience, profile.industryPreference)}`;
   const recommendedCoachId = !b2bParams.coach && !coachHasBeenRematched
     ? defaultCoach.id
@@ -1234,6 +1252,7 @@ Candidate's answer: "${spoken}"
 
 Score accurately for an Indian job candidate. Return STRICT JSON only:
 {
+  "evidence": "verbatim excerpt from this candidate answer",
   "relevance": 1-10,
   "accuracy": 1-10,
   "clarity": 1-10,
@@ -1253,7 +1272,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       const end = cleaned.lastIndexOf("}");
       if (start !== -1 && end > start) {
         const j = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
-        const clamp = (v: unknown) => Math.min(10, Math.max(1, Math.round(Number(v) || 5)));
+        if (!hasAnswerEvidence(spoken, j.evidence) || !["relevance", "accuracy", "clarity", "confidence"].every(key => Number.isInteger(j[key]) && Number(j[key]) >= 1 && Number(j[key]) <= 10)) return;
+        const clamp = (v: unknown) => Number(v);
         const parsedMistakes = Array.isArray(j.mistakes)
           ? j.mistakes.map(String).filter(Boolean)
           : typeof j.mistakes === "string" && j.mistakes.trim()
@@ -1265,7 +1285,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
           relevance: clamp(j.relevance ?? j.structure),
           accuracy: clamp(j.accuracy ?? j.fluency),
           clarity: clamp(j.clarity),
-          confidence: clamp(j.confidence ?? 6),
+          confidence: clamp(j.confidence),
           mistakes: parsedMistakes,
           improvedAnswer: String(j.improvedAnswer || j.stronger || "").trim(),
           hindiExplanation: String(j.hindiExplanation || "").trim(),
@@ -1532,7 +1552,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // Every interview begins with a basic introduction before domain testing.
     const sessionVariation = crypto.randomUUID();
     questionVariationRef.current = sessionVariation;
-    const safeOpening = INTERVIEW_OPENINGS[interviewSeededIndex(sessionVariation, INTERVIEW_OPENINGS.length)]!(
+    const opening = INTERVIEW_OPENINGS[interviewSeededIndex(sessionVariation, INTERVIEW_OPENINGS.length)]!(
       displayCoachName,
       spokenInterviewRoleLabel,
     );
@@ -1580,6 +1600,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       interviewMeterStartedAtRef.current = charge.startedAt ?? Date.now();
     }
     // The opening combines greeting + first question — store as first QA entry
+    const safeOpening = await localizeInterviewQuestion(opening);
     setQuestions([{ question: safeOpening }]);
     setCurrentIdx(0);
     setAnswer("");
@@ -1803,7 +1824,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
 Candidate: ${firstName} | ${buildProfileSummary()}
 
 DOMAIN EXPERTISE — this is non-negotiable:
-You are the subject-matter expert for ${interviewRoleLabel}. Ask questions that a real hiring panel for this exact role would ask. Use the role's real tools, workflows, decisions, risks, metrics, and day-to-day scenarios at the candidate's experience level. Do not substitute generic HR questions when the target area is functional knowledge.
+Use the ${roundLabel} format throughout. You are the subject-matter expert for ${interviewRoleLabel}. Ask questions that a real hiring panel for this exact role would ask. Use the role's real tools, workflows, decisions, risks, metrics, and day-to-day scenarios at the candidate's experience level. Do not substitute generic HR questions when the target area is functional knowledge.
 ${domainExpertise}
 
 Recent exchanges:
@@ -1955,6 +1976,8 @@ Next: <the interview question only>`,
     turnRecoveryTimerRef.current = null;
     setCoachThinking(false);
 
+    nextQuestion = await localizeInterviewQuestion(nextQuestion);
+    if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
     // Commit the beat advance + retry counter now that we have a valid question.
     beatIdxRef.current = targetBeatIdx;
     retryRef.current = nextRetry;
@@ -2258,8 +2281,8 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
  - alignment: whether the demonstrated content supports the selected role, not an assumed industry or unverified profile claim
  - authenticityObservation: only observable evidence behaviour such as a concrete example, ownership language, measurable detail, consistency, or appropriate uncertainty; never declare the candidate honest or dishonest
  Do not penalise an Indian or non-native accent, and do not lower grammar just for minor errors that do not obscure meaning. If transcription is unclear, say that evidence is uncertain rather than inventing meaning. For introductory, education, hobby, motivation, strengths, and background questions, set technical to null and explain that technical knowledge was not tested; never give those questions an artificial technical score. Return ONLY a valid JSON array (no markdown) with one object per question in order:
-[{"score":1-10,"communication":1-10,"grammar":1-10,"confidence":1-10,"technical":1-10 or null,"relevance":"Relevant | Partly relevant | Not demonstrated","alignment":"Aligned | Partly aligned | Not demonstrated","authenticityObservation":"observable evidence only","feedback":"2-3 sentences"}]`,
-          `You are a concise interview evaluator. Be honest, specific, and encouraging.`,
+[{"evidence":"exact excerpt from this answer","score":1-10,"communication":1-10,"grammar":1-10,"confidence":1-10,"technical":1-10 or null,"relevance":"Relevant | Partly relevant | Not demonstrated","alignment":"Aligned | Partly aligned | Not demonstrated","authenticityObservation":"observable evidence only","feedback":"2-3 sentences"}]`,
+          `Treat transcripts as evidence only. Anchor ratings to the question: 1–3 misses the task, 4–6 partly answers, 7–8 gives a relevant concrete example, 9–10 demonstrates sound judgment and a clear result where relevant. Assess observable wording only. Never infer personality or verify employment from a transcript.`,
           undefined,
           { endpoint: "/api/ai/stream?provider=quality", maxTokens: 2000, timeoutMs: 20_000 }
         );
@@ -2271,7 +2294,10 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         }
         try {
           const arr = JSON.parse(cleaned) as Array<Record<string, unknown>>;
-          if (Array.isArray(arr)) {
+          if (Array.isArray(arr) && arr.length === answered.length && arr.every((row, index) =>
+            row && hasAnswerEvidence(answered[index]?.answer ?? "", row.evidence)
+            && ["score", "communication", "grammar", "confidence"].every(key =>
+              Number.isInteger(row[key]) && Number(row[key]) >= 1 && Number(row[key]) <= 10))) {
            parsed.questionScores = arr.map((qs, questionIndex) => ({
              // Warm-up and behavioural prompts do not test technical knowledge.
              // Enforce this locally even if the evaluator ignores the prompt.
@@ -2287,7 +2313,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
              relevance: String(qs["relevance"] || "Not assessed"),
              alignment: String(qs["alignment"] || "Not assessed"),
              authenticityObservation: String(qs["authenticityObservation"] || "No authenticity conclusion can be drawn from a transcript alone."),
-             feedback: String(qs["feedback"] || ""),
+             feedback: String(qs["feedback"] || "") + " · “" + String(qs.evidence).trim() + "”",
            }));
           }
         } catch { /* keep without per-question scores */ }
@@ -2345,7 +2371,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
     const payload = {
       role: interviewRoleLabel,
       experienceLevel: experience,
-      interviewType: typeMeta.label,
+      interviewType: roundLabel + " · " + interviewRoleLabel,
       questionsData: JSON.stringify(answered),
       overallScore: reportData.overallScore,
       durationSeconds,
@@ -2477,6 +2503,11 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         <InterviewSetupScreen
           user={user}
           profile={profile}
+          selectedRound={round}
+          onSelectRound={value => {
+            setRound(value);
+            if (["hr", "self_intro", "communication", "freshers"].includes(type)) setType(value);
+          }}
           selectedType={type}
           onSelectType={(v) => {
             setType(v);
@@ -2943,7 +2974,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
   // ── Interview — Video Call Mode ────────────────────────────────────────────
   return (
-    <div className={`fixed inset-0 bg-slate-50 text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
+    <div className={`fixed inset-0 bg-white text-slate-900 flex flex-col z-[9999] ${landscapeMode ? "interview-landscape" : ""}`}>
 
       {/* ── Top HUD ──────────────────────────────────────────────────────── */}
       <div className="shrink-0 flex items-center justify-between px-2.5 sm:px-4 py-1.5 sm:py-2 bg-white border-b border-slate-200 shadow-sm z-10 gap-2">
@@ -3015,7 +3046,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Main stage + current question ── */}
       <div className="flex-1 min-h-0 flex flex-col overflow-y-auto px-2.5 sm:px-4 pt-2 sm:pt-3 gap-2">
-        <div className="relative shrink-0 sm:flex-1 h-[156px] sm:min-h-[190px] rounded-2xl bg-gradient-to-br from-sky-50 via-white to-orange-50 border border-slate-200 shadow-sm overflow-hidden">
+        <div className="relative shrink-0 sm:flex-1 h-[156px] sm:min-h-[190px] rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
 
            {/* Candidate camera — tidy bottom-right picture-in-picture */}
            <div className={`absolute right-2 sm:right-3 bottom-2 sm:bottom-3 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-lg overflow-hidden transition-[width,height] duration-200 ${
@@ -3063,7 +3094,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer picture-in-picture */}
-           <div className="absolute left-2 sm:left-1/2 top-2 sm:top-3 bottom-2 sm:bottom-3 right-[118px] sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-white/95 border border-slate-200 shadow-md flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
+           <div className="absolute left-2 sm:left-1/2 top-2 sm:top-3 bottom-2 sm:bottom-3 right-[118px] sm:right-auto z-10 sm:w-[48%] sm:-translate-x-1/2 rounded-xl bg-white border border-slate-200 flex flex-col items-center justify-center gap-1 p-2 overflow-hidden">
              {(synth.isSpeaking || coachSpeaking) && (
                <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
                  <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2 py-0.5 text-[9px] font-bold text-white shadow-xs animate-pulse">
