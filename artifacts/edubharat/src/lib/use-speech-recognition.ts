@@ -153,6 +153,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
   const utteranceIdRef = useRef(0);
   const liveSocketRef = useRef<WebSocket | null>(null);
   const liveFinalizingRef = useRef(false);
+  const liveInterimTextRef = useRef("");
   const livePendingAudioRef = useRef<Blob[]>([]);
   const liveSpeechStartedAtRef = useRef(0);
   const liveInterimReportedRef = useRef(false);
@@ -176,6 +177,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     liveSocketRef.current?.close();
     liveSocketRef.current = null;
     liveFinalizingRef.current = false;
+    liveInterimTextRef.current = "";
     livePendingAudioRef.current = [];
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -240,7 +242,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       liveLastEventAtRef.current = performance.now();
     };
     socket.onmessage = (event) => {
-      if (generation !== generationRef.current || !shouldContinueRef.current) return;
+      if (generation !== generationRef.current || !shouldContinueRef.current || liveSocketRef.current !== socket) return;
       let message: { type?: string; text?: string };
       try { message = JSON.parse(String(event.data)) as typeof message; } catch { return; }
       if (message.type === "error" || message.type === "closed") {
@@ -248,6 +250,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         // without emitting speech_final. Let the existing blob STT path finish
         // the current utterance instead of leaving the mic in a dead state.
         if (liveSocketRef.current === socket) liveSocketRef.current = null;
+        socket.close();
         return;
       }
       if (!message.text) return;
@@ -261,6 +264,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
               : undefined,
           });
         }
+        liveInterimTextRef.current = message.text.trim();
         setInterimTranscript(message.text);
         return;
       }
@@ -297,7 +301,9 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     // session appear frozen because no phrase reached Interview Ace.
     if (blob.size < 320 || generation !== generationRef.current) {
       if (generation === generationRef.current && shouldContinueRef.current) {
+        liveFinalizingRef.current = false;
         setStatus("listening");
+        retryCaptureRef.current?.();
       }
       return;
     }
@@ -310,7 +316,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       form.append("language", language);
       form.append("mode", "final");
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      const timeout = window.setTimeout(() => controller.abort(), realtime ? 4_000 : 12_000);
       const response = await fetch(`${base}/api/stt`, {
         method: "POST",
         credentials: "include",
@@ -352,7 +358,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         retryCaptureRef.current?.();
       }
     }
-  }, [base, language]);
+  }, [base, language, realtime]);
 
   // A MediaRecorder running continuously produces WebM fragments. Joining a
   // header to a sparse selection of those fragments is not reliably decodable
@@ -564,6 +570,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
           utteranceActiveRef.current = true;
           utteranceIdRef.current += 1;
           lastPreviewAtRef.current = 0;
+          liveInterimTextRef.current = "";
           setInterimTranscript("");
            utteranceChunksRef.current = [
              ...(recordingHeaderRef.current ? [recordingHeaderRef.current] : []),
@@ -606,7 +613,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
                || (
                  realtime
                  && now - lastVoiceRef.current >= effectiveSilenceMs
-                 && performance.now() - liveLastEventAtRef.current >= 900
+                 && performance.now() - liveLastEventAtRef.current >= 450
                )
              )
              && !liveFinalizingRef.current
@@ -626,6 +633,18 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
                { type: recorder.mimeType || "audio/webm" },
              );
             utteranceChunksRef.current = [];
+            // A stalled live socket may never send speech_final. Use the latest
+            // recognized text after local silence rather than re-uploading it.
+            const recognized = realtime ? liveInterimTextRef.current.trim() : "";
+            if (recognized) {
+              stopMonitoring();
+              setInterimTranscript("");
+              setTranscript(previous => `${previous}${previous ? " " : ""}${recognized}`);
+              setStatus("listening");
+              onPhraseRef.current?.(recognized);
+              retryCaptureRef.current?.();
+              return;
+            }
             console.info("[stt] speech ended", {
               atMs: Math.round(performance.now()),
               durationMs: now - utteranceStartedRef.current,
@@ -752,11 +771,21 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     previewInFlightRef.current = false;
     const mimeType = recorder?.mimeType || getMimeType() || "audio/webm";
     const fallbackBlob = new Blob(combined, { type: mimeType });
+    const recognized = realtime ? liveInterimTextRef.current.trim() : "";
+    if (recognized) {
+      stopMonitoring();
+      setInterimTranscript("");
+      setTranscript(previous => `${previous}${previous ? " " : ""}${recognized}`);
+      setStatus("listening");
+      onPhraseRef.current?.(recognized);
+      retryCaptureRef.current?.();
+      return true;
+    }
     utteranceChunksRef.current = [];
     rollingChunksRef.current = [];
     finishUtteranceRecorder(generationRef.current, fallbackBlob);
     return true;
-  }, [finishUtteranceRecorder]);
+  }, [finishUtteranceRecorder, realtime, stopMonitoring]);
 
   useEffect(() => stop, [stop]);
 
