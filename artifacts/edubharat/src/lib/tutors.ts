@@ -237,13 +237,15 @@ export const INTERVIEW_COACHES = [
  */
 const INTERVIEW_TYPE_TO_COACH_ID: Record<string, string> = {
   hr: "raj",
+  communication: "meera",
+  self_intro: "priya_coach",
   software: "vikram",
   data_analytics: "vikram",
   sales: "ananya",
   sales_manager: "sanjay",
   business_analyst: "kabir",
-  marketing: "ananya",
-  customer_service: "ananya",
+  marketing: "meera",
+  customer_service: "meera",
   bpo: "meera",
   banking: "aryan",
   insurance: "aryan",
@@ -254,8 +256,11 @@ const INTERVIEW_TYPE_TO_COACH_ID: Record<string, string> = {
 };
 
 /** Returns the interviewer best matched to the given interview type. */
-export function recommendedCoachFor(type: string) {
-  const id = INTERVIEW_TYPE_TO_COACH_ID[type] ?? "raj";
+export function recommendedCoachFor(type: string, round = type) {
+  const specialty = type === "sales" && round === "hr" ? "sales_manager"
+    : type === "sales" && round === "communication" ? "customer_service"
+    : type;
+  const id = INTERVIEW_TYPE_TO_COACH_ID[specialty] ?? INTERVIEW_TYPE_TO_COACH_ID[round] ?? "raj";
   return INTERVIEW_COACHES.find(c => c.id === id) ?? INTERVIEW_COACHES[0]!;
 }
 

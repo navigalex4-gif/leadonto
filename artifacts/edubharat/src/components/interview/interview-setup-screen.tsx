@@ -22,6 +22,7 @@ export interface InterviewSetupScreenProps {
   onSelectExperience: (exp: string) => void;
   selectedDuration: number;
   onSelectDuration: (dur: number) => void;
+  coachLocked: boolean;
   selectedCoach: any;
   onSelectCoach: (coach: any) => void;
   onBegin: () => void;
@@ -45,6 +46,7 @@ export function InterviewSetupScreen({
   onSelectExperience,
   selectedDuration,
   onSelectDuration,
+  coachLocked,
   selectedCoach,
   onSelectCoach,
   onBegin,
@@ -133,14 +135,23 @@ export function InterviewSetupScreen({
                 {durations.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-bold">Interviewer · इंटरव्यूअर
-              <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedCoach.id} onChange={event => onSelectCoach(coaches.find(item => item.id === event.target.value))}>
-                {coaches.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}
-              </select>
-            </label>
             <button type="button" onClick={onOpenLanguageSheet} className="self-end min-h-11 rounded-lg border bg-white px-3 text-left text-sm font-bold">
               Interview language · भाषा — {LANGUAGE_NATIVE_NAMES[helperLanguage] || helperLanguage}
             </button>
+            <fieldset className="min-w-0 sm:col-span-2">
+              <legend className="mb-2 text-sm font-bold">Choose your interviewer · इंटरव्यूअर चुनें</legend>
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                {coaches.map(item => (
+                  <label key={item.id} className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-center focus-within:ring-2 focus-within:ring-indigo-500 ${selectedCoach.id === item.id ? "border-indigo-600 bg-indigo-50" : "border-slate-200 bg-white"} ${coachLocked ? "" : "cursor-pointer"}`}>
+                    <input type="radio" name="interview-coach" value={item.id} checked={selectedCoach.id === item.id}
+                      disabled={coachLocked} onChange={() => onSelectCoach(item)} className="accent-indigo-700 self-end" />
+                    <img src={item.imageSrc} alt="" className="h-12 w-12 rounded-full object-cover object-top" />
+                    <span className="text-sm font-bold">{item.name}</span>
+                    <span className="text-xs text-slate-600">{item.role}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           </section>
 
         {/* Right Column: Desktop Sticky Summary Card */}

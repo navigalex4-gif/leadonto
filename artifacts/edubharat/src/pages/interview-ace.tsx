@@ -1006,22 +1006,16 @@ function InterviewAceContent() {
   }, []);
   const b2bToken = b2bParams.token;
 
-  const initialType = b2bParams.type || mapPreferredRoleToType(profile.preferredRole);
+  const invitedType = INTERVIEW_TYPES.find(item => item.value === b2bParams.type)?.value;
+  const initialType = invitedType ?? "freshers";
   const [type, setType] = useState(initialType);
-  const [round, setRound] = useState(["hr", "self_intro", "communication", "freshers"].includes(initialType) ? initialType : "hr");
+  const [round, setRound] = useState(["hr", "self_intro", "communication", "freshers"].includes(initialType) ? initialType : "freshers");
   const roundLabel = INTERVIEW_TYPES.find(item => item.value === round)!.label.split("·")[0]!.trim();
   // Fresher is the initial default; preserve the candidate’s chosen experience when changing roles.
   const [experience, setExperience] = useState("Fresher");
-  const defaultCoach = recommendedCoachFor(type);
-  const [coachHasBeenRematched, setCoachHasBeenRematched] = useState(false);
-  const [coach, setCoach] = useState<Coach>(() => {
-    // B2B invites lock the interviewer to the recruiter's choice; otherwise
-    // start with the domain specialist for the selected interview type.
-    if (b2bParams.coach) {
-      return INTERVIEW_COACHES.find(c => c.id === b2bParams.coach) ?? INTERVIEW_COACHES[0]!;
-    }
-    return defaultCoach;
-  });
+  const invitedCoach = INTERVIEW_COACHES.find(item => item.id === b2bParams.coach);
+  const [manualCoach, setManualCoach] = useState<Coach | null>(null);
+  const coach = invitedCoach ?? manualCoach ?? recommendedCoachFor(type, round);
   const displayCoachName = interviewerDisplayName(coach.name);
   const candidateDisplayName = profile.name || user?.name || "You";
   const [duration, setDuration] = useState(() => b2bParams.duration || 10);
@@ -1169,12 +1163,6 @@ function InterviewAceContent() {
   const spokenInterviewRoleLabel = spokenRoleLabel(interviewRoleLabel);
   const domainExpertise = `Interview round: ${roundLabel}. Use this round to choose the competency and the selected role to frame the scenario. For self-introduction focus on presenting relevant experience. For communication assess audience, clarity and listening. For campus interviews accept examples from coursework. Ask one question at a time and probe the candidate’s own example.\n${functionalKnowledgeFor(typeMeta.value, interviewRoleLabel)}
 ${questionFrameworkFor(typeMeta.value, interviewRoleLabel, experience, profile.industryPreference)}`;
-  const recommendedCoachId = !b2bParams.coach && !coachHasBeenRematched
-    ? defaultCoach.id
-    : recommendedCoachFor(type).id;
-  // B2B invites lock the interviewer to the recruiter's choice — the candidate
-  // must not be able to swap it (from the type dropdown or the coach grid).
-  const coachLocked = !!b2bParams.coach;
   const currentQ = questions[currentIdx];
   const answeredCount = questions.filter(q => q.answer).length;
 
@@ -1337,10 +1325,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     speech.stop();
     synth.stop();
     setPhase("setup");
-    if (!b2bParams.coach) {
-      setCoach(defaultCoach);
-      setCoachHasBeenRematched(false);
-    }
+    setManualCoach(null);
     setQuestions([]);
     setReport(null);
     setSaved(false);
@@ -2506,22 +2491,21 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           selectedRound={round}
           onSelectRound={value => {
             setRound(value);
+            setManualCoach(null);
             if (["hr", "self_intro", "communication", "freshers"].includes(type)) setType(value);
           }}
           selectedType={type}
           onSelectType={(v) => {
             setType(v);
-            if (!b2bParams.coach) {
-              setCoachHasBeenRematched(true);
-              setCoach(recommendedCoachFor(v));
-            }
+            setManualCoach(null);
           }}
           selectedExperience={experience}
           onSelectExperience={setExperience}
           selectedDuration={duration}
           onSelectDuration={setDuration}
           selectedCoach={coach}
-          onSelectCoach={setCoach}
+          coachLocked={Boolean(invitedCoach)}
+          onSelectCoach={setManualCoach}
           onBegin={() => void startSession()}
           onOpenLanguageSheet={() => setShowLangSheet(true)}
           helperLanguage={helperLanguage}
