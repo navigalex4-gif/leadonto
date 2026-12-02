@@ -2671,7 +2671,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`relative z-10 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls`} data-live={liveChat}>
+                <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls`} data-live={liveChat}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">

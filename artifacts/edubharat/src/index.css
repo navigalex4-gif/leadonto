@@ -51,40 +51,7 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* Compact lesson controls; conversation itself scrolls naturally, not a fixed nested pane. */
-.guru-workspace-content { overflow-anchor: none; }
-.guru-session-header { gap: .2rem; padding-block: .2rem; }
-.guru-session-header > div { gap: .2rem; }
-.guru-session-header button, .guru-session-header select, .guru-session-header a {
-  min-height: 1.65rem; height: 1.65rem; padding-block: 0; padding-inline: .35rem; line-height: 1.1;
-}
-.guru-call-controls[data-live="true"] > div { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
-.guru-call-controls[data-live="true"] > div > div:first-child { flex: 1 1 100%; padding: .15rem .35rem; }
-.guru-call-controls[data-live="true"] > div > div:last-child { flex: 1 1 100%; gap: .2rem; }
-.guru-call-controls[data-live="true"] > div > div:last-child > div { gap: .2rem; }
-.guru-call-controls[data-live="true"] button { min-height: 1.5rem; height: 1.5rem; padding-block: 0; }
-.guru-call-controls[data-live="true"] [data-mic-target="true"] { width: 1.65rem; height: 1.65rem; min-width: 1.65rem; min-height: 1.65rem; }
-@media (max-width: 639px) {
-  .guru-session-header { display: flex; flex-wrap: wrap; justify-content: flex-start; }
-  .guru-session-header .guru-compact-home { min-width: 1.65rem; width: 1.65rem; padding: 0; justify-content: center; }
-  .guru-session-header .guru-compact-home > span { display: none; }
-  .guru-session-header .guru-helper-control { min-height: 1.65rem; padding: 0 .2rem; gap: .15rem; }
-  .guru-session-header .guru-helper-control button { min-width: 3.5rem; }
-  .guru-session-header .guru-practice-control { padding-inline: .3rem; gap: .15rem; }
-  .guru-session-header .guru-practice-control select { max-width: 5.2rem; }
-  .guru-session-header .guru-level-control { min-width: 5.7rem; }
-  .guru-session-header .text-xs { font-size: .69rem; }
-  .guru-call-controls[data-live="true"] > div > div:last-child { flex-wrap: nowrap; }
-  .guru-call-controls[data-live="true"] > div > div:last-child > div { flex-wrap: nowrap; }
-  .guru-call-controls[data-live="true"] > div > div:last-child > div:first-child > span:first-child { font-size: 0; padding: .2rem; }
-  .guru-call-controls[data-live="true"] > div > div:last-child > div:first-child > span:first-child > span { display: block; }
-}
-[data-testid="interview-shell"] { background: white; }
-[data-testid="interview-active-question"] { flex: 0 0 auto; max-height: 36dvh; overflow-y: auto; overscroll-behavior: contain; }
-[data-testid="interview-shell"] .interview-portrait img { filter: brightness(1.035); }
-@media (max-height: 600px) {
-  [data-testid="interview-active-question"] { max-height: 39dvh; }
-}
+
 
 :root {
   --button-outline: rgba(0,0,0, .10);
@@ -481,4 +448,39 @@
   .guru-call-controls[data-live="true"] [data-mic-target="true"] { width: 2.25rem; height: 2.25rem; min-width: 2.25rem; min-height: 2.25rem; }
   .guru-call-controls[data-live="true"] [data-mic-target="true"] svg { width: 1.1rem; height: 1.1rem; }
   .guru-call-controls[data-live="true"] button { font-size: .7rem; padding-inline: .4rem; }
+}
+
+/* Compact lesson controls; conversation itself scrolls naturally, not a fixed nested pane. */
+.guru-workspace-content { overflow-anchor: none; }
+.guru-session-header { gap: .2rem; padding-block: .2rem; }
+.guru-session-header > div { gap: .2rem; }
+.guru-session-header button, .guru-session-header select, .guru-session-header a {
+  min-height: 1.65rem; height: 1.65rem; padding-block: 0; padding-inline: .35rem; line-height: 1.1;
+}
+.guru-call-controls[data-live="true"] > div { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
+.guru-call-controls[data-live="true"] > div > div:first-child { flex: 1 1 100%; padding: .15rem .35rem; }
+.guru-call-controls[data-live="true"] > div > div:last-child { flex: 1 1 100%; gap: .2rem; }
+.guru-call-controls[data-live="true"] > div > div:last-child > div { gap: .2rem; }
+.guru-call-controls[data-live="true"] button { min-height: 1.5rem; height: 1.5rem; padding-block: 0; }
+.guru-call-controls[data-live="true"] [data-mic-target="true"] { width: 1.65rem; height: 1.65rem; min-width: 1.65rem; min-height: 1.65rem; }
+@media (max-width: 639px) {
+  .guru-session-header { display: flex; flex-wrap: wrap; justify-content: flex-start; }
+  .guru-session-header .guru-compact-home { min-width: 1.65rem; width: 1.65rem; padding: 0; justify-content: center; }
+  .guru-session-header .guru-compact-home > span { display: none; }
+  .guru-session-header .guru-helper-control { min-height: 1.65rem; padding: 0 .2rem; gap: .15rem; }
+  .guru-session-header .guru-helper-control button { min-width: 3.5rem; }
+  .guru-session-header .guru-practice-control { padding-inline: .3rem; gap: .15rem; }
+  .guru-session-header .guru-practice-control select { max-width: 5.2rem; }
+  .guru-session-header .guru-level-control { min-width: 5.7rem; }
+  .guru-session-header .text-xs { font-size: .69rem; }
+  .guru-call-controls[data-live="true"] > div > div:last-child { flex-wrap: nowrap; }
+  .guru-call-controls[data-live="true"] > div > div:last-child > div { flex-wrap: nowrap; }
+  .guru-call-controls[data-live="true"] > div > div:last-child > div:first-child > span:first-child { font-size: 0; padding: .2rem; }
+  .guru-call-controls[data-live="true"] > div > div:last-child > div:first-child > span:first-child > span { display: block; }
+}
+[data-testid="interview-shell"] { background: white; }
+[data-testid="interview-active-question"] { flex: 0 0 auto; max-height: 36dvh; overflow-y: auto; overscroll-behavior: contain; }
+[data-testid="interview-shell"] .interview-portrait img { filter: brightness(1.035); }
+@media (max-height: 600px) {
+  [data-testid="interview-active-question"] { max-height: 39dvh; }
 }
