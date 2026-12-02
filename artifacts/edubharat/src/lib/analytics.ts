@@ -4,8 +4,8 @@ const ANON_ID_KEY = "edubharat_anon_id";
 const ACQUISITION_KEY = "edubharat_acquisition";
 const FIRST_VALUE_KEY = "leadonto_first_value_received";
 const ACQUISITION_FIELDS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "gad_source", "gad_campaignid"] as const;
-const GOOGLE_ADS_PURCHASE_SEND_TO = "AW-18381164231/a-wwCM-S0-YcEMd6bxE";
-const GOOGLE_ADS_SIGNUP_SEND_TO = import.meta.env.VITE_GOOGLE_ADS_SIGNUP_SEND_TO?.trim() ?? "";
+const GOOGLE_ADS_PURCHASE_SEND_TO = "AW-18381164231/a-wwCM-S0-YcEMed6bxE";
+const GOOGLE_ADS_SIGNUP_SEND_TO = import.meta.env.VITE_GOOGLE_ADS_SIGNUP_SEND_TO?.trim() || "AW-18381164231/JnOpCPzSsMMdEMed6bxE";
 const META_PIXEL_ID = import.meta.env.VITE_META_PIXEL_ID?.trim() ?? "";
 type MetaPixelFunction = ((...args: unknown[]) => void) & { queue?: unknown[] };
 declare global { interface Window { gtag?: (...args: unknown[]) => void; fbq?: MetaPixelFunction; _fbq?: unknown; } }
