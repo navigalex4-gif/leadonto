@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-indian-tutor-lock-v3";
+const TTS_BUILD = "gemini-auto-latest-indian-tutor-lock-v4";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -16,7 +16,7 @@ const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-2.5-flash-preview-tts",
 ] as const;
 
-const MODEL_DISCOVERY_TTL_MS = 6 * 60 * 60 * 1000;
+const MODEL_DISCOVERY_TTL_MS = 5 * 60 * 1000;
 let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = null;
 let discoveryInFlight: Promise<string[]> | null = null;
 
@@ -38,7 +38,7 @@ function scoreTtsModel(name: string): number {
 async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
   const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
   const buildList = (discovered: string[]) => {
-    const merged = [...(pinned ? [pinned] : []), ...discovered, ...FALLBACK_GEMINI_TTS_MODELS];
+    const merged = [...discovered, ...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
     return [...new Set(merged)];
   };
 
@@ -53,11 +53,18 @@ async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
     discoveryInFlight = (async () => {
       for (const apiKey of keys) {
         try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`;
-          const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
-          if (!res.ok) continue;
-          const data = (await res.json().catch(() => null)) as { models?: Array<{ name?: string; supportedGenerationMethods?: string[] }> } | null;
-          const ttsModels = (data?.models ?? [])
+          const available: Array<{ name?: string; supportedGenerationMethods?: string[] }> = [];
+          let pageToken = "";
+          for (let page = 0; page < 10; page++) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`;
+            const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+            if (!res.ok) break;
+            const data = await res.json() as { models?: typeof available; nextPageToken?: string };
+            available.push(...(data.models ?? []));
+            pageToken = data.nextPageToken ?? "";
+            if (!pageToken) break;
+          }
+          const ttsModels = available
             .filter((m) =>
               m.supportedGenerationMethods?.includes("generateContent")
               && /^models\/gemini-.*-tts/i.test(m.name ?? ""),
@@ -85,6 +92,9 @@ async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
 
 
 // Cache generated Gemini audio in RAM so teacher intros & handoffs cost 0 credits and return in <5ms
+// A teacher's model stays fixed for the duration of an active client session.
+const tutorSessions = new Map<string, { model: string; touched: number }>();
+const TUTOR_SESSION_TTL = 30 * 60 * 1000;
 const AUDIO_CACHE = new Map<string, { audio: Buffer; contentType: string; provider: string; voiceLabel: string }>();
 
 const CHARACTER_GENDER: Record<string, "female" | "male"> = {
@@ -251,9 +261,10 @@ async function generateGemini(
   text: string,
   voice: string,
   style: string,
+  lockedModel?: string,
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
-  const models = await getLatestGeminiTtsModels(keys);
+  const models = lockedModel ? [lockedModel] : await getLatestGeminiTtsModels(keys);
   const failures: string[] = [];
   const invalidKeys = new Set<string>();
   // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
@@ -369,8 +380,8 @@ function sendAudio(res: any, audio: Buffer, contentType: string, provider: strin
 }
 
 router.post("/tts", async (req, res) => {
-  const { text, language = "English", voiceStyle, gender, speechStyle } = req.body as {
-    text?: string; language?: string; voiceStyle?: string; gender?: "male" | "female"; speechStyle?: string;
+  const { text, language = "English", voiceStyle, gender, speechStyle, voiceSession } = req.body as {
+    text?: string; language?: string; voiceStyle?: string; gender?: "male" | "female"; speechStyle?: string; voiceSession?: string;
   };
   if (typeof text !== "string" || !text.trim()) {
     res.status(400).json({ error: "Missing 'text' field" }); return;
@@ -391,9 +402,16 @@ router.post("/tts", async (req, res) => {
   // For interviewer English, prefer explicitly Indian neural voices rather than an accent prompt.
   // English Guru teachers keep their assigned multilingual Gemini voice in every language.
   const lockedTutorVoice = /^(priya|rohit|maya|arjun|neha|rahul)$/.test(character);
+  const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
+    ? `${voiceSession}:${character}` : null;
+  const now = Date.now();
+  for (const [key, session] of tutorSessions) {
+    if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
+  }
+  const lockedModel = sessionKey ? tutorSessions.get(sessionKey)?.model : undefined;
   const preferEdge = !lockedTutorVoice && (req.query.provider === "edge" || (interviewVoice && effectiveScriptLang === "English"));
   const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-  const cached = AUDIO_CACHE.get(cacheKey);
+  const cached = lockedTutorVoice ? undefined : AUDIO_CACHE.get(cacheKey);
   if (cached) {
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel);
     return;
@@ -412,13 +430,22 @@ router.post("/tts", async (req, res) => {
   };
 
   const tryGemini = async () => {
-    const generated = await generateGemini(cleaned, geminiVoice, style);
+    const generated = await generateGemini(cleaned, geminiVoice, style, lockedModel);
+    if (sessionKey) {
+      const existing = tutorSessions.get(sessionKey);
+      if (existing && existing.model !== generated.model) throw new Error("Tutor model already locked; refusing mixed voice audio");
+      if (tutorSessions.size >= 5000 && !existing) {
+        const oldest = tutorSessions.keys().next().value;
+        if (oldest) tutorSessions.delete(oldest);
+      }
+      tutorSessions.set(sessionKey, { model: generated.model, touched: Date.now() });
+    }
     const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
     if (AUDIO_CACHE.size > 400) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
       if (oldestKey) AUDIO_CACHE.delete(oldestKey);
     }
-    AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel });
+    if (!lockedTutorVoice) AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel });
     sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel);
   };
 
@@ -434,7 +461,7 @@ router.post("/tts", async (req, res) => {
     }
   }
 
-  res.status(503).json({ error: "All TTS providers failed", details: failures });
+  res.status(503).json({ error: "All TTS providers failed", details: ["Speech temporarily unavailable; no alternative tutor voice was used."] });
 });
 
 router.get("/tts/voices", async (_req, res) => {
