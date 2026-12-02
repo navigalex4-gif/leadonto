@@ -1124,7 +1124,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // only its opening fragment and released the mic too early.
     synth.speak(t, language, onEnd, {
       ...opts,
-      firstAudioTimeoutMs: liveChatRef.current ? 3000 : undefined,
+      // Three seconds is a latency target, not a cancellation deadline.
+      firstAudioTimeoutMs: liveChatRef.current ? 45_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
       speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Speak briskly but comfortably, with flowing phrasing, subtle pitch variation and natural emphasis. Keep comma pauses extremely short and use only a brief breath at sentence ends. Do not sound like you are reading, narrating or presenting.`,
@@ -1192,7 +1193,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
         speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
       } else setConvFlowState("idle");
     };
-    speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 30000);
+    speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 90_000);
     speakRef.current(intro, "English", release, {
       voiceGender: t.voiceGender, voiceStyle: t.voiceStyle,
       speechStyle: "Speak in natural Indian English, warmly and clearly, like a conversational teacher.",
@@ -1978,7 +1979,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           // language chunk to finish before treating TTS as stuck.
           // Audio completion is normally released by TTS onEnd. Keep a short
           // watchdog so a missing audio callback cannot strand the mic.
-          const safetyMs = liveChatRef.current ? Math.max(cleanResponse.length * 90 + 2500, 6500) : Math.max(cleanResponse.length * 70 + 8_000, 35_000);
+          const safetyMs = liveChatRef.current ? 95_000 + cleanResponse.length * 90 : Math.max(cleanResponse.length * 70 + 8_000, 35_000);
           speakSafetyTimerRef.current = setTimeout(releaseTurn, safetyMs);
           // Voice the reply in English by default — the AI is instructed to speak
           // MOSTLY English here, so a native neural voice (e.g. Malayalam) reading

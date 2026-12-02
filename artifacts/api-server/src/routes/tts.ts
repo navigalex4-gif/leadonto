@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-indian-tutor-lock-v4";
+const TTS_BUILD = "gemini-auto-latest-indian-tutor-recovery-v5";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -38,7 +38,7 @@ function scoreTtsModel(name: string): number {
 async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
   const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
   const buildList = (discovered: string[]) => {
-    const merged = [...discovered, ...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
+    const merged = discovered.length ? [...discovered, ...(pinned ? [pinned] : [])] : [...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
     return [...new Set(merged)];
   };
 
@@ -264,7 +264,8 @@ async function generateGemini(
   lockedModel?: string,
 ): Promise<{ audio: Buffer; model: string }> {
   const keys = getCandidateApiKeys();
-  const models = lockedModel ? [lockedModel] : await getLatestGeminiTtsModels(keys);
+  const availableModels = await getLatestGeminiTtsModels(keys);
+  const models = [...new Set([...(lockedModel ? [lockedModel] : []), ...availableModels])];
   const failures: string[] = [];
   const invalidKeys = new Set<string>();
   // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
@@ -433,7 +434,7 @@ router.post("/tts", async (req, res) => {
     const generated = await generateGemini(cleaned, geminiVoice, style, lockedModel);
     if (sessionKey) {
       const existing = tutorSessions.get(sessionKey);
-      if (existing && existing.model !== generated.model) throw new Error("Tutor model already locked; refusing mixed voice audio");
+      // If a model becomes unavailable, recover with the same named Gemini voice.
       if (tutorSessions.size >= 5000 && !existing) {
         const oldest = tutorSessions.keys().next().value;
         if (oldest) tutorSessions.delete(oldest);

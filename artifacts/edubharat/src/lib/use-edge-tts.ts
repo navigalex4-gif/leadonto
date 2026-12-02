@@ -588,7 +588,7 @@ function playChunkChain(
   _abort = ctrl;
   const hangTimer = setTimeout(() => {
     if (_abort === ctrl) {
-      console.error("[TTS] TTS request timed out after 15 seconds");
+      console.error("[TTS] TTS request timed out", options.firstAudioTimeoutMs ?? 15_000);
       ctrl.abort();
     }
   }, options.firstAudioTimeoutMs ?? 15_000);
@@ -599,7 +599,7 @@ function playChunkChain(
     next();
   };
   const retry = () => {
-    if (options.firstAudioTimeoutMs || attempt >= 1) return false;
+    if (attempt >= 1) return false;
     setTimeout(
       () => playChunkChain(chunks, index, myGen, gender, options, onAllDone, attempt + 1),
       40,
@@ -671,15 +671,10 @@ function playChunkChain(
       const url = URL.createObjectURL(blob);
       _url = url;
 
-      // Prefer the pre-blessed element from unlockAudio() for the very first
-      // chunk of the very first utterance; every later chunk gets a fresh one.
-      let audio: HTMLAudioElement;
-      if (_unlockedEl) {
-        audio = _unlockedEl;
-        _unlockedEl = null;
-      } else {
-        audio = new Audio();
-      }
+      // Reuse the user-activated element for every reply, including mobile.
+      const audio = _unlockedEl ?? new Audio();
+      audio.onended = null;
+      audio.onerror = null;
       audio.src = url;
       _audio = audio;
       // The first real utterance may reuse the muted autoplay probe.
