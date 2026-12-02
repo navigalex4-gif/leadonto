@@ -24,6 +24,8 @@ export type GoogleSpeakOptions = {
    * API server maps this permanently to the character's Google Cloud voice.
    */
   voiceStyle?: string;
+  /** Stable client session for named multilingual tutors. */
+  voiceSession?: string;
   /** Sustained delivery direction sent separately as Gemini speech_metadata.style. */
   speechStyle?: string;
   /** Fast live interview turns use local speech if the network misses this budget. */
@@ -426,7 +428,10 @@ const BROWSER_LANGUAGE_CODES: Record<string, string> = {
   Urdu: "ur-IN",
 };
 
-const LOCKED_TUTOR_VOICES = new Set(["priya", "rohit", "maya", "arjun", "neha", "rahul"]);
+const TUTOR_GEMINI_VOICES: Record<string, string> = {
+  priya: "Kore", rohit: "Puck", maya: "Aoede", arjun: "Charon", neha: "Leda", rahul: "Orus",
+};
+const LOCKED_TUTOR_VOICES = new Set(Object.keys(TUTOR_GEMINI_VOICES));
 
 function chooseBrowserVoice(language: string, gender: "male" | "female"): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
@@ -530,6 +535,7 @@ function fetchChunkBlob(
       language: chunk.language,
       gender,
       voiceStyle: options.voiceStyle,
+      voiceSession: options.voiceSession,
       nativeLanguage: options.nativeLanguage,
       speechStyle: options.speechStyle,
     }),
@@ -635,6 +641,14 @@ function playChunkChain(
       return null;
     }
     const selectedVoice = res.headers.get("X-TTS-Voice") ?? res.headers.get("X-TTS-Model");
+    const tutorKey = (options.voiceStyle ?? "").trim().toLowerCase();
+    if (LOCKED_TUTOR_VOICES.has(tutorKey) &&
+        (res.headers.get("X-TTS-Provider") !== "gemini" ||
+          !selectedVoice?.endsWith(`:${TUTOR_GEMINI_VOICES[tutorKey]}(${tutorKey})`))) {
+      console.error("[TTS] Rejected mismatched tutor voice");
+      useFallbackThenNext();
+      return null;
+    }
     console.info("[TTS] selected voice", {
       provider: res.headers.get("X-TTS-Provider"),
       voice: selectedVoice,
@@ -755,6 +769,7 @@ export function useGoogleTTS() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   // Track whether THIS instance is the active speaker so only it fires onEnd
   const ownerRef = useRef(false);
+  const voiceSessionRef = useRef("");
 
   // Register / deregister global-stop listener on mount / unmount
   useEffect(() => {
@@ -806,12 +821,16 @@ export function useGoogleTTS() {
       // Sentence-chunked and queued so each clip finishes before the next
       // begins. This prevents overlapping voices and preserves every response
       // instead of cutting the current speaker off when a new request arrives.
-       const chunks = splitIntoSpeechChunks(
-         text,
-         language,
-         options.nativeLanguage,
-         options.forceNativeLanguage,
-       );
+      const isLockedTutor = LOCKED_TUTOR_VOICES.has(styleKey);
+      if (isLockedTutor && !voiceSessionRef.current) {
+        voiceSessionRef.current = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      }
+      // One multilingual synthesis per complete tutor reply: no per-sentence or
+      // script-dependent voice/model changes. Other tools retain their queue.
+      const chunks = isLockedTutor
+        ? [{ text: text.trim(), language }]
+        : splitIntoSpeechChunks(text, language, options.nativeLanguage, options.forceNativeLanguage);
+      if (isLockedTutor) options = { ...options, voiceStyle: styleKey, voiceSession: voiceSessionRef.current };
       if (chunks.length === 0) {
         if (ownerRef.current) { ownerRef.current = false; setIsSpeaking(false); }
         onEnd?.();
