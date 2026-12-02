@@ -24,6 +24,7 @@ import communicationCheckRouter from "./communication-check.js";
 import sttRouter from "./stt.js";
 import retentionRouter from "./retention.js";
 import translationRouter from "./translation.js";
+import interviewAiRouter from "./interview-ai.js";
 
 const router: IRouter = Router();
 
@@ -52,5 +53,6 @@ router.use(communicationCheckRouter);
 router.use(sttRouter);
 router.use(retentionRouter);
 router.use(translationRouter);
+router.use(interviewAiRouter);
 
 export default router;

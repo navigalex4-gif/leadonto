@@ -2509,8 +2509,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     : suggestions;
 
   return (
-    <div ref={workspaceRef} className="english-workspace guru-workspace-shell container mx-auto w-full min-w-0 max-w-6xl">
-      <div ref={contentRef} className="guru-workspace-content min-h-0 min-w-0 overflow-y-auto px-2.5 pt-1.5 pb-3 sm:px-4">
+    <div ref={workspaceRef} className="english-workspace guru-workspace-shell container mx-auto w-full min-w-0 max-w-7xl">
+      <div ref={contentRef} className="guru-workspace-content min-h-0 min-w-0 flex flex-col overflow-y-auto px-2.5 pt-1.5 pb-4 sm:px-4">
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
       <header ref={headerRef} className={`sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
@@ -2688,7 +2688,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                 <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm ${liveChat ? "top-0 lg:top-[var(--guru-header-offset)]" : "top-[var(--guru-header-offset)]"}`} style={{ "--guru-header-offset": `${headerHeight + 8}px` } as CSSProperties}>
                   {liveChat ? (
                     /* Active Live Call HUD */
-                    <div className="space-y-1 sm:space-y-3 [&_button]:max-sm:min-h-7 [&_button]:max-sm:h-7">
+                    <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">
                       <VoiceControlBar
                         state={
                           !liveChat
@@ -2788,7 +2788,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           type="button"
                           onClick={handleTopMicClick}
                           disabled={!speech.isSupported}
-                          className={`h-11 rounded-xl font-bold text-xs sm:text-sm px-4 justify-center shadow-2xs transition ${
+                          className={`min-h-14 h-14 rounded-xl font-bold text-sm px-4 justify-center shadow-2xs transition ${
                             speech.isListening
                               ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
                               : "bg-[#F97316] hover:bg-[#EA580C] text-white"
@@ -2872,8 +2872,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
-            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[55dvh] lg:min-h-[50dvh]" : "border-slate-200/90 bg-white"}`}>
-              <CardContent className="pt-2 pb-2 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
+            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[60dvh] flex-1" : "border-slate-200/90 bg-white"}`}>
+              <CardContent className="pt-2 pb-3 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
                 {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
@@ -2904,7 +2904,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[45dvh] max-h-[75dvh] overflow-y-auto" : ""}`} aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[50dvh] overflow-y-auto overscroll-contain pr-1" : ""}`} aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -3003,7 +3003,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </div>
                       ) : (
                         <div className="flex flex-col items-end gap-1.5">
-                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs">
+                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-3 text-base font-medium leading-relaxed text-white shadow-xs">
                             {latestMsg.text}
                           </div>
                           {coachNotes[latestIdx] && (
@@ -3024,7 +3024,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                       {/* Live Interim User Speech */}
                       {speech.interimTranscript && (
                         <div className="flex justify-end">
-                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs">
+                          <div className="max-w-[90%] rounded-2xl bg-orange-600 px-4 py-3 text-base font-medium leading-relaxed text-white shadow-xs">
                             <span className="text-[10px] uppercase font-bold text-orange-200 block mb-0.5">
                               {copy.micHintListening}
                             </span>
@@ -3040,7 +3040,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         if (msg.role === "user") {
                           return (
                             <div key={idx} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
+                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-4 py-2.5 text-base leading-relaxed text-white">
                                 {msg.text}
                               </div>
                               {coachNotes[idx] && (
@@ -3100,7 +3100,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         if (msg.role === "user") {
                           return (
                             <div key={idx} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-3.5 py-2 text-xs sm:text-sm text-white">
+                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-4 py-2.5 text-base leading-relaxed text-white">
                                 {msg.text}
                               </div>
                               {coachNotes[idx] && (

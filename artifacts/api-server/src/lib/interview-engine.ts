@@ -1,0 +1,476 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI } from "@google/genai";
+import {
+  buildHumanOpeningV2,
+  naturalRolePhrase,
+  QUESTION_BANK_V2,
+  selectQuestionFromBankV2,
+  type InterviewFiltersV2,
+  type QuestionBankEntryV2,
+} from "./question-bank-v2.js";
+
+export type InterviewProvider = "gemini" | "claude" | "fallback";
+
+export type InterviewTurnRequest = {
+  coachName: string;
+  coachRole?: string;
+  candidateName?: string;
+  filters: InterviewFiltersV2;
+  resumeSummary?: string;
+  conversationHistory: Array<{ role: "interviewer" | "candidate"; text: string }>;
+  lastAnswer?: string;
+  askedQuestions: string[];
+  askedQuestionIds?: string[];
+  targetCompetency?: string;
+  variationSeed?: string;
+  isOpening?: boolean;
+};
+
+export type InterviewTurnResult = {
+  text: string;
+  source: InterviewProvider;
+  questionId: string;
+  cached: boolean;
+  isFollowUp: boolean;
+};
+
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 200;
+const PROVIDER_TIMEOUT_MS = 8_000;
+const MAX_RETRIES = 1;
+
+const responseCache = new Map<string, { value: InterviewTurnResult; expiresAt: number }>();
+
+function getCached(key: string): InterviewTurnResult | null {
+  const hit = responseCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    responseCache.delete(key);
+    return null;
+  }
+  // Refresh insertion order for simple LRU behavior
+  responseCache.delete(key);
+  responseCache.set(key, hit);
+  return { ...hit.value, cached: true };
+}
+
+function setCached(key: string, value: InterviewTurnResult): void {
+  if (responseCache.size >= CACHE_MAX_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey !== undefined) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+export function isInterviewAiDisabled(): boolean {
+  const flag = (process.env["INTERVIEW_AI_DISABLED"] ?? "").trim().toLowerCase();
+  return flag === "1" || flag === "true" || flag === "yes";
+}
+
+export function getConfiguredProviderOrder(): Array<"gemini" | "claude"> {
+  if (isInterviewAiDisabled()) return [];
+
+  const envPref = (process.env["INTERVIEW_AI_PROVIDER"] ?? "auto").trim().toLowerCase();
+  const hasGemini = Boolean(
+    process.env["GEMINI_API_KEY"] ??
+      process.env["GEMINI API KEY"] ??
+      process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
+  );
+  const hasClaude = Boolean(process.env["ANTHROPIC_API_KEY"]);
+
+  if (envPref === "gemini") {
+    return [...(hasGemini ? ["gemini" as const] : []), ...(hasClaude ? ["claude" as const] : [])];
+  }
+  if (envPref === "claude") {
+    return [...(hasClaude ? ["claude" as const] : []), ...(hasGemini ? ["gemini" as const] : [])];
+  }
+  // Default "auto": prefer Gemini if configured, then Claude
+  return [...(hasGemini ? ["gemini" as const] : []), ...(hasClaude ? ["claude" as const] : [])];
+}
+
+let cachedVertexAi: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI | null {
+  const vertexJson = process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
+  if (vertexJson) {
+    if (cachedVertexAi) return cachedVertexAi;
+    const creds = JSON.parse(vertexJson) as { project_id?: string; client_email?: string; private_key?: string };
+    if (creds.project_id && creds.client_email && creds.private_key) {
+      cachedVertexAi = new GoogleGenAI({
+        vertexai: true,
+        project: creds.project_id,
+        location: process.env["GOOGLE_VERTEX_LOCATION"] || "global",
+        googleAuthOptions: {
+          credentials: { client_email: creds.client_email, private_key: creds.private_key },
+          scopes: ["https://www.googleapis.com/auth/cloud-platform"],
+        },
+      });
+      return cachedVertexAi;
+    }
+  }
+  const apiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GEMINI API KEY"] ?? "").replace(/^["'\s]+|["'\s]+$/g, "");
+  return apiKey ? new GoogleGenAI({ apiKey }) : null;
+}
+
+function getAnthropicClient(): Anthropic | null {
+  const apiKey = process.env["ANTHROPIC_API_KEY"]?.trim();
+  if (!apiKey) return null;
+  const baseURL = process.env["ANTHROPIC_BASE_URL"]?.trim();
+  return new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
+}
+
+type AnswerDiagnosis = {
+  mode: "opening" | "skip" | "probe_vague" | "probe_ownership" | "challenge_or_next" | "next_topic";
+  guidance: string;
+};
+
+export function analyzeAnswerForAdaptation(
+  lastAnswer: string | undefined,
+  historyLen: number,
+  isOpening?: boolean,
+): AnswerDiagnosis {
+  if (isOpening || !lastAnswer?.trim()) {
+    return {
+      mode: "opening",
+      guidance: "Warmly welcome the candidate by your name and ask the natural opening question for their selected role and level.",
+    };
+  }
+  const trimmed = lastAnswer.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  const lower = trimmed.toLowerCase();
+
+  if (/\b(don'?t know|do not know|not sure|no idea|skip|next question|move on)\b/.test(lower)) {
+    return {
+      mode: "skip",
+      guidance: "Acknowledge kindly ('No problem at all — let's try a different angle.') and move cleanly to the next question without dwelling.",
+    };
+  }
+  if (words < 12) {
+    return {
+      mode: "probe_vague",
+      guidance: "The candidate's answer was quite brief or high-level. Acknowledge it warmly and ask one specific, friendly follow-up probe for a concrete example or what they did first.",
+    };
+  }
+  if (/\bwe\b/i.test(trimmed) && !/\bi\b/i.test(trimmed)) {
+    return {
+      mode: "probe_ownership",
+      guidance: "The candidate spoke mostly about 'we'. Briefly appreciate the team context and ask what part they personally owned or decided.",
+    };
+  }
+  if (historyLen % 2 === 1 && /\d|percent|%|result|metric|customer|bug|project/i.test(trimmed)) {
+    return {
+      mode: "challenge_or_next",
+      guidance: "Acknowledge the concrete detail they shared, then gently test an assumption, trade-off, or measurable result behind it.",
+    };
+  }
+  return {
+    mode: "next_topic",
+    guidance: "Give a short natural bridge referencing one detail from their answer ('Got it, that helps — let's look at...'), then ask the next question cleanly.",
+  };
+}
+
+export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateEntry: QuestionBankEntryV2): string {
+  const { coachName, coachRole = "Interviewer", filters } = req;
+  const roleName = naturalRolePhrase(filters.roleLabel || filters.role, filters.role);
+  const language = filters.language || "English";
+
+  return [
+    `You are ${coachName}, a ${coachRole} conducting a live spoken mock interview.`,
+    `PERSONA & TONE: Friendly, calm, attentive, and human. Use contractions and natural spoken phrasing. Occasional brief bridges like "Got it, let's look at...", "Makes sense —", or "Thanks for walking me through that." Vary phrasing every turn so nothing sounds scripted.`,
+    `SELECTED INTERVIEW FILTERS (STAY STRICTLY ON THESE):`,
+    `- Role: ${roleName} (${filters.role})`,
+    `- Experience level: ${filters.level || "Fresher"}`,
+    `- Domain: ${filters.domain || candidateEntry.domain}`,
+    `- Company style: ${filters.companyType || "mnc"}`,
+    `- Interview round: ${filters.round || "hr"}`,
+    `- Difficulty: ${filters.difficulty || "medium"}`,
+    `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English question with brief supportive context suited for a ${language} speaker when helpful`}`,
+    `HARD RULES (NEVER BREAK):`,
+    `1. Ask EXACTLY ONE question per turn. Keep the entire reply to 1–2 short spoken sentences (under 38 words total).`,
+    `2. Plain spoken dialogue ONLY: NO bullet lists, NO numbered lists, NO markdown (**bold**, headings, quotes), NO stage directions.`,
+    `3. NEVER reveal the ideal answer, scorecard rubric, or expected themes (${candidateEntry.expectedThemes.join(", ")}) to the candidate.`,
+    `4. NEVER repeat or closely paraphrase any already-asked question.`,
+    `5. Respect the evidence boundary: never assume the candidate worked in a company or industry they didn't mention.`,
+  ].join("\n");
+}
+
+export function buildInterviewTurnPrompt(
+  req: InterviewTurnRequest,
+  candidateEntry: QuestionBankEntryV2,
+  diagnosis: AnswerDiagnosis,
+): string {
+  const candidateName = (req.candidateName || "there").split(" ")[0];
+  const recentHistory = req.conversationHistory
+    .slice(-6)
+    .map((m) => `${m.role === "interviewer" ? req.coachName : candidateName}: ${m.text}`)
+    .join("\n");
+
+  const resumeBlock = req.resumeSummary?.trim()
+    ? `Candidate resume context (adapt naturally if relevant, don't recite verbatim): ${req.resumeSummary.trim().slice(0, 600)}`
+    : "Candidate resume context: Not provided.";
+
+  return [
+    `Candidate first name: ${candidateName}`,
+    resumeBlock,
+    `Recent conversation:\n${recentHistory || "(Start of interview)"}`,
+    req.lastAnswer ? `Candidate's latest answer: "${req.lastAnswer.trim()}"` : "",
+    `Already asked (do NOT repeat):\n${req.askedQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n") || "(None)"}`,
+    `Adaptation instruction for this turn (${diagnosis.mode}): ${diagnosis.guidance}`,
+    `Grounding question from vetted v2 bank (${candidateEntry.id}, competency: ${candidateEntry.competency}, difficulty: ${candidateEntry.difficulty}):`,
+    `- Base question: "${candidateEntry.question}"`,
+    `- Follow-up probes you may adapt if probing their last answer: ${candidateEntry.followUpProbes.map((p) => `"${p}"`).join(" | ")}`,
+    `Output ONLY the spoken interviewer reply (optional short bridge + one natural question).`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function sanitizeSpokenOutput(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/^[-*•\d.)]+\s+/gm, "")
+    .replace(/[*_`#>]/g, "")
+    .replace(/^(?:Ack|Next|Question|Interviewer):\s*/gim, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findMatchingBankEntry(questionText: string): QuestionBankEntryV2 | undefined {
+  const norm = questionText.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  return QUESTION_BANK_V2.find((e) => {
+    const qNorm = e.question.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+    return qNorm === norm || (norm.length > 18 && qNorm.includes(norm.slice(0, 24)));
+  });
+}
+
+export function buildStaticFallbackTurn(req: InterviewTurnRequest): InterviewTurnResult {
+  const diagnosis = analyzeAnswerForAdaptation(req.lastAnswer, req.conversationHistory.length, req.isOpening);
+  const seed = `${req.variationSeed || "fb"}:${req.askedQuestions.length}`;
+
+  if (req.isOpening || req.askedQuestions.length === 0) {
+    const openingText = buildHumanOpeningV2({
+      coachName: req.coachName,
+      role: req.filters.role,
+      roleLabel: req.filters.roleLabel || req.filters.role,
+      level: req.filters.level,
+      companyType: req.filters.companyType,
+      round: req.filters.round,
+      variationSeed: seed,
+    });
+    return {
+      text: openingText,
+      source: "fallback",
+      questionId: "v2-opening",
+      cached: false,
+      isFollowUp: false,
+    };
+  }
+
+  // Dynamic static follow-up when last answer was brief/ownership-ambiguous
+  const lastInterviewerTurn = [...req.conversationHistory].reverse().find((m) => m.role === "interviewer");
+  const matchedEntry = lastInterviewerTurn ? findMatchingBankEntry(lastInterviewerTurn.text) : undefined;
+  const unusedProbe = matchedEntry?.followUpProbes.find(
+    (probe) => !req.askedQuestions.some((asked) => asked.toLowerCase().includes(probe.slice(0, 20).toLowerCase())),
+  );
+
+  if (
+    unusedProbe &&
+    (diagnosis.mode === "probe_vague" || diagnosis.mode === "probe_ownership" || diagnosis.mode === "challenge_or_next")
+  ) {
+    const bridges = [
+      "Got it —",
+      "Makes sense.",
+      "Thanks for sharing that.",
+    ];
+    const bridge = bridges[req.askedQuestions.length % bridges.length]!;
+    return {
+      text: `${bridge} ${unusedProbe}`,
+      source: "fallback",
+      questionId: `${matchedEntry!.id}:probe`,
+      cached: false,
+      isFollowUp: true,
+    };
+  }
+
+  const nextEntry = selectQuestionFromBankV2(
+    {
+      ...req.filters,
+      competency: req.targetCompetency || req.filters.competency,
+    },
+    req.askedQuestions,
+    seed,
+  );
+
+  const transitions =
+    diagnosis.mode === "skip"
+      ? ["No problem at all — let's try a different angle.", "Totally fine, let's move to another area."]
+      : ["Got it, thanks — let's look at something related.", "Good to know. Shifting gears slightly,", "That makes sense."];
+  const transition = transitions[req.askedQuestions.length % transitions.length]!;
+
+  return {
+    text: `${transition} ${nextEntry.question}`,
+    source: "fallback",
+    questionId: nextEntry.id,
+    cached: false,
+    isFollowUp: false,
+  };
+}
+
+async function withTimeoutAndRetry<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
+    try {
+      const result = await fn(controller.signal);
+      clearTimeout(timer);
+      return result;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt < MAX_RETRIES) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function runGeminiTurn(
+  systemPrompt: string,
+  userPrompt: string,
+  onDelta: (chunk: string) => void,
+): Promise<string> {
+  const ai = getGeminiClient();
+  if (!ai) throw new Error("Gemini not configured");
+  const model = process.env["GEMINI_INTERVIEW_MODEL"] || "gemini-2.5-flash";
+
+  return withTimeoutAndRetry(async (signal) => {
+    const contents = [
+      { role: "user", parts: [{ text: systemPrompt }] },
+      { role: "model", parts: [{ text: "Understood. I will stay in character and follow every rule." }] },
+      { role: "user", parts: [{ text: userPrompt }] },
+    ];
+    let full = "";
+    const stream = await ai.models.generateContentStream({
+      model,
+      contents,
+      config: { maxOutputTokens: 160, temperature: 0.7, abortSignal: signal },
+    });
+    for await (const chunk of stream) {
+      if (signal.aborted) throw new Error("Gemini stream aborted");
+      const text = chunk.text;
+      if (text) {
+        full += text;
+        onDelta(text);
+      }
+    }
+    if (!full.trim()) throw new Error("Empty Gemini response");
+    return sanitizeSpokenOutput(full);
+  });
+}
+
+async function runClaudeTurn(
+  systemPrompt: string,
+  userPrompt: string,
+  onDelta: (chunk: string) => void,
+): Promise<string> {
+  const anthropic = getAnthropicClient();
+  if (!anthropic) throw new Error("Claude not configured");
+  const model = process.env["CLAUDE_INTERVIEW_MODEL"] || "claude-haiku-4-5";
+
+  return withTimeoutAndRetry(async (signal) => {
+    let full = "";
+    const stream = anthropic.messages.stream(
+      {
+        model,
+        max_tokens: 160,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userPrompt }],
+      },
+      { signal },
+    );
+    for await (const event of stream) {
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+        full += event.delta.text;
+        onDelta(event.delta.text);
+      }
+    }
+    if (!full.trim()) throw new Error("Empty Claude response");
+    return sanitizeSpokenOutput(full);
+  });
+}
+
+export async function streamNextInterviewTurn(
+  req: InterviewTurnRequest,
+  onDelta: (chunk: string) => void,
+): Promise<InterviewTurnResult> {
+  const diagnosis = analyzeAnswerForAdaptation(req.lastAnswer, req.conversationHistory.length, req.isOpening);
+  const candidateEntry = selectQuestionFromBankV2(
+    { ...req.filters, competency: req.targetCompetency || req.filters.competency },
+    req.askedQuestions,
+    req.variationSeed || "turn",
+  );
+
+  // Cache frequent filter-based generations (opening or zero-history turns)
+  const isCacheable = !req.lastAnswer?.trim() && req.conversationHistory.length === 0;
+  const cacheKey = isCacheable
+    ? JSON.stringify({
+        coach: req.coachName,
+        filters: req.filters,
+        opening: Boolean(req.isOpening),
+        provider: process.env["INTERVIEW_AI_PROVIDER"] || "auto",
+        disabled: isInterviewAiDisabled(),
+      })
+    : null;
+
+  if (cacheKey) {
+    const hit = getCached(cacheKey);
+    if (hit) {
+      onDelta(hit.text);
+      return hit;
+    }
+  }
+
+  const providers = getConfiguredProviderOrder();
+  if (providers.length > 0) {
+    const systemPrompt = buildInterviewSystemPrompt(req, candidateEntry);
+    const userPrompt = buildInterviewTurnPrompt(req, candidateEntry, diagnosis);
+
+    for (const provider of providers) {
+      let emittedAny = false;
+      try {
+        const text =
+          provider === "gemini"
+            ? await runGeminiTurn(systemPrompt, userPrompt, (c) => {
+                emittedAny = true;
+                onDelta(c);
+              })
+            : await runClaudeTurn(systemPrompt, userPrompt, (c) => {
+                emittedAny = true;
+                onDelta(c);
+              });
+
+        const result: InterviewTurnResult = {
+          text,
+          source: provider,
+          questionId: candidateEntry.id,
+          cached: false,
+          isFollowUp: diagnosis.mode !== "next_topic" && diagnosis.mode !== "opening",
+        };
+        if (cacheKey) setCached(cacheKey, result);
+        return result;
+      } catch {
+        if (emittedAny) {
+          // Stream partially flushed; do not mix two providers mid-sentence
+          break;
+        }
+      }
+    }
+  }
+
+  // Deterministic static fallback from cleaned v2 question bank
+  const fallback = buildStaticFallbackTurn(req);
+  onDelta(fallback.text);
+  if (cacheKey) setCached(cacheKey, fallback);
+  return fallback;
+}

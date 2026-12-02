@@ -22,6 +22,10 @@ export interface InterviewSetupScreenProps {
   onSelectExperience: (exp: string) => void;
   selectedDuration: number;
   onSelectDuration: (dur: number) => void;
+  selectedCompanyType?: string;
+  onSelectCompanyType?: (companyType: string) => void;
+  selectedDifficulty?: string;
+  onSelectDifficulty?: (difficulty: string) => void;
   coachLocked: boolean;
   selectedCoach: any;
   onSelectCoach: (coach: any) => void;
@@ -46,6 +50,10 @@ export function InterviewSetupScreen({
   onSelectExperience,
   selectedDuration,
   onSelectDuration,
+  selectedCompanyType = "mnc",
+  onSelectCompanyType,
+  selectedDifficulty = "medium",
+  onSelectDifficulty,
   coachLocked,
   selectedCoach,
   onSelectCoach,
@@ -135,6 +143,25 @@ export function InterviewSetupScreen({
                 {durations.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
+            {onSelectCompanyType && (
+              <label className="grid gap-1 text-sm font-bold">Company style · कंपनी प्रकार
+                <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedCompanyType} onChange={event => onSelectCompanyType(event.target.value)}>
+                  <option value="mnc">MNC / Corporate</option>
+                  <option value="startup">Startup / Fast-paced</option>
+                  <option value="sme">SME / Local Business</option>
+                  <option value="government">Government / PSU</option>
+                </select>
+              </label>
+            )}
+            {onSelectDifficulty && (
+              <label className="grid gap-1 text-sm font-bold">Difficulty · कठिनाई स्तर
+                <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedDifficulty} onChange={event => onSelectDifficulty(event.target.value)}>
+                  <option value="easy">Warm-up (Easy)</option>
+                  <option value="medium">Realistic (Medium)</option>
+                  <option value="hard">Challenging (Hard)</option>
+                </select>
+              </label>
+            )}
             <button type="button" onClick={onOpenLanguageSheet} className="self-end min-h-11 rounded-lg border bg-white px-3 text-left text-sm font-bold">
               Interview language · भाषा — {LANGUAGE_NATIVE_NAMES[helperLanguage] || helperLanguage}
             </button>

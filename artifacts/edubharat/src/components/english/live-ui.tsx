@@ -130,9 +130,10 @@ export function VoiceControlBar({
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
+          data-mic-target="true"
           onClick={active ? onPauseResume : onToggleLive}
           aria-label={active ? `Live voice, ${copy.secondary}` : "Start live voice conversation"}
-          className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm transition active:translate-y-0.5 ${
+          className={`relative flex h-14 w-14 min-w-[56px] min-h-[56px] shrink-0 items-center justify-center rounded-full text-white shadow-sm transition active:translate-y-0.5 ${
             state === "listening"
               ? "bg-green-600 ring-4 ring-green-200"
               : state === "speaking"
@@ -331,7 +332,7 @@ export function TutorBubble({
   const showMeaningLabel = meaningShowLabel ?? `Meaning in ${nativeLanguage}`;
   return (
     <div className={`min-w-0 w-full ${fullWidth ? "" : "sm:max-w-[94%]"}`}>
-      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 px-4 py-3 text-[15px] sm:text-base leading-relaxed font-medium text-slate-900 whitespace-pre-wrap break-words">
+      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 px-4 py-3 text-base leading-relaxed font-medium text-slate-900 whitespace-pre-wrap break-words">
         <WordPowerText
           text={text}
           onWordClick={onWordClick}
