@@ -1049,7 +1049,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const el = convScrollRef.current;
     if (!el || (!liveChat && !isStreaming && !speech.interimTranscript && !convHistory.some(message => message.role === "user"))) return;
     const frame = requestAnimationFrame(() => {
-      const controls = el.closest("main")?.firstElementChild;
+      const controls = el.closest("main")?.querySelector(".guru-call-controls");
       const controlHeight = controls && getComputedStyle(controls).position === "sticky"
         ? controls.getBoundingClientRect().height : 0;
       const content = contentRef.current;
@@ -2675,7 +2675,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm top-0 guru-call-controls`}>
+                <div className={`sticky z-20 rounded-2xl border border-slate-200/90 bg-white p-1.5 sm:p-3.5 space-y-1 sm:space-y-2 shadow-sm top-0 guru-call-controls`} data-live={liveChat}>
                   {liveChat ? (
                     /* Active Live Call HUD */
                     <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">

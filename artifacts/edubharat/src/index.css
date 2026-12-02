@@ -439,5 +439,11 @@
   .guru-persistent-header .leadonto-navbar button, [data-testid="interview-shell"] .leadonto-navbar button { min-height: 2rem; min-width: 2rem; }
 }
 @media (max-height: 700px) {
-  .guru-workspace-content main > .guru-call-controls { position: static; }
+  .guru-workspace-content main > .guru-call-controls:not([data-live="true"]) { position: static; }
+}
+
+@media (max-width: 639px) {
+  .guru-call-controls[data-live="true"] [data-mic-target="true"] { width: 2.25rem; height: 2.25rem; min-width: 2.25rem; min-height: 2.25rem; }
+  .guru-call-controls[data-live="true"] [data-mic-target="true"] svg { width: 1.1rem; height: 1.1rem; }
+  .guru-call-controls[data-live="true"] button { font-size: .7rem; padding-inline: .4rem; }
 }
