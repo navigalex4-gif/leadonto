@@ -426,6 +426,8 @@ const BROWSER_LANGUAGE_CODES: Record<string, string> = {
   Urdu: "ur-IN",
 };
 
+const LOCKED_TUTOR_VOICES = new Set(["priya", "rohit", "maya", "arjun", "neha", "rahul"]);
+
 function chooseBrowserVoice(language: string, gender: "male" | "female"): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices();
@@ -438,8 +440,8 @@ function chooseBrowserVoice(language: string, gender: "male" | "female"): Speech
     ? languageVoices
     : voices.filter((voice) => voice.lang.toLowerCase().startsWith("en"));
   const genderHints = gender === "female"
-    ? /female|woman|zira|samantha|susan|karen|veena|heera|lekha|google uk english female/i
-    : /male|man|david|daniel|alex|ravi|rishi|google uk english male/i;
+    ? /\b(?:female|woman|zira|samantha|susan|karen|veena|heera|lekha|neerja|swara)\b/i
+    : /\b(?:male|man|david|daniel|alex|ravi|rishi|prabhat|madhur)\b/i;
   return candidates.find((voice) => genderHints.test(`${voice.name} ${voice.lang}`))
     ?? candidates.find((voice) => voice.localService)
     ?? candidates[0]
@@ -459,6 +461,8 @@ function speakWithBrowserFallback(
   onDone: () => void,
 ): boolean {
   if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return false;
+  // A named English Guru tutor must never switch to an unrelated device voice.
+  if (LOCKED_TUTOR_VOICES.has((options.voiceStyle ?? "").trim().toLowerCase())) return false;
   try {
     const utterance = new SpeechSynthesisUtterance(text);
     const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
@@ -795,9 +799,9 @@ export function useGoogleTTS() {
       setIsSpeaking(true);
 
       const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
-      const styleKey = (options.voiceStyle ?? "").toLowerCase();
+      const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
       const gender: "male" | "female" =
-        options.voiceGender === "male" || MALE_STYLES.has(styleKey) ? "male" : "female";
+        MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
 
       // Sentence-chunked and queued so each clip finishes before the next
       // begins. This prevents overlapping voices and preserves every response

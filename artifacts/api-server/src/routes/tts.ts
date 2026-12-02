@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-indian-v2";
+const TTS_BUILD = "gemini-auto-latest-indian-tutor-lock-v3";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -389,7 +389,9 @@ router.post("/tts", async (req, res) => {
   const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak the transcript verbatim in a natural conversational voice. ${typeof speechStyle === "string" ? speechStyle.slice(0, 500) : ""}`;
   const interviewVoice = /^(ananya|priya_coach|raj|vikram|meera_coach|kabir|sanjay|aryan)$/.test(character);
   // For interviewer English, prefer explicitly Indian neural voices rather than an accent prompt.
-  const preferEdge = req.query.provider === "edge" || (interviewVoice && effectiveScriptLang === "English");
+  // English Guru teachers keep their assigned multilingual Gemini voice in every language.
+  const lockedTutorVoice = /^(priya|rohit|maya|arjun|neha|rahul)$/.test(character);
+  const preferEdge = !lockedTutorVoice && (req.query.provider === "edge" || (interviewVoice && effectiveScriptLang === "English"));
   const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
@@ -426,8 +428,10 @@ router.post("/tts", async (req, res) => {
   } else {
     // 1. PRIMARY: LATEST GEMINI TTS (gemini-3.8-flash-tts -> 3.8-flash-lite-tts -> 3.1-flash-tts-preview -> 2.5-flash-preview-tts)
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    // 2. FALLBACK: EDGE NEURAL MP3 (only if all Gemini TTS models are rate-limited/unavailable)
-    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    // Switching to Edge would change a named tutor's voice; keep the text reply instead.
+    if (!lockedTutorVoice) {
+      try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    }
   }
 
   res.status(503).json({ error: "All TTS providers failed", details: failures });

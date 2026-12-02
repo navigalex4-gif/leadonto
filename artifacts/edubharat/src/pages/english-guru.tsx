@@ -1124,7 +1124,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // only its opening fragment and released the mic too early.
     synth.speak(t, language, onEnd, {
       ...opts,
-      firstAudioTimeoutMs: liveChatRef.current ? 650 : undefined,
+      firstAudioTimeoutMs: liveChatRef.current ? 3000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
       speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Speak briskly but comfortably, with flowing phrasing, subtle pitch variation and natural emphasis. Keep comma pauses extremely short and use only a brief breath at sentence ends. Do not sound like you are reading, narrating or presenting.`,
@@ -2703,8 +2703,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         tutorName={tutor.name}
                         tutorGender={tutor.voiceGender}
                         listeningLabel={copy.micHintListening}
-                        thinkingLabel={copy.thinkingLabel}
-                        speakingLabel={copy.speakingLabel}
+                        thinkingLabel={uiLang === "Hindi" ? (tutor.voiceGender === "male" ? "शिक्षक सोच रहे हैं…" : "शिक्षिका सोच रही हैं…") : copy.thinkingLabel}
+                        speakingLabel={uiLang === "Hindi" ? (tutor.voiceGender === "male" ? "शिक्षक बोल रहे हैं…" : "शिक्षिका बोल रही हैं…") : copy.speakingLabel}
                         onToggleLive={() => void toggleLiveChat()}
                         onPauseResume={togglePauseLiveChat}
                       />
@@ -2770,9 +2770,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                                 : "text-slate-500"
                         }`}>
                           {isStreaming || convFlowState === "ai-thinking"
-                            ? copy.thinkingLabel
+                            ? (uiLang === "Hindi" ? (tutor.voiceGender === "male" ? "शिक्षक सोच रहे हैं…" : "शिक्षिका सोच रही हैं…") : copy.thinkingLabel)
                             : synth.isSpeaking || convFlowState === "ai-speaking"
-                              ? copy.speakingLabel
+                              ? (uiLang === "Hindi" ? (tutor.voiceGender === "male" ? "शिक्षक बोल रहे हैं…" : "शिक्षिका बोल रही हैं…") : copy.speakingLabel)
                               : speech.status === "processing"
                                 ? copy.micHintProcessing
                                 : speech.isListening
