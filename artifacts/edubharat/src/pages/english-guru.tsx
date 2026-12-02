@@ -956,7 +956,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Keep the legacy label for the hook's start-message contract; the server
   // intentionally ignores it for the live multilingual path.
   const recognitionLang = "English";
-  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 1000 });
+  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 650 });
   /**
    * speechRef — always-current speech handle so handleConvPhrase doesn't need
    * `speech` in its deps (speech changes every render because it's an object
@@ -1124,6 +1124,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // only its opening fragment and released the mic too early.
     synth.speak(t, language, onEnd, {
       ...opts,
+      firstAudioTimeoutMs: liveChatRef.current ? 650 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
       speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Speak briskly but comfortably, with flowing phrasing, subtle pitch variation and natural emphasis. Keep comma pauses extremely short and use only a brief breath at sentence ends. Do not sound like you are reading, narrating or presenting.`,
@@ -1425,7 +1426,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
       !phrase.trim()
       || (!liveChatRef.current && isStreaming)
       || aiBusyRef.current
-      || ttsSpeakingRef.current
+      || (!liveChatRef.current && ttsSpeakingRef.current)
       || livePausedRef.current
     )) return;
     // MediaRecorder/Web Speech can emit the same final result twice during a
@@ -1680,11 +1681,11 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           // enters the conversation stream, so Claude cannot answer a
           // translation request with a contextual coaching reply.
           try {
-            response = await requestTranslation(
+            response = await Promise.race([requestTranslation(
               translationSource,
               translationLanguage as TranslationLanguage,
               explanationRequested ? "explain" : "translate",
-            );
+            ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current ? 1400 : 8000))]);
             structuredLanguageSucceeded = response.trim().length > 0;
           } catch (error) {
             console.warn("[English Guru] structured translation failed", error);
@@ -1740,6 +1741,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           (_chunk, partialText) => {
             if (
               firstSentenceStarted
+              || liveChatRef.current
               || nativeInputDetected
               || turnKind !== "conversation"
               || turnGeneration !== liveTurnGenerationRef.current
@@ -1775,7 +1777,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             {
               endpoint: "/api/ai/conversation?fast=1",
               maxTokens: nativeInputDetected ? 150 : 110,
-               timeoutMs: nativeInputDetected ? 8_500 : 8_000,
+               timeoutMs: liveChatRef.current ? 1400 : nativeInputDetected ? 8_500 : 8_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -1795,6 +1797,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         // contract before using the local, actionable fallback.
         if (
           turnKind === "conversation"
+          && !liveChatRef.current
           &&
           nativeInputDetected
           && (
@@ -1975,7 +1978,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           // language chunk to finish before treating TTS as stuck.
           // Audio completion is normally released by TTS onEnd. Keep a short
           // watchdog so a missing audio callback cannot strand the mic.
-          const safetyMs = Math.max(cleanResponse.length * 70 + 8_000, 35_000);
+          const safetyMs = liveChatRef.current ? Math.max(cleanResponse.length * 90 + 2500, 6500) : Math.max(cleanResponse.length * 70 + 8_000, 35_000);
           speakSafetyTimerRef.current = setTimeout(releaseTurn, safetyMs);
           // Voice the reply in English by default — the AI is instructed to speak
           // MOSTLY English here, so a native neural voice (e.g. Malayalam) reading
@@ -2067,9 +2070,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       // Don't retry while the mic is in a hard-error state (e.g. not-allowed).
       // The user needs to tap "Retry mic" first — auto-retrying just causes
       // rapid error flickers and masks the real problem.
-      if (speechRef.current.error) return;
+      if (speechRef.current.error && !/couldn't hear a clear answer/i.test(speechRef.current.error)) return;
       speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
-    }, 4000);
+    }, 1200);
     return () => clearInterval(id);
   }, [liveChat]);
 
@@ -2146,6 +2149,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     trackFunnel("first_session_started", { feature: "english_guru_live", authenticated: Boolean(user), guest: !user });
     liveStartedAtRef.current ||= Date.now();
     liveChatRef.current = true;
+    autoMicRef.current = true;
+    setAutoMic(true);
     livePausedRef.current = false;
     setLiveChat(true);
     setConvFlowState("user-speaking");
@@ -2158,6 +2163,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     if (!liveChat) return;
     const next = !livePausedRef.current;
     livePausedRef.current = next;
+    autoMicRef.current = !next;
+    setAutoMic(!next);
     setLivePaused(next);
     if (next) {
       // Invalidate first, then abort/stop everything. This makes pause
@@ -2714,6 +2721,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={toggleAutoMic} aria-pressed={autoMic && !livePaused} className="font-bold text-xs h-7 sm:h-10 px-2 rounded-xl bg-white">Auto-mic: {autoMic && !livePaused ? "ON" : "OFF"}</Button>
                           {speech.isListening && (
                             <Button
                               type="button"
@@ -3091,6 +3099,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
+                      hidden={liveChat}
                       onClick={toggleAutoMic}
                       aria-pressed={autoMic}
                       className={`h-9 rounded-lg border px-3 text-xs font-semibold transition ${
