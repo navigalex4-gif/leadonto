@@ -2708,6 +2708,41 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           }}
         />
 
+        {showCreditGate && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={user ? "Add credits to continue" : "Create free account to continue"}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <Sparkles className="mt-0.5 h-6 w-6 shrink-0 text-orange-600" />
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {user ? "Out of credits" : "Your 2 free interviews are complete"}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    {user
+                      ? "Top up from just ₹10 (₹1 = 1 credit) to continue your mock interview practice."
+                      : "Create a free account in 10 seconds to unlock 20 bonus credits and keep practising."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setShowCreditGate(false)}>
+                  Cancel
+                </Button>
+                <Button asChild className="bg-orange-600 hover:bg-orange-700 text-white font-bold">
+                  <Link href={user ? "/buy-credits?returnTo=%2Finterview-ace" : "/login?returnTo=%2Finterview-ace"}>
+                    {user ? "Buy Credits" : "Sign up free (20 credits)"}
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {showActiveInterviewPrompt && (
           <div
             role="dialog"

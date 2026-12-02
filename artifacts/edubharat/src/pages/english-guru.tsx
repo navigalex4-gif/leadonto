@@ -2573,7 +2573,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             setLevel(v);
             updateProfile({ englishLevel: v });
           }}>
-            <SelectTrigger className="min-h-7 sm:min-h-10 text-xs w-[85px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
+            <SelectTrigger className="min-h-7 sm:min-h-10 text-xs w-auto min-w-[98px] sm:w-[116px] rounded-full border-slate-200 bg-white font-semibold shrink-0" aria-label={copy.levelLabel}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
