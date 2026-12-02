@@ -783,11 +783,13 @@ export default function EnglishGuru({ embedded = false }: { embedded?: boolean }
 }
 
 function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (embedded) return;
     const previousRestoration = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
-    const top = () => window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    const top = () => contentRef.current?.scrollTo({ top: 0, behavior: "instant" });
     top();
     const frame = requestAnimationFrame(top);
     window.addEventListener("pageshow", top);
@@ -798,17 +800,21 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     };
   }, [embedded]);
   const headerRef = useRef<HTMLElement>(null);
-  const replyDockRef = useRef<HTMLElement>(null);
-  const replyOptionsRef = useRef<HTMLDetailsElement>(null);
-  const [replyDockHeight, setReplyDockHeight] = useState(150);
+  const [replyPanel, setReplyPanel] = useState<"topics" | "suggestions" | null>(null);
+  const topicsButton = useRef<HTMLButtonElement>(null);
+  const suggestionsButton = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
-    const dock = replyDockRef.current;
-    if (!dock) return;
-    const measure = () => setReplyDockHeight(Math.ceil(dock.getBoundingClientRect().height));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(dock);
-    return () => observer.disconnect();
+    const viewport = window.visualViewport;
+    const workspace = workspaceRef.current;
+    if (!viewport || !workspace) return;
+    const resize = () => {
+      if (viewport.scale === 1) workspace.style.setProperty("--guru-visible-height", `${viewport.height}px`);
+      else workspace.style.removeProperty("--guru-visible-height");
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
   }, [embedded]);
   const [headerHeight, setHeaderHeight] = useState(64);
   useEffect(() => {
@@ -1057,11 +1063,15 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       const header = headerRef.current;
       const headerOffset = header && getComputedStyle(header).position === "sticky"
         ? header.getBoundingClientRect().height + 8 : 0;
-      const controlHeight = controls?.getBoundingClientRect().height ?? 0;
-      const targetTop = headerOffset + controlHeight + 12;
+      const controlHeight = controls && getComputedStyle(controls).position === "sticky"
+        ? controls.getBoundingClientRect().height : 0;
+      const content = contentRef.current;
+      if (!content) return;
+      if (liveChat) el.scrollTop = 0;
+      const targetTop = content.getBoundingClientRect().top + headerOffset + controlHeight + 12;
       const rect = el.getBoundingClientRect();
       if (rect.top < targetTop - 12 || rect.top > targetTop + 24) {
-        window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - targetTop), behavior: "instant" });
+        content.scrollTo({ top: Math.max(0, content.scrollTop + rect.top - targetTop), behavior: "instant" });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -2499,7 +2509,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     : suggestions;
 
   return (
-    <div style={{ paddingBottom: replyDockHeight + 16 }} className={`english-workspace ${embedded ? "english-workspace-embedded" : ""} min-h-screen w-full min-w-0 max-w-full overflow-x-clip container mx-auto px-2.5 sm:px-4 pt-1.5 pb-6 ${embedded ? "" : "max-w-6xl"}`}>
+    <div ref={workspaceRef} className="english-workspace guru-workspace-shell container mx-auto w-full min-w-0 max-w-6xl">
+      <div ref={contentRef} className="guru-workspace-content min-h-0 min-w-0 overflow-y-auto px-2.5 pt-1.5 pb-3 sm:px-4">
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
       <header ref={headerRef} className={`sticky top-0 z-30 mb-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm`}>
         <div className="flex items-center gap-2 min-w-0">
@@ -2893,7 +2904,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[45dvh] max-h-[75dvh] overflow-y-auto overscroll-contain" : ""}`} aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className={`min-w-0 space-y-2 scroll-mt-24 ${liveChat ? "flex-1 min-h-[45dvh] max-h-[75dvh] overflow-y-auto" : ""}`} aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -3327,6 +3338,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           )}
         </main>
       </div>
+      </div>
       {showSessionSummary && (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/50 px-4 backdrop-blur-xs" role="dialog" aria-modal="true">
           <div className="max-h-[90dvh] overflow-y-auto w-full max-w-md rounded-3xl border bg-white p-5 sm:p-6 shadow-2xl">
@@ -3479,14 +3491,56 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       )}
 
       <section
-        ref={replyDockRef}
-        aria-label={copy.topicsLabel}
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white shadow-lg"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        aria-label={copy.orTypeHint}
+        className="guru-reply-bar border-t border-slate-200 bg-white px-2.5 pt-1.5 sm:px-4"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !replyPanel) return;
+          setReplyPanel(null);
+          (replyPanel === "topics" ? topicsButton : suggestionsButton).current?.focus();
+        }}
       >
-        <div className="mx-auto max-w-6xl space-y-1.5 px-2.5 py-2 sm:px-4">
-          <p className="text-xs font-bold text-slate-900">{copy.topicsLabel}</p>
-          <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
+        <form
+          className="guru-reply-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!replyBlocked && convInput.trim()) {
+              setReplyPanel(null);
+              void handleConvSend();
+            }
+          }}
+        >
+          <Input
+            ref={convInputRef}
+            value={convInput}
+            aria-label={copy.orTypeHint}
+            placeholder={copy.inputPlaceholder}
+            onChange={(event) => setConvInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+            }}
+            className="h-10 min-w-0 flex-1 text-base sm:text-sm"
+          />
+          <Button type="submit" size="sm" disabled={replyBlocked || !convInput.trim()} aria-label={copy.sendBtnLabel}>
+            <Send className="h-4 w-4" />
+            <span className="hidden sm:inline">{copy.sendBtnLabel}</span>
+          </Button>
+          <div className="guru-reply-tools flex min-w-0 flex-wrap gap-1.5">
+            <button
+              type="button" ref={topicsButton} aria-expanded={replyPanel === "topics"} aria-controls="guru-topic-options"
+              className="guru-reply-toggle" onClick={() => setReplyPanel(replyPanel === "topics" ? null : "topics")}
+            >
+              {copy.topicsLabel}<ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button" ref={suggestionsButton} aria-expanded={replyPanel === "suggestions"} aria-controls="guru-reply-options"
+              className="guru-reply-toggle" onClick={() => setReplyPanel(replyPanel === "suggestions" ? null : "suggestions")}
+            >
+              {uiLang === "Hindi" ? "सुझाव" : "Suggestions"}<ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </form>
+        <div id="guru-topic-options" hidden={replyPanel !== "topics"} className="guru-options">
+          <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-6">
             {beginnerScenarios.map((scenario) => {
               const active = scenario.id === activeScenarioId;
               return (
@@ -3495,8 +3549,12 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                   type="button"
                   aria-pressed={active}
                   disabled={replyBlocked}
-                  onClick={() => handlePickScenario(scenario)}
-                  className={`min-h-8 rounded-lg border px-1.5 py-1 text-xs font-semibold leading-tight disabled:opacity-65 ${
+                  onClick={() => {
+                    setReplyPanel(null);
+                    topicsButton.current?.focus();
+                    handlePickScenario(scenario);
+                  }}
+                  className={`min-h-10 rounded-lg border px-1.5 py-1 text-xs font-semibold leading-tight disabled:opacity-65 ${
                     active
                       ? "border-orange-300 bg-orange-50 text-orange-950"
                       : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -3507,58 +3565,22 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               );
             })}
           </div>
-          <form
-            className="flex min-w-0 items-center gap-1.5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!replyBlocked && convInput.trim()) {
-                if (replyOptionsRef.current) replyOptionsRef.current.open = false;
-                void handleConvSend();
-              }
+        </div>
+        <div id="guru-reply-options" hidden={replyPanel !== "suggestions"} className="guru-options">
+          <SuggestedReplyChips
+            replies={replyIdeas}
+            nativeLanguage={uiLang}
+            title={copy.whatToSayTitle}
+            subtitle={copy.whatToSaySub}
+            useThisLabel={copy.useThisBtn}
+            listenLabel={copy.listenBtn}
+            onPick={(text) => {
+              setConvInput(text);
+              setReplyPanel(null);
+              convInputRef.current?.focus();
             }}
-          >
-            <Input
-              ref={convInputRef}
-              value={convInput}
-              aria-label={copy.orTypeHint}
-              placeholder={copy.inputPlaceholder}
-              onChange={(event) => setConvInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
-              }}
-              className="h-10 min-w-0 flex-1 text-base sm:text-sm"
-            />
-            <Button type="submit" size="sm" disabled={replyBlocked || !convInput.trim()} aria-label={copy.sendBtnLabel}>
-              <Send className="h-4 w-4" />
-              <span className="hidden sm:inline">{copy.sendBtnLabel}</span>
-            </Button>
-            <details ref={replyOptionsRef} className="shrink-0" onKeyDown={(event) => {
-              if (event.key === "Escape" && event.currentTarget.open) {
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary")?.focus();
-              }
-            }}>
-              <summary className="flex h-9 cursor-pointer list-none items-center rounded-md border border-slate-200 px-2 text-xs font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
-                {uiLang === "Hindi" ? "सुझाव" : "Suggestions"}
-              </summary>
-              <div className="absolute bottom-full right-2 mb-1 max-h-[45dvh] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:right-4">
-                <SuggestedReplyChips
-                  replies={replyIdeas}
-                  nativeLanguage={uiLang}
-                  title={copy.whatToSayTitle}
-                  subtitle={copy.whatToSaySub}
-                  useThisLabel={copy.useThisBtn}
-                  listenLabel={copy.listenBtn}
-                  onPick={(text) => {
-                    setConvInput(text);
-                    if (replyOptionsRef.current) replyOptionsRef.current.open = false;
-                    convInputRef.current?.focus();
-                  }}
-                  onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
-                />
-              </div>
-            </details>
-          </form>
+            onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
+          />
         </div>
       </section>
     </div>

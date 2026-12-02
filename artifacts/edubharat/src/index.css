@@ -385,3 +385,51 @@
     min-width: 0;
   }
 }
+
+/* The composer occupies its own row so neither open panel can cover a message. */
+.guru-workspace-shell {
+  display: grid;
+  height: 100vh;
+  height: var(--guru-visible-height, 100dvh);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.guru-reply-bar {
+  padding-bottom: max(.375rem, env(safe-area-inset-bottom));
+}
+.guru-reply-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .375rem;
+}
+.guru-reply-toggle {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  padding: .25rem .55rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .5rem;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.guru-reply-toggle[aria-expanded="true"] {
+  border-color: #fb923c;
+  background: #fff7ed;
+}
+.guru-options {
+  margin-top: .375rem;
+  max-height: min(12rem, 24dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 639px) {
+  .guru-reply-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .guru-reply-tools { grid-column: 1 / -1; }
+  .guru-reply-toggle { min-height: 2rem; }
+}
+@media (max-height: 700px) {
+  .guru-workspace-content > header,
+  .guru-workspace-content main > .sticky { position: static; }
+}
