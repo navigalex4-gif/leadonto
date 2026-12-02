@@ -3281,7 +3281,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Compact Interviewer Stage (keeps >=60% viewport for conversation on mobile) ── */}
       <div className="shrink-0 px-2 sm:px-4 pt-1.5 sm:pt-2">
-        <div className="relative mx-auto max-w-4xl h-[64px] sm:h-[112px] rounded-2xl bg-white overflow-hidden">
+        <div className="relative mx-auto max-w-4xl h-[144px] sm:h-[180px] rounded-2xl bg-white overflow-hidden">
           {/* Candidate camera — compact PiP */}
           <div
             className={`absolute right-1.5 sm:right-3 bottom-1.5 sm:bottom-2 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-md overflow-hidden transition-[width,height] duration-200 ${
@@ -3341,7 +3341,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                 isSpeaking={synth.isSpeaking}
                 isThinking={isStreaming || coachThinking}
                 gender={coach.gender}
-                size="sm"
+                size="lg"
                 imageSrc={coach.imageSrc}
                 hideCaption
               />
@@ -3658,6 +3658,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             <button
               type="button"
               onClick={toggleRecording}
+              aria-pressed={autoListenEnabled}
               disabled={!speech.isSupported}
               className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
                 autoListenEnabled
