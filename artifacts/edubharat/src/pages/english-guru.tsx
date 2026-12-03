@@ -956,7 +956,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Keep the legacy label for the hook's start-message contract; the server
   // intentionally ignores it for the live multilingual path.
   const recognitionLang = "English";
-  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 650 });
+  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 350 });
   /**
    * speechRef — always-current speech handle so handleConvPhrase doesn't need
    * `speech` in its deps (speech changes every render because it's an object
@@ -1742,7 +1742,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           (_chunk, partialText) => {
             if (
               firstSentenceStarted
-              || liveChatRef.current
               || nativeInputDetected
               || turnKind !== "conversation"
               || turnGeneration !== liveTurnGenerationRef.current
@@ -2077,16 +2076,34 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     return () => clearInterval(id);
   }, [liveChat]);
 
-  // Start listening immediately. The AI responds to the learner's first
-  // message instead of playing a scripted opening sentence.
   const startLiveGreeting = useCallback(() => {
-    aiBusyRef.current = false;
-    lastAiSpeechEndRef.current = Date.now();
-    speechRef.current.suppressUntil(Date.now() + 500);
-    speechRef.current.blockFor(0);
-    speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
-    setConvFlowState("user-speaking");
-  }, []);
+    const generation = liveTurnGenerationRef.current;
+    const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
+    aiBusyRef.current = true;
+    speechRef.current.stop();
+    setConvHistory(h => [...h, { role: "ai", text: intro }]);
+    lastAiSpeechRef.current = intro;
+    setConvFlowState("ai-speaking");
+    let released = false;
+    const release = () => {
+      if (released || generation !== liveTurnGenerationRef.current) return;
+      released = true;
+      if (speakSafetyTimerRef.current) clearTimeout(speakSafetyTimerRef.current);
+      speakSafetyTimerRef.current = null;
+      aiBusyRef.current = false;
+      lastAiSpeechEndRef.current = Date.now();
+      if (!liveChatRef.current || livePausedRef.current) return;
+      speechRef.current.suppressUntil(Date.now() + 300);
+      speechRef.current.blockFor(0);
+      setConvFlowState("user-speaking");
+      speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
+    };
+    speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 20000);
+    void speakRef.current(intro, "English", release, {
+      voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle,
+      rate: ENGLISH_GURU_SPEECH_RATE,
+    });
+  }, [tutor.name, tutor.voiceGender, tutor.voiceStyle, synth]);
 
   const toggleLiveChat = useCallback(async () => {
     // Unlock browser autoplay policy synchronously within the user-gesture stack.
