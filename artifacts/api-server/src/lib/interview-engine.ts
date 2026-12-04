@@ -71,18 +71,24 @@ function grokKey() {
   return process.env["XAI_API_KEY"]?.trim() || process.env["GROK_API_KEY"]?.trim();
 }
 
+function geminiKeys(): string[] {
+  const keys = [process.env["GEMINI_API_KEY"], process.env["GEMINI API KEY"], process.env["GOOGLE_API_KEY"],
+    process.env["GEMINI_API_KEY_BACKUP"], process.env["GEMINI_FALLBACK_API_KEY"]];
+  return [...new Set(keys.map(key => key?.replace(/^["'\s]+|["'\s]+$/g, "")).filter((key): key is string => Boolean(key)))];
+}
+
 export function getConfiguredProviderOrder(): QuestionProvider[] {
   if (isInterviewAiDisabled()) return [];
   const configured = {
     claude: process.env["ANTHROPIC_DIRECT_API_KEY"] || process.env["ANTHROPIC_API_KEY"],
-    gemini: process.env["GEMINI_API_KEY"] || process.env["GEMINI API KEY"] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
+    gemini: geminiKeys()[0] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
     grok: grokKey(),
   };
   return QUESTION_PROVIDER_ORDER.filter(provider => Boolean(configured[provider]?.trim()));
 }
 
 let cachedVertexAi: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
+function getVertexClient(): GoogleGenAI | null {
   const vertexJson = process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
   if (vertexJson) {
     if (cachedVertexAi) return cachedVertexAi;
@@ -100,17 +106,17 @@ function getGeminiClient(): GoogleGenAI | null {
       return cachedVertexAi;
     }
   }
-  const apiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GEMINI API KEY"] ?? "").replace(/^["'\s]+|["'\s]+$/g, "");
-  return apiKey ? new GoogleGenAI({ apiKey }) : null;
+  return null;
 }
 
-function getAnthropicClient(): Anthropic | null {
-  const directKey = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
-  if (directKey) return new Anthropic({ apiKey: directKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
-  const apiKey = process.env["ANTHROPIC_API_KEY"]?.trim();
-  if (!apiKey) return null;
-  const baseURL = process.env["ANTHROPIC_BASE_URL"]?.trim();
-  return new Anthropic({ apiKey, maxRetries: 0, ...(baseURL ? { baseURL } : {}) });
+function logGenerationFailure(provider: string, kind: string, model: string, err: unknown) {
+  const error = err as { status?: unknown; name?: unknown } | null;
+  // Exclude request bodies, credentials, provider error text and candidate answers.
+  console.warn(JSON.stringify({
+    event: "interview_generation_failed", provider, kind, model,
+    status: typeof error?.status === "number" ? error.status : undefined,
+    reason: error instanceof Error ? error.name : "InvalidResponse",
+  }));
 }
 
 type AnswerDiagnosis = {
@@ -314,28 +320,54 @@ type Generation = "set" | "turn";
 async function generateQuestions(provider: QuestionProvider, kind: Generation, system: string, prompt: string, signal: AbortSignal) {
   const maxTokens = kind === "set" ? 2000 : 320;
   if (provider === "claude") {
-    const client = getAnthropicClient();
-    if (!client) throw new Error("Claude unavailable");
-    const model = (kind === "set" && process.env["CLAUDE_INTERVIEW_SET_MODEL"]) || process.env["CLAUDE_INTERVIEW_MODEL"] ||
-      (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5");
-    const result = await client.messages.create({
-      model, system, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }],
-    }, { signal });
-    return result.content.map(part => part.type === "text" ? part.text : "").join("");
+    const direct = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
+    const primary = process.env["ANTHROPIC_API_KEY"]?.trim();
+    const base = process.env["ANTHROPIC_BASE_URL"]?.trim() || "https://api.anthropic.com";
+    const connections = [
+      ...(primary ? [{ apiKey: primary, baseURL: base, gateway: base !== "https://api.anthropic.com" }] : []),
+      ...(direct && (direct !== primary || base !== "https://api.anthropic.com")
+        ? [{ apiKey: direct, baseURL: "https://api.anthropic.com", gateway: false }] : []),
+    ];
+    for (const { apiKey, baseURL, gateway } of connections) {
+      signal.throwIfAborted();
+      const model = (kind === "set" && process.env["CLAUDE_INTERVIEW_SET_MODEL"]) || process.env["CLAUDE_INTERVIEW_MODEL"] ||
+        (gateway ? (kind === "set" ? "claude-sonnet-4-5" : "claude-haiku-4-5")
+                 : (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5"));
+      try {
+        const client = new Anthropic({ apiKey, baseURL, maxRetries: 0 });
+        const result = await client.messages.create({
+          model, system, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }],
+        }, { signal });
+        return result.content.map(part => part.type === "text" ? part.text : "").join("");
+      } catch (err) {
+        logGenerationFailure(provider, kind, model, err);
+      }
+    }
+    throw new Error("Claude unavailable");
   }
   if (provider === "gemini") {
-    const client = getGeminiClient();
-    if (!client) throw new Error("Gemini unavailable");
     const model = (kind === "set" && process.env["GEMINI_INTERVIEW_SET_MODEL"]) || process.env["GEMINI_INTERVIEW_MODEL"] ||
       (kind === "set" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite");
-    const result = await client.models.generateContent({
-      model, contents: prompt, config: {
-        systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
-        ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
-        ...(/^gemini-3\.5-flash-lite/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
-      },
-    });
-    return result.text ?? "";
+    const clients = geminiKeys().map(apiKey => () => new GoogleGenAI({ apiKey }));
+    const connect: (() => GoogleGenAI | null)[] = [...clients, getVertexClient];
+    for (const create of connect) {
+      signal.throwIfAborted();
+      try {
+        const client = create();
+        if (!client) continue;
+        const result = await client.models.generateContent({
+          model, contents: prompt, config: {
+            systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
+            ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
+            ...(/^gemini-3\.5-flash-lite/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
+          },
+        });
+        return result.text ?? "";
+      } catch (err) {
+        logGenerationFailure(provider, kind, model, err);
+      }
+    }
+    throw new Error("Gemini unavailable");
   }
 
   const response = await fetch("https://api.x.ai/v1/chat/completions", {
@@ -367,7 +399,9 @@ async function firstValidGeneration<T>(kind: Generation, system: string, prompt:
       const raw = await generateQuestions(source, kind, system, prompt, signal);
       const value = validate(raw);
       if (value !== null) return { source, value };
-    } catch {
+      logGenerationFailure(source, kind, "validation", null);
+    } catch (err) {
+      logGenerationFailure(source, kind, "attempt", err);
       // Unavailable providers and malformed replies both advance to the next provider.
     }
   }
