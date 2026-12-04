@@ -706,31 +706,16 @@ export function buildHumanOpeningV2(params: {
   round?: string;
   variationSeed?: string;
 }): string {
-  const { coachName, role, roleLabel, level, companyType, variationSeed = "open" } = params;
-  const naturalRole = naturalRolePhrase(roleLabel, role);
-  const companyHint =
-    companyType === "startup"
-      ? " in a fast-moving startup setup"
-      : companyType === "mnc"
-        ? " in a structured enterprise team"
-        : companyType === "government"
-          ? " in public service"
-          : "";
-
-  const variants =
-    role === "freshers" || level === "Fresher"
-      ? [
-          `Hi, I'm ${coachName}. Could you tell me a little about yourself?`,
-          `Hello, I'm ${coachName}. Could you introduce yourself?`,
-          `Nice to meet you. I'm ${coachName}. Tell me a little about yourself.`,
-          `Hi, I'm ${coachName}. How would you introduce yourself?`,
-        ]
-      : [
-          `Hi! I'm ${coachName}. Thanks for making time today — to kick things off, tell me a little about yourself and what draws you to ${naturalRole} roles${companyHint}.`,
-          `Welcome! I'm ${coachName}. Let's start with a quick introduction — tell me about your background and one piece of work you're proud of in ${naturalRole}.`,
-          `Good to meet you! I'm ${coachName}. Give me a quick rundown of your experience so far and a challenge you enjoyed solving recently.`,
-          `Great to have you here — I'm ${coachName}. Tell me a bit about yourself and the main strength you'd bring to a ${naturalRole} team${companyHint}.`,
-        ];
+  const { coachName, level, variationSeed = "open" } = params;
+  const variants = level === "Fresher"
+    ? [
+        `Hi, I'm ${coachName}. Could you tell me a little about yourself?`,
+        `Hello, I'm ${coachName}. Could you introduce yourself?`,
+      ]
+    : [
+        `Hi, I'm ${coachName}. Could you give me a quick overview of your recent work?`,
+        `Hello, I'm ${coachName}. How would you describe your professional background?`,
+      ];
 
   let hash = 2166136261;
   for (let i = 0; i < variationSeed.length; i += 1) {

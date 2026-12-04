@@ -165,7 +165,7 @@ export function analyzeAnswerForAdaptation(
   }
   return {
     mode: "next_topic",
-    guidance: "Give a short natural bridge referencing one detail from their answer ('Got it, that helps — let's look at...'), then ask the next question cleanly.",
+    guidance: "Ask the next job-relevant question directly. Connect it to a specific detail only when that detail changes what you would ask. Never open with a generic acknowledgement.",
   };
 }
 
@@ -235,6 +235,8 @@ function sanitizeSpokenOutput(raw: string): string {
     .replace(/[*_`#>]/g, "")
     .replace(/^(?:Ack|Next|Question|Interviewer):\s*/gim, "")
     .replace(/\s+/g, " ")
+    .replace(/^(?:got it(?:,? that helps)?|good to know|thanks for sharing(?: that)?|that makes sense)\s*[.,!—–-]+\s*/i, "")
+    .replace(/^\p{Ll}/u, letter => letter.toUpperCase())
     .trim();
 }
 
