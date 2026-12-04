@@ -245,7 +245,11 @@ export default function Home() {
   // Migrate the former default text without discarding custom admin content.
   const heroSubtitle = configuredSubtitle === "Practise speaking English with an AI teacher who helps in Hindi, Tamil, Telugu, and 10+ Indian languages whenever you get stuck. No classes, no judgement — start your 15-minute free trial right now."
     ? "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes." : configuredSubtitle;
-  const ctaPrimary = useContent("home.hero.startCta", "Start Free");
+  const defaultStartLabel = "Start learning English free";
+  const configuredStartLabel = useContent("home.hero.startCta", defaultStartLabel);
+  const ctaPrimary = ["Start Free", "Start Speaking Free (15 min)"].includes(configuredStartLabel)
+    ? defaultStartLabel
+    : configuredStartLabel;
   const ctaCheck = useContent("home.hero.checkCta", "Practice Interview");
   
   const homePlans = PLANS.filter((p) => p.id === "free" || p.id === "credits");
@@ -292,8 +296,11 @@ export default function Home() {
                   }}
                   className="w-full sm:w-auto"
                 >
-                  {ctaPrimary === "Start Speaking Free (15 min)" ? "Start Free" : ctaPrimary}
-                  <ArrowRight className="h-5 w-5" />
+                  <span className="flex flex-col gap-0.5 py-2">
+                    <span>{ctaPrimary}</span>
+                    <span className="text-xs font-semibold">with your helper language</span>
+                  </span>
+                  <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0" />
                 </PrimaryLink>
                 <SecondaryLink
                   href="/interview-ace"
