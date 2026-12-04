@@ -430,6 +430,8 @@ const BROWSER_LANGUAGE_CODES: Record<string, string> = {
 
 const TUTOR_GEMINI_VOICES: Record<string, string> = {
   priya: "Kore", rohit: "Puck", maya: "Aoede", arjun: "Charon", neha: "Leda", rahul: "Orus",
+  ananya: "Zephyr", priya_coach: "Callirrhoe", meera_coach: "Despina", raj: "Fenrir",
+  vikram: "Enceladus", kabir: "Iapetus", sanjay: "Umbriel", aryan: "Algieba",
 };
 const LOCKED_TUTOR_VOICES = new Set(Object.keys(TUTOR_GEMINI_VOICES));
 

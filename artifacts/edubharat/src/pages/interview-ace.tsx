@@ -573,7 +573,8 @@ function roleLabelFor(
   mapRoleToType: (role: string) => string,
 ): string {
   const savedRole = preferredRole.trim();
-  return savedRole && mapRoleToType(savedRole) === selectedType ? savedRole : typeLabel;
+  const practiceRound = ["freshers", "hr", "self_intro", "communication"].includes(selectedType);
+  return savedRole && (practiceRound || mapRoleToType(savedRole) === selectedType) ? savedRole : typeLabel;
 }
 
 /** Simple Fisher-Yates shuffle so repeated fallbacks (which happen whenever the
@@ -638,6 +639,8 @@ function nextUnusedInterviewQuestion(
     collaboration: ["Tell me about a group project you worked on.", "What would you do if a teammate disagreed with you?"],
     itSkills: ["Which computer applications are you comfortable using?", "How have you used Excel or other digital tools in your studies?"],
   };
+  const bankQuestion = selectQuestionFromBankV2({ role: type, roleLabel, level: experience, competency: areaKey }, askedQuestions, variationSeed).question;
+  if (!isRepeatedInterviewQuestion(bankQuestion, askedQuestions) && !isCannedInterviewQuestion(bankQuestion)) return bankQuestion;
   const cleanRole = spokenRoleLabel(roleLabel);
   const candidates = campus ? [
     ...shuffled(fresherQuestions[areaKey] ?? []),
@@ -1009,13 +1012,11 @@ function InterviewAceContent() {
       // Clear any previous safety timer before starting fresh
       if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
       setCoachSpeaking(true);
-      // Google TTS requests can take up to 20 seconds before browser-voice
-      // fallback begins. Keep the microphone blocked long enough for either
-      // Google audio or the fallback voice to finish.
-
-      const safetyMs = Math.max(text.length * 70 + 8_000, 35_000);
+      const firstAudioTimeoutMs = 45_000;
+      const safetyMs = firstAudioTimeoutMs + Math.max(text.length * 100, 15_000);
       coachSafetyTimerRef.current = setTimeout(() => {
         coachSafetyTimerRef.current = null;
+        synth.stop();
           // Pre-warm the recorder immediately, but ignore speaker echo for
           // 2.5s after TTS ends. This is the same release contract as Live
           // Conversation and avoids mobile "ting/tong" recognition artefacts
@@ -1032,7 +1033,8 @@ function InterviewAceContent() {
         setCoachSpeaking(false);
       }, {
         ...opts,
-        firstAudioTimeoutMs: 850,
+        firstAudioTimeoutMs,
+        speechStyle: "Ask this as a live interviewer in India. Speak clearly in a natural Indian English accent, with conversational emphasis and a brief pause before the question.",
          // Keep interviewer replies brisk and conversational so the candidate
          // gets the next question within the live-turn budget.
          rate: Math.min(
@@ -1086,13 +1088,13 @@ function InterviewAceContent() {
   const mapPreferredRoleToType = (role: string): string => {
     const r = role.toLowerCase();
     if (r.includes("software") || r.includes("developer") || r.includes("engineer") || r.includes("tech")) return "software";
-    if (r.includes("sales manager") || r.includes("sales lead") || r.includes("sales head")) return "sales_manager";
+    if (r.includes("sales manager") || r.includes("sales lead") || r.includes("sales head")) return "sales";
     if (r.includes("sales")) return "sales";
     if (r.includes("market")) return "marketing";
-    if (r.includes("customer") || r.includes("support")) return "customer_service";
-    if (r.includes("bank") || r.includes("finance") || r.includes("bfsi")) return "banking";
-    if (r.includes("data") || r.includes("analytic")) return "data_analytics";
-    if (r.includes("insurance")) return "insurance";
+    if (r.includes("customer") || r.includes("support")) return "bpo";
+    if (/account|finance|chartered/.test(r)) return "finance";
+    if (/bank|bfsi|casa|credit|loan|insurance/.test(r)) return "banking";
+    if (/business analyst|data|analytic/.test(r)) return "business_analyst";
     if (r.includes("operation")) return "operations";
     if (r.includes("government") || r.includes("ssc") || r.includes("upsc")) return "government";
     if (r.includes("fresher") || r.includes("campus")) return "freshers";
@@ -1227,6 +1229,9 @@ function InterviewAceContent() {
   // fallback ordering so two candidates with the same role and answer path do
   // not receive the same short script.
   const questionVariationRef = useRef("");
+  const preparedQuestions = useRef<Record<string, string>>({});
+  const { stream: prepareQuestions, reset: cancelPreparation } = useGeminiStream();
+  useEffect(() => () => cancelPreparation(), [cancelPreparation]);
   // Interview credits are metered per completed block (1 credit each). No block is
   // charged only after completion; this counts completed blocks up to the max
   // (a full session costs at most INTERVIEW_MAX_BLOCKS credits).
@@ -1269,9 +1274,12 @@ function InterviewAceContent() {
     typeMeta.label,
     mapPreferredRoleToType,
   );
+  const practiceRound = ["freshers", "hr", "self_intro", "communication"].includes(type);
+  const mappedRole = profile.preferredRole ? mapPreferredRoleToType(profile.preferredRole) : "";
+  const questionRole = practiceRound && mappedRole && mappedRole !== "hr" ? mappedRole : type;
   const spokenInterviewRoleLabel = spokenRoleLabel(interviewRoleLabel);
-  const domainExpertise = `Interview round: ${roundLabel}. Use this round to choose the competency and the selected role to frame the scenario. For self-introduction focus on presenting relevant experience. For communication assess audience, clarity and listening. For campus interviews accept examples from coursework. Ask one question at a time and probe the candidate’s own example.\n${functionalKnowledgeFor(typeMeta.value, interviewRoleLabel)}
-${questionFrameworkFor(typeMeta.value, interviewRoleLabel, experience, profile.industryPreference)}`;
+  const domainExpertise = `Interview round: ${roundLabel}. Use this round to choose the competency and the selected role to frame the scenario. For self-introduction focus on presenting relevant experience. For communication assess audience, clarity and listening. For campus interviews accept examples from coursework. Ask one question at a time and probe the candidate’s own example.\n${functionalKnowledgeFor(questionRole, interviewRoleLabel)}
+${questionFrameworkFor(questionRole, interviewRoleLabel, experience, profile.industryPreference)}`;
   const currentQ = questions[currentIdx];
   const answeredCount = questions.filter(q => q.answer).length;
 
@@ -1704,22 +1712,29 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       interviewMeterStartedAtRef.current = charge.startedAt ?? Date.now();
     }
     // The opening combines greeting + first question — store as first QA entry
-    let openingText = opening;
-    try {
-      const generated = await streamInterviewNextTurn({
-        coachName: displayCoachName, coachRole: coach.role, candidateName: firstName,
-        filters: { role: typeMeta.value, roleLabel: interviewRoleLabel, level: experience,
-          domain: typeMeta.value, companyType, difficulty, round, language: helperLanguage },
-        conversationHistory: [], askedQuestions: [], isOpening: true, variationSeed: sessionVariation,
-      }, () => {}, 4500);
-      const candidate = keepOneSimpleQuestion(generated.text);
-      if (candidate.includes("?") && candidate.toLowerCase().includes(displayCoachName.toLowerCase())
-        && candidate.split(/\s+/).length <= 32
-        && !/structured enterprise|first full-time|freshers?\s*\/\s*campus/i.test(candidate)) {
-        openingText = candidate;
-      }
-    } catch { /* Natural local introduction remains available during provider outages. */ }
-    const safeOpening = await localizeInterviewQuestion(openingText);
+    // Prepare a structured interview while the candidate hears the introduction.
+    // Live turns still take priority when the answer merits a specific follow-up.
+    preparedQuestions.current = {};
+    void prepareQuestions(
+      `Role: ${spokenInterviewRoleLabel}. Level: ${experience}. Round: ${roundLabel}. Difficulty: ${difficulty}. Company type: ${companyType}.
+${domainExpertise}
+Write one distinct question for each of these keys: ${COMPETENCIES.map(c => c.key).join(", ")}.
+Use observable work decisions specific to this role. For a fresher, offer a realistic situation or accept coursework. For experienced hires, probe decisions, trade-offs and results. Never assume a prior employer. Return one JSON object mapping each key to one short English question ending in a question mark.`,
+      "You design structured interviews for the selected role. Each question must assess one relevant competency in plain, natural language. No introductions, answer hints, or personal demographic questions.",
+      undefined, { endpoint: "/api/ai/stream?provider=quality", maxTokens: 900, timeoutMs: 30_000 },
+    ).then(raw => {
+      if (questionVariationRef.current !== sessionVariation) return;
+      try {
+        const plan = JSON.parse(raw.replace(/^`{3}(?:json)?|`{3}$/gi, "").trim());
+        for (const { key } of COMPETENCIES) {
+          const q = plan?.[key];
+          if (typeof q === "string" && /^[^?\n]{12,240}\?$/.test(q) && !hasInterviewLabelLeak(q) && !isCannedInterviewQuestion(q)) {
+            preparedQuestions.current[key] = q;
+          }
+        }
+      } catch { /* The role-filtered bank covers unavailable or malformed plans. */ }
+    });
+    const safeOpening = await localizeInterviewQuestion(opening);
     turnInFlightRef.current = false;
     answerRef.current = "";
     resumeInterviewListeningRef.current = null;
@@ -1805,7 +1820,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
         asked,
         recoveryArea.key,
         interviewRoleLabel,
-        typeMeta.value,
+        questionRole,
         experience,
         questionVariationRef.current,
       );
@@ -1931,10 +1946,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     })();
     const turnStartedAt = performance.now();
       const minWaitPromise = Promise.resolve();
-        const STREAM_DEADLINE_MS = 1_500;
-    let streamTimedOut = false;
+        const STREAM_DEADLINE_MS = 2_500;
     const streamDeadlinePromise = new Promise<string>(resolve =>
-      setTimeout(() => { streamTimedOut = true; resolve(""); }, STREAM_DEADLINE_MS)
+      setTimeout(() => resolve(""), STREAM_DEADLINE_MS)
     );
 
     setCoachThinking(true);
@@ -1955,10 +1969,10 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             coachRole: coach.role,
             candidateName: firstName,
             filters: {
-              role: typeMeta.value,
+              role: questionRole,
               roleLabel: spokenInterviewRoleLabel,
               level: experience,
-              domain: typeMeta.value,
+              domain: questionRole,
               companyType,
               difficulty,
               round,
@@ -1973,24 +1987,27 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             isOpening: false,
           },
           () => {},
-          1_400,
+          2_450,
         ),
         streamDeadlinePromise.then(() => ({ text: "", source: "timeout" })),
       ]);
-      response = apiResult.text ? `Next: ${apiResult.text}` : "";
+      const prepared = preparedQuestions.current[area.key];
+      const usePrepared = prepared && !isRepeatedInterviewQuestion(prepared, askedQuestions)
+        && (apiResult.source === "fallback" || !apiResult.text);
+      response = usePrepared ? `Next: ${prepared}` : apiResult.text ? `Next: ${apiResult.text}` : "";
     } catch (err) {
       console.error("[Interview Ace] next-turn stream failed", err);
       response = "";
     }
 
-    if (streamTimedOut || !response.trim()) {
+    if (!response.trim()) {
       resetStream();
       const v2Entry = selectQuestionFromBankV2(
         {
-          role: typeMeta.value,
+          role: questionRole,
           roleLabel: interviewRoleLabel,
           level: experience,
-          domain: typeMeta.value,
+          domain: questionRole,
           companyType,
           difficulty,
           round,
@@ -2000,7 +2017,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
         askedQuestions,
         `${questionVariationRef.current}:${askedQuestions.length}`,
       );
-      response = `Next: ${v2Entry.question}`;
+      const prepared = preparedQuestions.current[area.key];
+      response = `Next: ${prepared && !isRepeatedInterviewQuestion(prepared, askedQuestions) ? prepared : v2Entry.question}`;
     }
 
      // Keep a tiny human pause without adding the old multi-second delay. The
@@ -2067,7 +2085,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
 
     // Safety: never let a parsing failure silently end the interview.
     if (!nextQuestion || nextQuestion.split(/\s+/).filter(Boolean).length > 38) {
-      nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, typeMeta.value, experience, questionVariationRef.current);
+      nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, questionRole, experience, questionVariationRef.current);
     }
 
     if (turnRecoveredRef.current || turnGeneration !== turnGenerationRef.current) {
@@ -2079,7 +2097,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       || isCannedInterviewQuestion(nextQuestion)
       || isRepeatedInterviewQuestion(nextQuestion, askedQuestions)
     ) {
-      nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, typeMeta.value, experience, questionVariationRef.current);
+      nextQuestion = nextUnusedInterviewQuestion(askedQuestions, area.key, interviewRoleLabel, questionRole, experience, questionVariationRef.current);
     }
 
       // Speak immediately after the stream or fallback resolves. Do not add a
@@ -2090,6 +2108,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     turnRecoveryTimerRef.current = null;
     setCoachThinking(false);
 
+    if (preparedQuestions.current[area.key] === nextQuestion) delete preparedQuestions.current[area.key];
     // Translation is optional and must not hold up the spoken turn.
     nextQuestion = await Promise.race([localizeInterviewQuestion(nextQuestion), new Promise<string>(resolve => setTimeout(() => resolve(nextQuestion!), 150))]);
     if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;

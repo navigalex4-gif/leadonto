@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-indian-tutor-recovery-v5";
+const TTS_BUILD = "gemini-auto-latest-named-voices-v6";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -221,6 +221,31 @@ function getCandidateApiKeys(): string[] {
   return [...new Set(keys)];
 }
 
+async function generateInteractionAudio(model: string, text: string, style: string, voice: string, key: string): Promise<Buffer> {
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      model, store: false,
+      input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
+      response_format: { type: "audio", mime_type: "audio/wav" },
+      generation_config: { speech_config: [{ voice }] },
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) throw new Error(`Gemini interactions HTTP ${response.status}`);
+  type AudioPart = { type: string; data?: string };
+  const result = await response.json() as { steps?: { type: string; content?: AudioPart[] }[] };
+  const parts = result.steps?.filter(step => step.type === "model_output").flatMap(step => step.content ?? []);
+  const encoded = parts?.find(part => part.type === "audio")?.data;
+  if (!encoded) throw new Error("Gemini interaction returned no audio");
+  const audio = Buffer.from(encoded, "base64");
+  if (audio.length < 44 || audio.toString("ascii", 0, 4) !== "RIFF" || audio.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("Gemini interaction returned an invalid WAV");
+  }
+  return audio;
+}
+
 async function callGeminiTtsEndpoint(
   endpointUrl: string,
   transcriptPrompt: string,
@@ -280,6 +305,14 @@ async function generateGemini(
   for (const model of models) {
     for (const apiKey of keys) {
       if (invalidKeys.has(apiKey)) continue;
+      if (/^gemini-3\.8.*tts/.test(model)) {
+        try {
+          const audio = await generateInteractionAudio(model, text, style, voice, apiKey);
+          return { audio, model };
+        } catch {
+          // Some account/key types expose this model only through generateContent.
+        }
+      }
       const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       try {
         const audio = await speakWithStyle(glUrl, model);
@@ -399,10 +432,8 @@ router.post("/tts", async (req, res) => {
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
   const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak the transcript verbatim in a natural conversational voice. ${typeof speechStyle === "string" ? speechStyle.slice(0, 500) : ""}`;
-  const interviewVoice = /^(ananya|priya_coach|raj|vikram|meera_coach|kabir|sanjay|aryan)$/.test(character);
-  // For interviewer English, prefer explicitly Indian neural voices rather than an accent prompt.
-  // English Guru teachers keep their assigned multilingual Gemini voice in every language.
-  const lockedTutorVoice = /^(priya|rohit|maya|arjun|neha|rahul)$/.test(character);
+  // Every named teacher and interviewer keeps one Gemini voice across languages.
+  const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
   const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
     ? `${voiceSession}:${character}` : null;
   const now = Date.now();
@@ -410,7 +441,7 @@ router.post("/tts", async (req, res) => {
     if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
   }
   const lockedModel = sessionKey ? tutorSessions.get(sessionKey)?.model : undefined;
-  const preferEdge = !lockedTutorVoice && (req.query.provider === "edge" || (interviewVoice && effectiveScriptLang === "English"));
+  const preferEdge = !lockedTutorVoice && req.query.provider === "edge";
   const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = lockedTutorVoice ? undefined : AUDIO_CACHE.get(cacheKey);
   if (cached) {

@@ -12,6 +12,7 @@ export type CompanyType = "startup" | "mnc" | "sme" | "government";
 export type DifficultyLevel = "easy" | "medium" | "hard";
 export type InterviewRound = "hr" | "self_intro" | "communication" | "technical" | "domain";
 export type BankCompetency =
+  | "communication"
   | "education"
   | "personality"
   | "domainKnowledge"
@@ -49,6 +50,96 @@ export type InterviewFiltersV2 = {
 };
 
 export const QUESTION_BANK_V2: QuestionBankEntryV2[] = [
+  {
+    id: "software-work-sample-01",
+    roles: ["software"], domain: "software", competency: "problemSolving",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "A checkout form accepts an empty address. Which test would you write first?",
+    expectedThemes: ["reproduce the boundary case"],
+    followUpProbes: ["What should happen when the field contains only spaces?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "banking-work-sample-01",
+    roles: ["banking"], domain: "banking", competency: "domainKnowledge",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "A customer wants a savings account for irregular income. What would you ask before recommending one?",
+    expectedThemes: ["understand usage and costs"],
+    followUpProbes: ["How would you explain a balance requirement in plain language?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "sales-work-sample-01",
+    roles: ["sales"], domain: "sales", competency: "communication",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "A shop owner has five minutes before customers arrive. What would you ask to find out whether your product fits their business?",
+    expectedThemes: ["discover a business need"],
+    followUpProbes: ["What answer would make you stop pitching?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "operations-work-sample-01",
+    roles: ["operations"], domain: "operations", competency: "problemSolving",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "Two invoices have the same supplier and amount but different invoice numbers. What would you check before releasing payment?",
+    expectedThemes: ["verify source records"],
+    followUpProbes: ["How would you record your decision for the next shift?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "bpo-work-sample-01",
+    roles: ["bpo"], domain: "bpo", competency: "ownership",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "You promised a caller an update today, but the specialist has not replied. What would you tell the caller?",
+    expectedThemes: ["give an accurate update"],
+    followUpProbes: ["How would you make sure the next agent sees that promise?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "business_analyst-work-sample-01",
+    roles: ["business_analyst"], domain: "business_analyst", competency: "problemSolving",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "Sales and finance report different monthly revenue totals. What would you compare before changing the dashboard?",
+    expectedThemes: ["reconcile definitions and dates"],
+    followUpProbes: ["How would you get both teams to agree on a definition?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "marketing-work-sample-01",
+    roles: ["marketing"], domain: "marketing", competency: "domainKnowledge",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "You can test only one audience for a new campaign. How would you choose it?",
+    expectedThemes: ["identify an audience hypothesis"],
+    followUpProbes: ["What result would make you rethink your choice?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "finance-work-sample-01",
+    roles: ["finance"], domain: "finance", competency: "domainKnowledge",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "Your bank statement and cash ledger show different closing balances. Which entries would you check first?",
+    expectedThemes: ["reconcile cash movements"],
+    followUpProbes: ["How would you tell a timing difference from an incorrect entry?", "How would you check that your approach worked?"],
+  },
+  {
+    id: "government-work-sample-01",
+    roles: ["government"], domain: "government", competency: "problemSolving",
+    levels: ["Fresher", "1-2 years", "3-5 years", "5+ years"],
+    rounds: ["hr", "domain", "technical", "communication"], companyTypes: ["startup", "sme", "mnc", "government"],
+    difficulty: "easy",
+    question: "Two villages request the same mobile service visit on the same day. How would you decide the order fairly?",
+    expectedThemes: ["use transparent service criteria"],
+    followUpProbes: ["What would you tell the village scheduled second?", "How would you check that your approach worked?"],
+  },
   // ── Education / Opening & Motivation (Warm, Human) ───────────────────────
   {
     id: "edu-fresher-01",
@@ -153,7 +244,7 @@ export const QUESTION_BANK_V2: QuestionBankEntryV2[] = [
   {
     id: "tech-fresher-03",
     question: "Pick a project you built recently — why did you choose the tech stack or structure you used, and what part would you redesign now?",
-    roles: ["software", "freshers"],
+    roles: ["software"],
     levels: ["Fresher", "1-2 years"],
     domain: "technology",
     companyTypes: ["startup", "mnc", "sme"],
@@ -205,7 +296,7 @@ export const QUESTION_BANK_V2: QuestionBankEntryV2[] = [
   {
     id: "bfsi-kyc-01",
     question: "Suppose a long-time customer is annoyed because you asked for fresh KYC documents before processing their request — how would you handle that conversation?",
-    roles: ["banking", "finance", "customer_service"],
+    roles: ["banking"],
     levels: ["Fresher", "1-2 years", "3-5 years"],
     domain: "banking",
     companyTypes: ["mnc", "sme", "government"],
@@ -221,7 +312,7 @@ export const QUESTION_BANK_V2: QuestionBankEntryV2[] = [
   {
     id: "bfsi-risk-02",
     question: "Walk me through the key things you'd look at before recommending someone for a personal or small-business loan.",
-    roles: ["banking", "finance"],
+    roles: ["banking"],
     levels: ["1-2 years", "3-5 years", "5+ years"],
     domain: "banking",
     companyTypes: ["mnc", "sme", "government"],
@@ -683,8 +774,11 @@ export function selectQuestionFromBankV2(
   const round = (filters.round || "hr").toLowerCase() as InterviewRound;
   const competency = filters.competency;
 
-  const unused = QUESTION_BANK_V2.filter((entry) => !isNearDuplicate(entry.question, askedQuestions));
-  const pool = unused.length > 0 ? unused : QUESTION_BANK_V2;
+  const eligible = QUESTION_BANK_V2.filter(entry =>
+    (entry.roles.includes(role) || entry.roles.includes("all")) && entry.levels.includes(level));
+  const compatible = eligible.length ? eligible : QUESTION_BANK_V2.filter(entry => entry.roles.includes("all"));
+  const unused = compatible.filter(entry => !isNearDuplicate(entry.question, askedQuestions));
+  const pool = unused.length ? unused : compatible;
 
   const scored = pool.map((entry, idx) => {
     let score = 0;
