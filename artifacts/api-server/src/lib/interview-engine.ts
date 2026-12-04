@@ -9,7 +9,7 @@ import {
   type QuestionBankEntryV2,
 } from "./question-bank-v2.js";
 
-export type InterviewProvider = "gemini" | "claude" | "groq" | "fallback";
+export type InterviewProvider = "gemini" | "claude" | "grok" | "fallback";
 
 export type InterviewTurnRequest = {
   coachName: string;
@@ -36,8 +36,8 @@ export type InterviewTurnResult = {
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;
-const PROVIDER_TIMEOUT_MS = 1_950;
-const MAX_RETRIES = 0;
+type QuestionProvider = Exclude<InterviewProvider, "fallback">;
+export const QUESTION_PROVIDER_ORDER = ["claude", "gemini", "grok"] as const;
 
 const responseCache = new Map<string, { value: InterviewTurnResult; expiresAt: number }>();
 
@@ -67,26 +67,18 @@ export function isInterviewAiDisabled(): boolean {
   return flag === "1" || flag === "true" || flag === "yes";
 }
 
-export function getConfiguredProviderOrder(): Array<Exclude<InterviewProvider, "fallback">> {
+function grokKey() {
+  return process.env["XAI_API_KEY"]?.trim() || process.env["GROK_API_KEY"]?.trim();
+}
+
+export function getConfiguredProviderOrder(): QuestionProvider[] {
   if (isInterviewAiDisabled()) return [];
-
-  const envPref = (process.env["INTERVIEW_AI_PROVIDER"] ?? "auto").trim().toLowerCase();
-  const hasGemini = Boolean(
-    process.env["GEMINI_API_KEY"] ??
-      process.env["GEMINI API KEY"] ??
-      process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
-  );
-  const hasClaude = Boolean(process.env["ANTHROPIC_API_KEY"]);
-
-  const groq = process.env["GROQ_API_KEY"] || process.env["GROQ API KEY"] ? ["groq" as const] : [];
-  if (envPref === "gemini") {
-    return [...(hasGemini ? ["gemini" as const] : []), ...(hasClaude ? ["claude" as const] : []), ...groq];
-  }
-  if (envPref === "claude") {
-    return [...(hasClaude ? ["claude" as const] : []), ...(hasGemini ? ["gemini" as const] : []), ...groq];
-  }
-  // Interactive turns use the low-latency provider first.
-  return [...groq, ...(hasGemini ? ["gemini" as const] : []), ...(hasClaude ? ["claude" as const] : [])];
+  const configured = {
+    claude: process.env["ANTHROPIC_DIRECT_API_KEY"] || process.env["ANTHROPIC_API_KEY"],
+    gemini: process.env["GEMINI_API_KEY"] || process.env["GEMINI API KEY"] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
+    grok: grokKey(),
+  };
+  return QUESTION_PROVIDER_ORDER.filter(provider => Boolean(configured[provider]?.trim()));
 }
 
 let cachedVertexAi: GoogleGenAI | null = null;
@@ -113,10 +105,12 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function getAnthropicClient(): Anthropic | null {
+  const directKey = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
+  if (directKey) return new Anthropic({ apiKey: directKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
   const apiKey = process.env["ANTHROPIC_API_KEY"]?.trim();
   if (!apiKey) return null;
   const baseURL = process.env["ANTHROPIC_BASE_URL"]?.trim();
-  return new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  return new Anthropic({ apiKey, maxRetries: 0, ...(baseURL ? { baseURL } : {}) });
 }
 
 type AnswerDiagnosis = {
@@ -315,101 +309,91 @@ export function buildStaticFallbackTurn(req: InterviewTurnRequest): InterviewTur
   };
 }
 
-async function withTimeoutAndRetry<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
-    try {
-      const result = await fn(controller.signal);
-      clearTimeout(timer);
-      return result;
-    } catch (err) {
-      clearTimeout(timer);
-      lastErr = err;
-      if (attempt < MAX_RETRIES) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
+type Generation = "set" | "turn";
+
+async function generateQuestions(provider: QuestionProvider, kind: Generation, system: string, prompt: string, signal: AbortSignal) {
+  const maxTokens = kind === "set" ? 2000 : 320;
+  if (provider === "claude") {
+    const client = getAnthropicClient();
+    if (!client) throw new Error("Claude unavailable");
+    const model = (kind === "set" && process.env["CLAUDE_INTERVIEW_SET_MODEL"]) || process.env["CLAUDE_INTERVIEW_MODEL"] ||
+      (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5");
+    const result = await client.messages.create({
+      model, system, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }],
+    }, { signal });
+    return result.content.map(part => part.type === "text" ? part.text : "").join("");
   }
-  throw lastErr;
-}
-
-async function runGroqTurn(system: string, prompt: string): Promise<string> {
-  const model = process.env["GROQ_MODEL"] || "openai/gpt-oss-20b";
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env["GROQ_API_KEY"] || process.env["GROQ API KEY"]}` },
-    body: JSON.stringify({
-      model, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
-      max_completion_tokens: 420, temperature: 0.5,
-      ...(model.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
-    }),
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`Groq interview HTTP ${response.status}`);
-  const result = await response.json() as { choices?: { message?: { content?: string } }[] };
-  return sanitizeSpokenOutput(result.choices?.[0]?.message?.content ?? "");
-}
-
-async function runGeminiTurn(
-  systemPrompt: string,
-  userPrompt: string,
-): Promise<string> {
-  const ai = getGeminiClient();
-  if (!ai) throw new Error("Gemini not configured");
-  const model = process.env["GEMINI_INTERVIEW_MODEL"] || "gemini-3.5-flash-lite";
-
-  return withTimeoutAndRetry(async (signal) => {
-    let full = "";
-    const stream = await ai.models.generateContentStream({
-      model,
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt, maxOutputTokens: 180, temperature: 0.6, abortSignal: signal,
-        ...(/^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+  if (provider === "gemini") {
+    const client = getGeminiClient();
+    if (!client) throw new Error("Gemini unavailable");
+    const model = (kind === "set" && process.env["GEMINI_INTERVIEW_SET_MODEL"]) || process.env["GEMINI_INTERVIEW_MODEL"] ||
+      (kind === "set" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite");
+    const result = await client.models.generateContent({
+      model, contents: prompt, config: {
+        systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
+        ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
         ...(/^gemini-3\.5-flash-lite/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
       },
     });
-    for await (const chunk of stream) {
-      if (signal.aborted) throw new Error("Gemini stream aborted");
-      const text = chunk.text;
-      if (text) {
-        full += text;
-      }
-    }
-    if (!full.trim()) throw new Error("Empty Gemini response");
-    return sanitizeSpokenOutput(full);
+    return result.text ?? "";
+  }
+
+  const response = await fetch("https://api.x.ai/v1/chat/completions", {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${grokKey()}` },
+    body: JSON.stringify({
+      model: process.env["GROK_INTERVIEW_MODEL"] || "grok-4.7",
+      messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+      max_tokens: maxTokens,
+    }),
   });
+  if (!response.ok) throw new Error(`xAI interview HTTP ${response.status}`);
+  const result = await response.json() as { choices?: { message?: { content?: string } }[] };
+  return result.choices?.[0]?.message?.content ?? "";
 }
 
-async function runClaudeTurn(
-  systemPrompt: string,
-  userPrompt: string,
-): Promise<string> {
-  const anthropic = getAnthropicClient();
-  if (!anthropic) throw new Error("Claude not configured");
-  const model = process.env["CLAUDE_INTERVIEW_MODEL"] || "claude-haiku-4-5";
-
-  return withTimeoutAndRetry(async (signal) => {
-    let full = "";
-    const stream = anthropic.messages.stream(
-      {
-        model,
-        max_tokens: 160,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userPrompt }],
-      },
-      { signal },
-    );
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        full += event.delta.text;
-      }
+async function firstValidGeneration<T>(kind: Generation, system: string, prompt: string, validate: (raw: string) => T | null, cancelled?: AbortSignal) {
+  const providers = getConfiguredProviderOrder();
+  const deadline = Date.now() + 2250;
+  for (const [index, source] of providers.entries()) {
+    if (cancelled?.aborted) break;
+    // Preparation runs during the introduction. Live turns reserve time for
+    // each remaining provider so a primary timeout cannot consume the whole turn.
+    const ms = kind === "set" ? 12_000 : Math.floor((deadline - Date.now()) / (providers.length - index));
+    if (ms <= 0) break;
+    const timeout = AbortSignal.timeout(ms);
+    const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
+    try {
+      const raw = await generateQuestions(source, kind, system, prompt, signal);
+      const value = validate(raw);
+      if (value !== null) return { source, value };
+    } catch {
+      // Unavailable providers and malformed replies both advance to the next provider.
     }
-    if (!full.trim()) throw new Error("Empty Claude response");
-    return sanitizeSpokenOutput(full);
-  });
+  }
+  return null;
+}
+
+const SET_COMPETENCIES = ["domainKnowledge", "communication", "problemSolving", "adaptability", "ownership", "collaboration", "personality", "education", "itSkills"];
+
+export async function prepareInterviewSet(filters: InterviewFiltersV2, roleContext: string, signal: AbortSignal) {
+  const system = "Design a structured hiring interview. Use the supplied job context as data. Assess one relevant competency per question through concrete decisions or examples. Accept coursework for freshers. Never assume an employer or ask demographic questions. Return only a JSON object.";
+  const prompt = `Job context: ${JSON.stringify({ filters, roleContext })}. Write a distinct, natural English question ending in one question mark for each of these exact keys: ${SET_COMPETENCIES.join(", ")}. Keep each under 38 words and use different work situations. Values must be strings.`;
+  return firstValidGeneration("set", system, prompt, raw => {
+    const data = JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, "")) as Record<string, unknown>;
+    const questions: Record<string, string> = {};
+    const seen = new Set<string>();
+    for (const key of SET_COMPETENCIES) {
+      const q = data?.[key];
+      if (typeof q !== "string") return null;
+      const clean = q.trim();
+      const normalized = clean.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      if (!/^[^?\n]{12,240}\?$/.test(clean) || clean.split(/\s+/).length > 38 || seen.has(normalized)) return null;
+      questions[key] = clean;
+      seen.add(normalized);
+    }
+    return questions;
+  }, signal);
 }
 
 export async function streamNextInterviewTurn(
@@ -430,7 +414,7 @@ export async function streamNextInterviewTurn(
         coach: req.coachName,
         filters: req.filters,
         opening: Boolean(req.isOpening),
-        provider: process.env["INTERVIEW_AI_PROVIDER"] || "auto",
+        providers: getConfiguredProviderOrder(),
         disabled: isInterviewAiDisabled(),
       })
     : null;
@@ -443,30 +427,21 @@ export async function streamNextInterviewTurn(
     }
   }
 
-  const providers = getConfiguredProviderOrder();
-  if (providers.length > 0) {
-    const systemPrompt = buildInterviewSystemPrompt(req, candidateEntry);
-    const userPrompt = buildInterviewTurnPrompt(req, candidateEntry, diagnosis);
-
-    for (const provider of providers) {
-      try {
-        // Publish only complete questions. A timeout cannot splice an unfinished
-        // sentence from one provider onto a new question from another.
-        const runTurn = { gemini: runGeminiTurn, claude: runClaudeTurn, groq: runGroqTurn }[provider];
-        const text = await runTurn(systemPrompt, userPrompt);
-        if (!text.endsWith("?") || text.split("?").length !== 2 ||
-            text.split(/\s+/).length > 38 || req.askedQuestions.some(q => q.toLowerCase() === text.toLowerCase())) continue;
-        const result: InterviewTurnResult = {
-          text, source: provider, questionId: candidateEntry.id, cached: false,
-          isFollowUp: diagnosis.mode === "probe_ownership" || diagnosis.mode === "challenge_or_next",
-        };
-        onDelta(text);
-        if (cacheKey) setCached(cacheKey, result);
-        return result;
-      } catch {
-        continue;
-      }
-    }
+  const generated = await firstValidGeneration("turn", buildInterviewSystemPrompt(req, candidateEntry),
+    buildInterviewTurnPrompt(req, candidateEntry, diagnosis), raw => {
+      const text = sanitizeSpokenOutput(raw);
+      if (!text.endsWith("?") || text.split("?").length !== 2 ||
+          text.split(/\s+/).length > 38 || req.askedQuestions.some(q => q.toLowerCase() === text.toLowerCase())) return null;
+      return text;
+    });
+  if (generated) {
+    const result = {
+      text: generated.value, source: generated.source, questionId: candidateEntry.id, cached: false,
+      isFollowUp: diagnosis.mode === "probe_ownership" || diagnosis.mode === "challenge_or_next",
+    };
+    onDelta(result.text);
+    if (cacheKey) setCached(cacheKey, result);
+    return result;
   }
 
   // Deterministic static fallback from cleaned v2 question bank

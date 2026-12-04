@@ -1230,8 +1230,8 @@ function InterviewAceContent() {
   // not receive the same short script.
   const questionVariationRef = useRef("");
   const preparedQuestions = useRef<Record<string, string>>({});
-  const { stream: prepareQuestions, reset: cancelPreparation } = useGeminiStream();
-  useEffect(() => () => cancelPreparation(), [cancelPreparation]);
+  const preparationRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => preparationRequest.current?.abort(), []);
   // Interview credits are metered per completed block (1 credit each). No block is
   // charged only after completion; this counts completed blocks up to the max
   // (a full session costs at most INTERVIEW_MAX_BLOCKS credits).
@@ -1715,25 +1715,28 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // Prepare a structured interview while the candidate hears the introduction.
     // Live turns still take priority when the answer merits a specific follow-up.
     preparedQuestions.current = {};
-    void prepareQuestions(
-      `Role: ${spokenInterviewRoleLabel}. Level: ${experience}. Round: ${roundLabel}. Difficulty: ${difficulty}. Company type: ${companyType}.
-${domainExpertise}
-Write one distinct question for each of these keys: ${COMPETENCIES.map(c => c.key).join(", ")}.
-Use observable work decisions specific to this role. For a fresher, offer a realistic situation or accept coursework. For experienced hires, probe decisions, trade-offs and results. Never assume a prior employer. Return one JSON object mapping each key to one short English question ending in a question mark.`,
-      "You design structured interviews for the selected role. Each question must assess one relevant competency in plain, natural language. No introductions, answer hints, or personal demographic questions.",
-      undefined, { endpoint: "/api/ai/stream?provider=quality", maxTokens: 900, timeoutMs: 30_000 },
-    ).then(raw => {
-      if (questionVariationRef.current !== sessionVariation) return;
-      try {
-        const plan = JSON.parse(raw.replace(/^`{3}(?:json)?|`{3}$/gi, "").trim());
-        for (const { key } of COMPETENCIES) {
-          const q = plan?.[key];
-          if (typeof q === "string" && /^[^?\n]{12,240}\?$/.test(q) && !hasInterviewLabelLeak(q) && !isCannedInterviewQuestion(q)) {
-            preparedQuestions.current[key] = q;
-          }
+    preparationRequest.current?.abort();
+    const request = new AbortController();
+    preparationRequest.current = request;
+    const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
+    void fetch(`${base}/api/interview/question-set`, {
+      method: "POST", credentials: "include", signal: request.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filters: { role: questionRole, roleLabel: spokenInterviewRoleLabel, level: experience, round, difficulty, companyType },
+        roleContext: domainExpertise.slice(0, 5000),
+      }),
+    }).then(async response => {
+      if (!response.ok) return;
+      const { questions: plan } = await response.json();
+      if (questionVariationRef.current !== sessionVariation || request.signal.aborted) return;
+      for (const { key } of COMPETENCIES) {
+        const q = plan?.[key];
+        if (typeof q === "string" && !hasInterviewLabelLeak(q) && !isCannedInterviewQuestion(q)) {
+          preparedQuestions.current[key] = q;
         }
-      } catch { /* The role-filtered bank covers unavailable or malformed plans. */ }
-    });
+      }
+    }).catch(() => { /* Live generation and the role-filtered bank remain available. */ });
     const safeOpening = await localizeInterviewQuestion(opening);
     turnInFlightRef.current = false;
     answerRef.current = "";

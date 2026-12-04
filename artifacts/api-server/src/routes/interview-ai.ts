@@ -5,6 +5,8 @@ import { db, resumeVersionsTable } from "@workspace/db";
 import {
   getConfiguredProviderOrder,
   isInterviewAiDisabled,
+  QUESTION_PROVIDER_ORDER,
+  prepareInterviewSet,
   streamNextInterviewTurn,
 } from "../lib/interview-engine.js";
 import { QUESTION_BANK_V2 } from "../lib/question-bank-v2.js";
@@ -76,12 +78,26 @@ router.get("/interview/status", (_req: Request, res: Response) => {
   const providers = getConfiguredProviderOrder();
   res.json({
     disabled: isInterviewAiDisabled(),
-    preferredProvider: (process.env["INTERVIEW_AI_PROVIDER"] ?? "auto").toLowerCase(),
+    preferredProvider: QUESTION_PROVIDER_ORDER[0],
+    providerOrder: QUESTION_PROVIDER_ORDER,
     activeProviders: providers,
     fallbackReady: true,
     questionBankVersion: "v2",
     questionBankCount: QUESTION_BANK_V2.length,
   });
+});
+
+const SetBody = NextTurnBodySchema.pick({ filters: true }).extend({ roleContext: z.string().max(5000).default("") });
+
+router.post("/interview/question-set", async (req: Request, res: Response) => {
+  const input = SetBody.safeParse(req.body);
+  if (!input.success) { res.status(400).json({ error: "Invalid interview filters" }); return; }
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  const result = await prepareInterviewSet(input.data.filters, input.data.roleContext, controller.signal);
+  if (controller.signal.aborted) return;
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ source: result?.source ?? "fallback", questions: result?.value ?? {} });
 });
 
 router.post("/interview/next-turn", async (req: Request, res: Response) => {
