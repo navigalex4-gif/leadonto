@@ -393,6 +393,7 @@
 /* The composer occupies its own row so neither open panel can cover a message. */
 .guru-workspace-shell {
   display: grid;
+  max-width: 1068px;
   height: 100vh;
   height: var(--guru-visible-height, 100dvh);
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -492,10 +493,62 @@
 .guru-voice-meter-panel { box-sizing: border-box; max-width: 100%; }
 .guru-voice-meter-row > div { min-width: 0; }
 .guru-voice-meter-row p { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.guru-workspace-content { overflow-x: hidden; }
-.guru-workspace-content > .grid { grid-template-columns: minmax(0,1fr); min-width: 0; }
+.guru-workspace-content {
+  container-type: size;
+  overflow-x: hidden;
+}
+.guru-live-stage {
+  display: flex;
+  flex-direction: column;
+  gap: .375rem;
+  min-height: 100cqh;
+}
+.guru-live-stage > #english-guru-live { flex: 1 0 auto; }
+.guru-transcript { overflow-wrap: anywhere; }
+
 @media (min-width: 1024px) {
-  .guru-workspace-content > .grid { grid-template-columns: 248px minmax(0,1fr); }
+  .guru-workspace-content { scrollbar-gutter: stable; padding-bottom: 0; }
+  /* Align the latest turn below sticky controls while filling the space to the composer. */
+  .guru-live-stage { min-height: calc(100cqh + 1.5rem); }
+  .guru-reply-bar { padding-block: .2rem; }
+  .guru-reply-form > input, .guru-reply-form > button, .guru-reply-toggle {
+    height: 2rem;
+    min-height: 2rem;
+  }
+  .guru-persistent-header .leadonto-navbar > div { height: 44px; }
+  .guru-session-header { flex-wrap: nowrap; }
+  .guru-session-header > div:first-child { flex: 1 1 0; }
+  .guru-session-options, .guru-session-header .guru-helper-control { flex: 0 0 auto; }
+  .guru-session-header .guru-helper-control { min-height: 32px; }
+  .guru-session-header .guru-helper-control button { min-width: 100px; }
+  .guru-call-controls[data-live="true"] > div { row-gap: .375rem; }
+  .guru-call-controls[data-live="true"] > div > * { margin-block: 0; }
+  .guru-transcript .text-base { font-size: .875rem; line-height: 1.5; }
+  .guru-transcript .min-h-10 { min-height: 2rem; }
+}
+
+@media (max-width: 639px) {
+  .guru-session-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+  }
+  .guru-session-options {
+    grid-column: 1 / -1;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .guru-session-options > * { flex-shrink: 0; }
+  .guru-workspace-content { padding-inline: .375rem; }
+  .guru-call-controls[data-live="true"] button { min-height: 2.25rem; }
+  .guru-call-controls[data-live="true"] [data-mic-target="true"] {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
+@media (max-width: 639px) and (max-height: 500px) {
+  .guru-live-stage > .guru-call-controls { position: static; }
 }
 .guru-call-controls, .guru-call-controls[data-live="true"] > div { min-width: 0; max-width: 100%; }
 .guru-call-controls[data-live="true"] > div > div:first-child { min-width: 0; max-width: 100%; }

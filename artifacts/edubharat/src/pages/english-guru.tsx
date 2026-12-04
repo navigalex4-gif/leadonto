@@ -2517,7 +2517,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     : suggestions;
 
   return (
-    <div ref={workspaceRef} className="english-workspace guru-workspace-shell container mx-auto w-full min-w-0 max-w-7xl">
+    <div ref={workspaceRef} className="english-workspace guru-workspace-shell mx-auto w-full min-w-0">
       <div className="guru-persistent-header min-w-0">
       <Navbar />
       {/* ── CLEAN TOP BAR WITH EXPLICIT HELPER LANGUAGE CONTROL ── */}
@@ -2530,14 +2530,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             className="guru-compact-home min-h-7 sm:min-h-10 px-2.5 shrink-0"
           />
           <div className="hidden sm:flex items-center gap-1.5 min-w-0">
-            <span className="text-sm font-extrabold tracking-tight text-slate-900">English Guru</span>
-            <span className="rounded-full bg-orange-50 border border-orange-200/80 px-2 py-0.5 text-[10px] font-bold text-orange-800 whitespace-nowrap">
+            <span className="shrink-0 text-sm font-extrabold tracking-tight text-slate-900">English Guru</span>
+            <span className="truncate rounded-full bg-orange-50 border border-orange-200/80 px-2 py-0.5 text-[10px] font-bold text-orange-800" title={copy.beginnerBadge}>
               {copy.beginnerBadge}
             </span>
           </div>
         </div>
 
-        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {/* EXPLICIT HELPER LANGUAGE SELECTOR */}
           <div
             className="guru-helper-control inline-flex items-center gap-1.5 rounded-full border border-orange-300/90 bg-orange-50/90 pl-2.5 pr-1 py-0.5 shadow-2xs min-h-7 sm:min-h-10"
@@ -2568,6 +2567,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </Select>
           </div>
 
+        <div className="guru-session-options flex flex-wrap items-center gap-1">
           <label className="guru-practice-control inline-flex items-center gap-1 rounded-full border bg-white px-2 text-xs font-semibold">
             <span>{uiLang === "Hindi" ? "अभ्यास" : "Practice"}</span>
             <select value={practiceStyle} onChange={event => setPracticeStyle(event.target.value as PracticeStyle)}
@@ -2632,7 +2632,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <TutorSelector currentId={tutorId} onSelect={handleSelectTutor} onClose={() => setShowTutorPicker(false)} />
       )}
 
-      <div className={`grid gap-3.5 ${embedded ? "" : "lg:grid-cols-[248px_1fr]"}`}>
+      <div className={`grid min-w-0 gap-2.5 ${embedded ? "" : "lg:grid-cols-[206px_minmax(0,1fr)] lg:gap-3"}`}>
         {/* ── CALM SIDEBAR (SINGLE COACH CARD, FRIENDLY NAME PROMPT, TOPIC STARTERS) ── */}
         <aside className={`hidden order-2 space-y-2.5 lg:order-1 lg:flex lg:flex-col lg:min-h-0 ${embedded ? "lg:hidden" : ""}`}>
           {/* Unified Coach Card — zero redundant top button or duplicate language badges */}
@@ -2695,6 +2695,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         {/* ── MAIN FIRST-TIME FRIENDLY LEARNING WORKSPACE ── */}
         <main className="order-1 min-w-0 flex flex-col gap-2.5 lg:order-2">
 
+          <div className={liveChat ? "guru-live-stage" : "contents"}>
           {/* Voice controls stay above the conversation in both call and reply modes. */}
                 <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls`} data-live={liveChat}>
                   {liveChat ? (
@@ -2889,7 +2890,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col min-h-0">
             <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 flex-1" : "border-slate-200/90 bg-white"}`}>
-              <CardContent className="pt-2 pb-3 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
+              <CardContent className="px-2.5 pt-2 pb-3 sm:px-5 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
                 {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
@@ -2920,7 +2921,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     : undefined;
 
                   return (
-                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className="min-w-0 space-y-1.5" aria-label="Latest conversation">
+                    <div ref={convScrollRef} data-testid="guru-latest-conversation" className="guru-transcript min-w-0 space-y-1.5" aria-label="Latest conversation">
                       <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -3162,6 +3163,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               </CardContent>
             </Card>
           </section>
+
+          </div>
 
           {/* Mobile / Tablet Compact Coach + Topics Strip */}
           <div className="lg:hidden space-y-2 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs">
