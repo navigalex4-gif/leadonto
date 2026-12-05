@@ -14,6 +14,7 @@ import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GURU_FONT, GURU_COLORS } from "@/components/english/guru-theme";
 
 export interface InterviewFeedbackScreenProps {
+  coachPortrait?: React.ReactNode;
   questionNumber: number;
   totalQuestions: number;
   questionText: string;
@@ -34,6 +35,7 @@ export interface InterviewFeedbackScreenProps {
 }
 
 export function InterviewFeedbackScreen({
+  coachPortrait,
   questionNumber,
   totalQuestions,
   questionText,
@@ -86,6 +88,7 @@ export function InterviewFeedbackScreen({
 
       {/* ── MAIN CONTENT ── */}
       <main className="flex-1 max-w-3xl mx-auto w-full px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+        {coachPortrait}
         {/* Question Header Card */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { SpeakingPortrait, portraitId } from "./speaking-portrait";
 import type { AvatarProps } from "./types";
-import { useMouthLevel, type MouthLevel } from "@/lib/use-edge-tts";
+import { useMouthLevel } from "@/lib/use-edge-tts";
 
 const sizeClasses: Record<string, { container: string; image: string; ring: string; px: number }> = {
   sm: { container: "w-16 h-16", image: "w-16 h-16", ring: "w-16 h-16", px: 64 },
@@ -15,14 +16,13 @@ function FallbackSVG({
   isSpeaking,
   isThinking,
   size,
-  mouth,
 }: {
   gender: "male" | "female";
   isSpeaking: boolean;
   isThinking: boolean;
   size: string;
-  mouth: MouthLevel;
 }) {
+  const mouth = useMouthLevel(isSpeaking);
   const [blink, setBlink] = useState(false);
 
   useEffect(() => {
@@ -94,68 +94,6 @@ function FallbackSVG({
   );
 }
 
-/**
- * Real-audio-driven "talking mouth" for real portrats. We isolate a tight
- * band over the mouth/chin (~42%-59% of the portrait height) via a CSS mask
- * and apply a small jaw-drop hinged at the upper lip — the same visual
- * technique as before, but now the drop amount is the ACTUAL decoded
- * loudness of the audio currently playing (`mouth.openness`, 0-1), not a
- * randomised timer. `mouth.width` adds a hair of horizontal narrowing for
- * brighter/higher sounds. A short CSS transition smooths the ~30-60fps
- * updates into continuous motion without any JS-side easing math. Only
- * mounts while speaking, so the idle photo is pixel-identical to before.
- */
-function PhotoMouth({ imageSrc, px, mouth }: { imageSrc: string; px: number; mouth: MouthLevel }) {
-  // Keep the portrait completely locked in its frame. The previous jaw-drop
-  // translated the masked copy of the whole photo, which made the face bob up
-  // and down. This tiny scale is confined to the mouth band by the mask, so
-  // only the lips/chin give a speaking cue; the head, shoulders, and frame stay still.
-  // The mouth band is deliberately stronger than the old 1.8% puppet-jaw.
-  // At portrait size that was effectively invisible. Keep the motion confined
-  // to the mouth/chin mask so the face never looks stretched.
-  const scaleY = (1 + 0.008 + mouth.openness * 0.052).toFixed(3);
-  const scaleX = (1 - mouth.width * 0.018).toFixed(3);
-  const jawDrop = (mouth.openness * 1.8).toFixed(2);
-
-  return (
-    <div
-      className="absolute inset-0 pointer-events-none"
-      style={{
-        // Only a tight band over the mouth/chin is part of the animated copy; the
-        // upper face and everything below the chin (neck, collar, chest) is fully
-        // masked out so it can never move.
-        //
-        // IMPORTANT: gradient stops use ONE colour (white) with only the alpha
-        // varying — never transparent-vs-black. CSS mask gradients are read as
-        // *luminance* by some browsers/engines and *alpha* by others; black has
-        // zero luminance either way, so a transparent→black→black→transparent
-        // gradient can collapse to "fully hidden everywhere" under a luminance
-        // reading. That un-masks nothing, so the WHOLE photo — not just the
-        // mouth band — is what visibly moves. White has maximum luminance AND
-        // carries the alpha, so this gradient masks correctly under either
-        // interpretation. Do not change these back to transparent/black.
-        WebkitMaskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 42%, rgba(255,255,255,1) 47%, rgba(255,255,255,1) 55%, rgba(255,255,255,0) 59%)",
-        maskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 42%, rgba(255,255,255,1) 47%, rgba(255,255,255,1) 55%, rgba(255,255,255,0) 59%)",
-      }}
-      aria-hidden="true"
-    >
-      <img
-        src={imageSrc}
-        alt=""
-        width={px}
-        height={px}
-        className="w-full h-full object-cover object-top"
-        style={{
-          transformOrigin: "50% 50%",
-          transform: `translateY(${jawDrop}px) scaleY(${scaleY}) scaleX(${scaleX})`,
-          transition: "transform 55ms linear",
-        }}
-        draggable={false}
-      />
-    </div>
-  );
-}
-
 export function AnimatedAvatar({
   name,
   subtitle,
@@ -167,9 +105,7 @@ export function AnimatedAvatar({
   hideCaption = false,
 }: AvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  // Live, audio-driven mouth shape — closed (0,0) whenever this avatar isn't
-  // the one currently speaking, so idle avatars never react to someone else.
-  const mouth = useMouthLevel(isSpeaking);
+  const id = imageSrc && portraitId(imageSrc);
 
   // Reset failure state whenever the source changes so switching tutors works correctly
   useEffect(() => { setImgFailed(false); }, [imageSrc]);
@@ -184,17 +120,13 @@ export function AnimatedAvatar({
           <div
             className={`${sz.container} rounded-2xl overflow-hidden shadow-lg relative`}
           >
-            <img
-              src={imageSrc}
-              alt={name}
-              width={sz.px}
-              height={sz.px}
-              className={`w-full h-full object-cover object-top transition-all duration-75 ${isSpeaking ? "brightness-105" : ""}`}
-              onError={() => setImgFailed(true)}
-              draggable={false}
-            />
-            {/* Talking mouth — real-audio-driven jaw movement on the photo while speaking */}
-            {isSpeaking && imageSrc && <PhotoMouth imageSrc={imageSrc} px={sz.px} mouth={mouth} />}
+            {id ? (
+              <SpeakingPortrait key={id} id={id} original={imageSrc} name={name}
+                isSpeaking={isSpeaking} onError={() => setImgFailed(true)} />
+            ) : (
+              <img src={imageSrc} alt={name} width={sz.px} height={sz.px}
+                className="w-full h-full object-cover object-top" onError={() => setImgFailed(true)} draggable={false} />
+            )}
             {/* Thinking indicator */}
             {isThinking && !isSpeaking && (
               <div className="absolute bottom-0 left-0 right-0 flex justify-center pb-1.5">
@@ -210,7 +142,6 @@ export function AnimatedAvatar({
             isSpeaking={isSpeaking}
             isThinking={isThinking}
             size={size}
-            mouth={mouth}
           />
         )}
 

@@ -177,7 +177,7 @@ const _stopListeners = new Set<() => void>();
 // mouth is driven by the ACTUAL waveform of what's playing, not a timer or
 // a coin-flip, while never touching the playback graph itself.
 // ---------------------------------------------------------------------------
-export type MouthLevel = { openness: number; width: number };
+export type MouthLevel = { openness: number; width: number; question?: boolean };
 const CLOSED_MOUTH: MouthLevel = { openness: 0, width: 0 };
 let _mouthLevel: MouthLevel = CLOSED_MOUTH;
 const _mouthListeners = new Set<(m: MouthLevel) => void>();
@@ -186,7 +186,8 @@ function publishMouthLevel(m: MouthLevel): void {
   // Skip near-identical updates (e.g. repeated silence) to avoid pointless re-renders.
   if (
     Math.abs(m.openness - _mouthLevel.openness) < 0.012 &&
-    Math.abs(m.width - _mouthLevel.width) < 0.012
+    Math.abs(m.width - _mouthLevel.width) < 0.012 &&
+    Boolean(m.question) === Boolean(_mouthLevel.question)
   ) {
     return;
   }
@@ -455,6 +456,13 @@ function chooseBrowserVoice(language: string, gender: "male" | "female"): Speech
     ?? null;
 }
 
+// Device voices do not expose PCM. Approximate syllables from playback time,
+// resetting the phase at word boundaries when the speech engine supplies them.
+function estimatedArticulation(seconds: number, question: boolean): MouthLevel {
+  const syllable = Math.abs(Math.sin(seconds * 12.7) * Math.cos(seconds * 3.1));
+  return { openness: syllable * 0.72, width: Math.abs(Math.sin(seconds * 7.2)) * 0.45, question };
+}
+
 /**
  * Browser speech is the last-resort safety net when the server TTS request or
  * audio playback fails. It is intentionally kept in the same global generation
@@ -479,11 +487,35 @@ function speakWithBrowserFallback(
     utterance.pitch = Math.max(0.5, Math.min(options.pitch ?? (gender === "female" ? 1.05 : 0.92), 2));
     const generation = _speakGen;
     let completed = false;
+    let animation = 0;
+    let boundary = 0;
+    const question = /[?？؟]/u.test(text);
+    const animate = (now: number) => {
+      if (completed || generation !== _speakGen || _browserUtterance !== utterance) return;
+      publishMouthLevel(estimatedArticulation((now - boundary) / 1000, question));
+      animation = requestAnimationFrame(animate);
+    };
+    const startMotion = () => {
+      cancelAnimationFrame(animation);
+      boundary = performance.now();
+      animation = requestAnimationFrame(animate);
+    };
+    utterance.onstart = startMotion;
+    utterance.onresume = startMotion;
+    utterance.onboundary = () => { boundary = performance.now(); };
+    utterance.onpause = () => {
+      cancelAnimationFrame(animation);
+      if (generation === _speakGen) publishMouthLevel(CLOSED_MOUTH);
+    };
     const finish = () => {
+      cancelAnimationFrame(animation);
       if (completed) return;
       completed = true;
       if (_browserUtterance === utterance) _browserUtterance = null;
-      if (generation === _speakGen) onDone();
+      if (generation === _speakGen) {
+        publishMouthLevel(CLOSED_MOUTH);
+        onDone();
+      }
     };
     utterance.onend = finish;
     utterance.onerror = finish;
@@ -690,33 +722,43 @@ function playChunkChain(
       const rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
       audio.playbackRate = rate;
 
-      // Decode for lip-sync IN PARALLEL with playback starting below — this
-      // never blocks or touches the playback graph, so it can't affect the
-      // autoplay unlock. If it fails for any reason, envelope stays null and
-      // the mouth simply doesn't animate for this chunk (playback is fine).
+      // Decode alongside playback so visual preparation never delays the voice.
       let envelope: Envelope | null = null;
       void computeEnvelope(blob).then((env) => { envelope = env; });
-
+      const question = /[?？؟]/u.test(chunkText);
+      let animation = 0;
+      let finished = false;
       const tick = () => {
-        // Stop the instant this chunk is no longer the live one — natural
-        // end, error, or a newer speak()/stop() — and leave the mouth closed.
-        if (myGen !== _speakGen || _audio !== audio) { publishMouthLevel(CLOSED_MOUTH); return; }
-        if (!audio.paused && envelope) {
-          const idx = audio.currentTime / envelope.hop;
-          const i0 = Math.max(0, Math.floor(idx));
+        if (finished || myGen !== _speakGen || _audio !== audio) return;
+        if (audio.paused || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+          publishMouthLevel(CLOSED_MOUTH);
+        } else if (envelope) {
+          const idx = Math.min(envelope.openness.length - 1, audio.currentTime / envelope.hop);
+          const i0 = Math.floor(idx);
           const i1 = Math.min(i0 + 1, envelope.openness.length - 1);
           const frac = idx - i0;
-          const o0 = envelope.openness[Math.min(i0, envelope.openness.length - 1)] ?? 0;
-          const o1 = envelope.openness[i1] ?? o0;
-          const w0 = envelope.width[Math.min(i0, envelope.width.length - 1)] ?? 0;
-          const w1 = envelope.width[i1] ?? w0;
-          publishMouthLevel({ openness: o0 + (o1 - o0) * frac, width: w0 + (w1 - w0) * frac });
+          const o0 = envelope.openness[i0] ?? 0;
+          const w0 = envelope.width[i0] ?? 0;
+          publishMouthLevel({
+            openness: o0 + ((envelope.openness[i1] ?? o0) - o0) * frac,
+            width: w0 + ((envelope.width[i1] ?? w0) - w0) * frac,
+            question,
+          });
+        } else if (audio.currentTime > 0) {
+          publishMouthLevel(estimatedArticulation(audio.currentTime, question));
         }
-        requestAnimationFrame(tick);
+        animation = requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
+      animation = requestAnimationFrame(tick);
+      const finishVisuals = () => {
+        if (finished) return false;
+        finished = true;
+        cancelAnimationFrame(animation);
+        return myGen === _speakGen;
+      };
 
       const advance = () => {
+        if (!finishVisuals()) return;
         URL.revokeObjectURL(url);
         if (_url === url) _url = null;
         if (_audio === audio) _audio = null;
@@ -729,6 +771,7 @@ function playChunkChain(
         }
       };
       const failed = () => {
+        if (!finishVisuals()) return;
         console.error("[TTS] Browser could not play the Google WAV audio blob");
         URL.revokeObjectURL(url);
         if (_url === url) _url = null;

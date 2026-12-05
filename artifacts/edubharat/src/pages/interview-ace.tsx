@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { useHistory } from "@/lib/use-history";
 import { useGeminiStream } from "@/lib/use-gemini-stream";
 import { useSpeechRecognition } from "@/lib/use-speech-recognition";
-import { useGoogleTTS, unlockAudio, useMouthLevel } from "@/lib/use-edge-tts";
+import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
 import { useStudentProfile } from "@/lib/use-student-profile";
 import { useAuth } from "@/lib/use-auth";
 import { useCredits, chargeInterview, tickInterview, endInterview, interviewCreditCost, interviewBlockSeconds, INTERVIEW_MAX_BLOCKS } from "@/lib/use-credits";
@@ -977,10 +977,6 @@ function InterviewAceContent() {
   const { text: streamText, isStreaming, stream, reset: resetStream } = useGeminiStream();
   const synth = useGoogleTTS();
   const speech = useSpeechRecognition("English", { realtime: true, silenceMs: 650 });
-  // Real-time loudness of whatever the coach is currently saying — drives the
-  // voice-visualiser bars below with the actual waveform instead of a canned
-  // CSS pulse. Closed/zero automatically whenever the coach isn't speaking.
-  const mouth = useMouthLevel(synth.isSpeaking);
   // Tracks whether the coach is currently speaking (TTS active). The auto-listen
   // effect checks this so it never restarts the mic while the coach is mid-speech,
   // fixing the "stops after 1 question" bug caused by the effect firing eagerly
@@ -1034,7 +1030,7 @@ function InterviewAceContent() {
       }, {
         ...opts,
         firstAudioTimeoutMs,
-        speechStyle: "Ask this as a live interviewer in India. Speak clearly in a natural Indian English accent, with conversational emphasis and a brief pause before the question.",
+        speechStyle: "Speak directly to one candidate in a natural Indian English accent. Let acknowledgements sound attentive, give the main point a little emphasis, and leave a short beat before a follow-up question. Use a relaxed, falling cadence for closing remarks.",
          // Keep interviewer replies brisk and conversational so the candidate
          // gets the next question within the live-turn budget.
          rate: Math.min(
@@ -2850,7 +2846,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         {/* Hero */}
         <div className="text-center">
           <div className="flex justify-center mb-4">
-            <AnimatedAvatar name={displayCoachName} subtitle={coach.role} isSpeaking={false} gender={coach.gender} size="lg" imageSrc={coach.imageSrc} />
+            <AnimatedAvatar name={displayCoachName} subtitle={coach.role} isSpeaking={synth.isSpeaking} gender={coach.gender} size="lg" imageSrc={coach.imageSrc} />
           </div>
           <h1 className="text-3xl sm:text-4xl font-display font-bold text-secondary mt-2 mb-3">Interview Complete!</h1>
           {autoEndMessage && (
@@ -3184,6 +3180,8 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
     const answeredQ = questions[microFeedback.index] || currentQ;
     return (
       <InterviewFeedbackScreen
+        coachPortrait={synth.isSpeaking && <AnimatedAvatar name={displayCoachName} subtitle={coach.role}
+          isSpeaking gender={coach.gender} size="md" imageSrc={coach.imageSrc} />}
         questionNumber={(microFeedback.index ?? currentIdx) + 1}
         totalQuestions={Math.max(questions.length, (microFeedback.index ?? currentIdx) + 1)}
         questionText={answeredQ?.question || "Interview Question"}
