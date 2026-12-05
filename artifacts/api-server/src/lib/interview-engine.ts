@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import {
   buildHumanOpeningV2,
   naturalRolePhrase,
@@ -322,17 +322,16 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
   if (provider === "claude") {
     const direct = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
     const primary = process.env["ANTHROPIC_API_KEY"]?.trim();
-    const base = process.env["ANTHROPIC_BASE_URL"]?.trim() || "https://api.anthropic.com";
+    const base = (process.env["ANTHROPIC_BASE_URL"]?.trim() || "https://api.anthropic.com").replace(/\/v1\/?$/, "").replace(/\/$/, "");
     const connections = [
-      ...(primary ? [{ apiKey: primary, baseURL: base, gateway: base !== "https://api.anthropic.com" }] : []),
+      ...(primary ? [{ apiKey: primary, baseURL: base }] : []),
       ...(direct && (direct !== primary || base !== "https://api.anthropic.com")
-        ? [{ apiKey: direct, baseURL: "https://api.anthropic.com", gateway: false }] : []),
+        ? [{ apiKey: direct, baseURL: "https://api.anthropic.com" }] : []),
     ];
-    for (const { apiKey, baseURL, gateway } of connections) {
+    for (const { apiKey, baseURL } of connections) {
       signal.throwIfAborted();
       const model = (kind === "set" && process.env["CLAUDE_INTERVIEW_SET_MODEL"]) || process.env["CLAUDE_INTERVIEW_MODEL"] ||
-        (gateway ? (kind === "set" ? "claude-sonnet-4-5" : "claude-haiku-4-5")
-                 : (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5"));
+        (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5");
       try {
         const client = new Anthropic({ apiKey, baseURL, maxRetries: 0 });
         const result = await client.messages.create({
@@ -348,24 +347,40 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
   if (provider === "gemini") {
     const model = (kind === "set" && process.env["GEMINI_INTERVIEW_SET_MODEL"]) || process.env["GEMINI_INTERVIEW_MODEL"] ||
       (kind === "set" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite");
-    const clients = geminiKeys().map(apiKey => () => new GoogleGenAI({ apiKey }));
-    const connect: (() => GoogleGenAI | null)[] = [...clients, getVertexClient];
-    for (const create of connect) {
+    for (const apiKey of geminiKeys()) {
       signal.throwIfAborted();
       try {
-        const client = create();
-        if (!client) continue;
-        const result = await client.models.generateContent({
-          model, contents: prompt, config: {
-            systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
-            ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
-            ...(/^gemini-3\.5-flash-lite/.test(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
-          },
+        const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            model, input: prompt, system_instruction: system, store: false,
+            generation_config: { max_output_tokens: maxTokens, thinking_level: "minimal" },
+            ...(kind === "set" ? { response_format: { type: "text", mime_type: "application/json" } } : {}),
+          }),
+          signal: kind === "set" ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : signal,
         });
-        return result.text ?? "";
+        if (!response.ok) throw Object.assign(new Error("Gemini request failed"), { status: response.status });
+        type Content = { type: string; text?: string };
+        const result = await response.json() as { steps?: { type: string; content?: Content[] }[] };
+        const text = result.steps?.filter(step => step.type === "model_output")
+          .flatMap(step => step.content ?? []).filter(part => part.type === "text")
+          .map(part => part.text ?? "").join("").trim();
+        if (text) return text;
       } catch (err) {
         logGenerationFailure(provider, kind, model, err);
       }
+    }
+    signal.throwIfAborted();
+    const vertex = getVertexClient();
+    if (vertex) {
+      const result = await vertex.models.generateContent({
+        model, contents: prompt, config: {
+          systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
+          ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
+        },
+      });
+      return result.text ?? "";
     }
     throw new Error("Gemini unavailable");
   }
@@ -391,7 +406,7 @@ async function firstValidGeneration<T>(kind: Generation, system: string, prompt:
     if (cancelled?.aborted) break;
     // Preparation runs during the introduction. Live turns reserve time for
     // each remaining provider so a primary timeout cannot consume the whole turn.
-    const ms = kind === "set" ? 12_000 : Math.floor((deadline - Date.now()) / (providers.length - index));
+    const ms = kind === "set" ? (source === "gemini" ? 30_000 : 12_000) : Math.floor((deadline - Date.now()) / (providers.length - index));
     if (ms <= 0) break;
     const timeout = AbortSignal.timeout(ms);
     const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;

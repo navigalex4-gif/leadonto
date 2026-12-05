@@ -15,7 +15,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Indian English",
     intro:
       "Hi! I'm Priya Ma'am. I'll help you speak English naturally and confidently — no judgment, only encouragement. Let's practice together!",
-    imageSrc: "/images/tutor-priya.jpg",
+    imageSrc: "/images/front-facing/tutor-priya.webp",
     accentColor: "#F97316",
   },
   {
@@ -32,7 +32,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Indian English",
     intro:
       "Hello! I'm Rohit Sir. I focus on English you'll actually use at work — emails, meetings, presentations. Let's make you sound professional.",
-    imageSrc: "/images/tutor-rohit.jpg",
+    imageSrc: "/images/front-facing/tutor-rohit.webp",
     accentColor: "#3B82F6",
   },
   {
@@ -49,8 +49,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Neutral Indian English",
     intro:
       "Namaste! I'm Maya Ma'am. I specialize in business English — writing, negotiation, and executive communication. Ready to elevate your professional language?",
-    // Interview Ace must not reuse Maya Ma'am's English Guru portrait.
-    imageSrc: "/images/tutor-maya.jpg",
+    imageSrc: "/images/front-facing/tutor-maya.webp",
     accentColor: "#0D9488",
   },
   {
@@ -67,7 +66,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Indian English",
     intro:
       "Hey! I'm Arjun Sir. I'll train you to answer interview questions clearly and confidently in English. Practice makes perfect — let's go!",
-    imageSrc: "/images/tutor-arjun.jpg",
+    imageSrc: "/images/front-facing/tutor-arjun.webp",
     accentColor: "#8B5CF6",
   },
   {
@@ -84,7 +83,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Clear Indian English",
     intro:
       "Hello! I'm Neha Ma'am. I help you pronounce English clearly so people understand you instantly. Say words the right way and build real confidence!",
-    imageSrc: "/images/tutor-neha.jpg",
+    imageSrc: "/images/front-facing/tutor-neha.webp",
     accentColor: "#EC4899",
   },
   {
@@ -101,7 +100,7 @@ export const TUTORS: TutorPersona[] = [
     accent: "Indian English",
     intro:
       "Hi there! I'm Rahul Sir. Grammar is the foundation of confident English — I'll teach it the easy way with real examples from daily Indian life.",
-    imageSrc: "/images/tutor-rohit.jpg", // reuse rohit image, slightly different pose via styling
+    imageSrc: "/images/front-facing/tutor-rohit.webp",
     accentColor: "#F59E0B",
   },
 ];
@@ -113,7 +112,7 @@ export const INTERVIEW_COACHES = [
     role: "Fresher Sales Coach",
     gender: "female" as const,
     voiceStyle: "ananya",
-    imageSrc: "/images/tutor-maya.jpg",
+    imageSrc: "/images/front-facing/tutor-maya.webp",
     accentColor: "#A855F7",
     specialty: "Fresher Sales, Marketing & Comm",
     icon: "📣",
@@ -128,7 +127,7 @@ export const INTERVIEW_COACHES = [
     role: "Campus Placement Coach",
     gender: "female" as const,
     voiceStyle: "priya_coach",
-    imageSrc: "/images/tutor-priya.jpg",
+    imageSrc: "/images/front-facing/tutor-priya.webp",
     accentColor: "#F97316",
     specialty: "Freshers & Campus",
     icon: "🌱",
@@ -143,7 +142,7 @@ export const INTERVIEW_COACHES = [
     role: "Senior HR Coach",
     gender: "male" as const,
     voiceStyle: "raj",
-    imageSrc: "/images/lead-onto-raj.webp",
+    imageSrc: "/images/front-facing/lead-onto-raj.webp",
     accentColor: "#1E3A5F",
     specialty: "Behavioral & HR",
     icon: "🎯",
@@ -158,7 +157,7 @@ export const INTERVIEW_COACHES = [
     role: "Technical Interview Coach",
     gender: "male" as const,
     voiceStyle: "vikram",
-    imageSrc: "/images/lead-onto-vikram.webp",
+    imageSrc: "/images/front-facing/lead-onto-vikram.webp",
     accentColor: "#3B82F6",
     specialty: "Technical & Engineering",
     icon: "⚙️",
@@ -173,7 +172,7 @@ export const INTERVIEW_COACHES = [
     role: "Sales, Marketing & BPO Coach",
     gender: "female" as const,
     voiceStyle: "meera_coach",
-    imageSrc: "/images/lead-onto-meera.webp",
+    imageSrc: "/images/front-facing/lead-onto-meera.webp",
     accentColor: "#E11D48",
     specialty: "Experienced Sales, Marketing & BPO",
     icon: "☎️",
@@ -188,7 +187,7 @@ export const INTERVIEW_COACHES = [
     role: "Business Analyst Coach",
     gender: "male" as const,
     voiceStyle: "kabir",
-    imageSrc: "/images/lead-onto-kabir.webp",
+    imageSrc: "/images/front-facing/lead-onto-kabir.webp",
     accentColor: "#2563EB",
     specialty: "Requirements, Data & Stakeholders",
     icon: "📊",
@@ -203,7 +202,7 @@ export const INTERVIEW_COACHES = [
     role: "Senior Sales Coach",
     gender: "male" as const,
     voiceStyle: "sanjay",
-    imageSrc: "/images/lead-onto-sanjay.webp",
+    imageSrc: "/images/front-facing/lead-onto-sanjay.webp",
     accentColor: "#EA580C",
     specialty: "Enterprise Sales & Leadership",
     icon: "📈",
@@ -218,7 +217,7 @@ export const INTERVIEW_COACHES = [
     role: "Finance & Banking Coach",
     gender: "male" as const,
     voiceStyle: "aryan",
-    imageSrc: "/images/lead-onto-aryan.webp",
+    imageSrc: "/images/front-facing/lead-onto-aryan.webp",
     accentColor: "#0D9488",
     specialty: "Finance, Banking & BFSI",
     icon: "🏦",

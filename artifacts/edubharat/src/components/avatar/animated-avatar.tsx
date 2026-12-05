@@ -96,7 +96,7 @@ function FallbackSVG({
 
 /**
  * Real-audio-driven "talking mouth" for real portrats. We isolate a tight
- * band over the mouth/chin (~49%-66% of the portrait height) via a CSS mask
+ * band over the mouth/chin (~42%-59% of the portrait height) via a CSS mask
  * and apply a small jaw-drop hinged at the upper lip — the same visual
  * technique as before, but now the drop amount is the ACTUAL decoded
  * loudness of the audio currently playing (`mouth.openness`, 0-1), not a
@@ -134,8 +134,8 @@ function PhotoMouth({ imageSrc, px, mouth }: { imageSrc: string; px: number; mou
         // mouth band — is what visibly moves. White has maximum luminance AND
         // carries the alpha, so this gradient masks correctly under either
         // interpretation. Do not change these back to transparent/black.
-        WebkitMaskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 49%, rgba(255,255,255,1) 54%, rgba(255,255,255,1) 61%, rgba(255,255,255,0) 66%)",
-        maskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 49%, rgba(255,255,255,1) 54%, rgba(255,255,255,1) 61%, rgba(255,255,255,0) 66%)",
+        WebkitMaskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 42%, rgba(255,255,255,1) 47%, rgba(255,255,255,1) 55%, rgba(255,255,255,0) 59%)",
+        maskImage: "linear-gradient(to bottom, rgba(255,255,255,0) 42%, rgba(255,255,255,1) 47%, rgba(255,255,255,1) 55%, rgba(255,255,255,0) 59%)",
       }}
       aria-hidden="true"
     >
@@ -146,7 +146,7 @@ function PhotoMouth({ imageSrc, px, mouth }: { imageSrc: string; px: number; mou
         height={px}
         className="w-full h-full object-cover object-top"
         style={{
-          transformOrigin: "50% 55%",
+          transformOrigin: "50% 50%",
           transform: `translateY(${jawDrop}px) scaleY(${scaleY}) scaleX(${scaleX})`,
           transition: "transform 55ms linear",
         }}
@@ -182,7 +182,7 @@ export function AnimatedAvatar({
       <div className="relative">
         {hasImage ? (
           <div
-            className={`${sz.container} rounded-2xl overflow-hidden shadow-lg relative ${isSpeaking ? "avatar-speaking" : ""}`}
+            className={`${sz.container} rounded-2xl overflow-hidden shadow-lg relative`}
           >
             <img
               src={imageSrc}

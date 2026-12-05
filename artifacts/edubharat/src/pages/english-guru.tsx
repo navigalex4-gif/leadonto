@@ -34,7 +34,7 @@ import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
-import { getSavedLanguageSettings, saveLanguageSettings } from "@/components/shared/language-sheet";
+import { saveLanguageSettings } from "@/components/shared/language-sheet";
 import {
   getWorkspaceCopy,
   HELPER_LANGUAGE_OPTIONS,
@@ -880,29 +880,22 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const [uiLang, setUiLang] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get("lang");
     if (requested) return normalizeHelperLanguage(requested);
-    const savedSheet = getSavedLanguageSettings().helpLang;
-    return normalizeHelperLanguage(savedSheet || profile.preferredLanguage);
+    return normalizeHelperLanguage(profile.preferredLanguage || "English");
   });
 
   const [level, setLevel] = useState(() => mapEnglishLevel(profile.englishLevel));
   const [tutorId, setTutorId] = useState(() => {
-    // Priya was the old implicit default. Treat that untouched legacy profile
-    // as the new Maya landing default, while preserving an explicitly chosen
-    // tutor once the learner has a name/profile selection.
-    const legacyDefault = profile.preferredTutor === "priya" && profile.voiceStyle === "priya";
-    if (legacyDefault) return "maya";
-    // Prefer preferredTutor field; fallback to voiceStyle match
     const byId = TUTORS.find(t => t.id === profile.preferredTutor);
     if (byId) return byId.id;
     const match = TUTORS.find(t => t.voiceStyle === profile.voiceStyle);
-    return match?.id ?? "maya";
+    return match?.id ?? "priya";
   });
   const [showTutorPicker, setShowTutorPicker] = useState(false);
 
   const tutor = getTutorById(tutorId) ?? TUTORS[0]!;
 
   const [convHistory, setConvHistory] = useState<{ role: "user" | "ai"; text: string }[]>([]);
-  const [practiceStyle, setPracticeStyle] = useState<PracticeStyle>("conversation");
+  const [practiceStyle, setPracticeStyle] = useState<PracticeStyle>("coaching");
   const [convInput, setConvInput] = useState("");
   const [liveChat, setLiveChat] = useState(false);
   const [showCreditGate, setShowCreditGate] = useState(false);
@@ -1007,8 +1000,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   }, [user?.name, profile.name, updateProfile]);
 
   useEffect(() => {
-    const normalized = normalizeHelperLanguage(profile.preferredLanguage);
-    if (embedded && requestedLang && !requestedLangAppliedRef.current) {
+    const normalized = normalizeHelperLanguage(profile.preferredLanguage || "English");
+    if (requestedLang && !requestedLangAppliedRef.current) {
       const requested = normalizeHelperLanguage(requestedLang);
       requestedLangAppliedRef.current = true;
       setUiLang(requested);
@@ -1022,7 +1015,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     if (normalized !== profile.preferredLanguage) {
       updateProfile({ preferredLanguage: normalized });
     }
-  }, [embedded, profile.preferredLanguage, requestedLang, updateProfile]);
+  }, [profile.preferredLanguage, requestedLang, updateProfile]);
 
   // Keep Turn 1 starter replies synchronized whenever uiLang changes (initial hydration or selector)
   useEffect(() => {
@@ -1108,10 +1101,10 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Sync tutor to profile when profile changes externally
   useEffect(() => {
     const byId = TUTORS.find(t => t.id === profile.preferredTutor);
-    const byStyle = TUTORS.find(t => t.voiceStyle === (tutor?.voiceStyle || tutor?.id || 'priya'));
+    const byStyle = TUTORS.find(t => t.voiceStyle === profile.voiceStyle);
     const preferred = byId ?? byStyle;
     if (preferred && preferred.id !== tutorId) setTutorId(preferred.id);
-  }, [profile.preferredTutor, (tutor?.voiceStyle || tutor?.id || 'priya'), tutorId]);
+  }, [profile.preferredTutor, profile.voiceStyle, tutorId]);
 
   const speak = useCallback((text: string, language = uiLang, onEnd?: () => void, opts: { rate?: number; nativeLanguage?: string; forceNativeLanguage?: boolean; queueSpeech?: boolean; speechStyle?: string; voiceGender?: "male" | "female"; voiceStyle?: string } = {}) => {
     const t = stripMarkdownForSpeech(text)
@@ -2808,7 +2801,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           className={`min-h-14 h-14 rounded-xl font-bold text-sm px-4 justify-center shadow-2xs transition ${
                             speech.isListening
                               ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
-                              : "bg-[#F97316] hover:bg-[#EA580C] text-white"
+                              : "border border-rose-200 bg-[#fff5f7] text-rose-900 hover:bg-rose-100"
                           }`}
                         >
                           {speech.isListening ? (
