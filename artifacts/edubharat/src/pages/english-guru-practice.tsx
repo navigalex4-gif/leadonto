@@ -1,3 +1,5 @@
+import { AnimatedAvatar } from "@/components/avatar";
+import { getTutorById, TUTORS } from "@/lib/tutors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
@@ -158,6 +160,7 @@ export default function EnglishGuruPractice() {
   const gam = useGamification(streak);
   const { profile } = useStudentProfile();
   const tts = useGoogleTTS();
+  const tutor = getTutorById(profile.preferredTutor || "priya") ?? TUTORS[0]!;
   const [index, setIndex] = useState(0);
   const [openWord, setOpenWord] = useState<string | null>(null);
   const [result, setResult] = useState<WordResult[] | null>(null);
@@ -219,13 +222,13 @@ export default function EnglishGuruPractice() {
 
   const speakSentence = useCallback((rate: number) => {
     setOpenWord(null);
-    void tts.speak(drill.en, "English", undefined, { rate, voiceStyle: "priya" });
-  }, [tts, drill.en]);
+    void tts.speak(drill.en, "English", undefined, { rate, voiceStyle: tutor.voiceStyle, voiceGender: tutor.voiceGender });
+  }, [tts, drill.en, tutor]);
 
   const speakWord = useCallback((word: string) => {
     setOpenWord((current) => (current === word ? null : word));
-    void tts.speak(word, "English", undefined, { rate: 0.75, voiceStyle: "priya" });
-  }, [tts]);
+    void tts.speak(word, "English", undefined, { rate: 0.75, voiceStyle: tutor.voiceStyle, voiceGender: tutor.voiceGender });
+  }, [tts, tutor]);
 
   const next = useCallback(() => {
     mic.stop();
@@ -280,7 +283,8 @@ export default function EnglishGuruPractice() {
 
         <section className="mt-4 rounded-3xl border border-[#e6e1da] bg-white p-5 shadow-sm">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#ffe2d3] font-extrabold text-[#a43a13]">P</div>
+            <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
+              imageSrc={tutor.imageSrc} isSpeaking={tts.isSpeaking} size="sm" hideCaption />
             <button
               type="button"
               onClick={() => speakSentence(1)}

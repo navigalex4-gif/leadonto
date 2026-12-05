@@ -2690,8 +2690,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
           <div className={liveChat ? "guru-live-stage" : "contents"}>
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 ${embedded ? "" : "lg:block"}`} data-live={liveChat}>
-                  <figure className={`m-0 self-start ${embedded ? "" : "lg:hidden"}`}>
+                <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 lg:block`} data-live={liveChat}>
+                  <figure className="m-0 self-start lg:hidden">
                     <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
                       size="sm" imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} hideCaption />
                   </figure>

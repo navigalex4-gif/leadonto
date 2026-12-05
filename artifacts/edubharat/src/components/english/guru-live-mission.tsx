@@ -1,3 +1,4 @@
+import { AnimatedAvatar } from "@/components/avatar";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Link, useLocation } from "wouter";
 import {
@@ -290,7 +291,8 @@ export function GuruLiveMission({
   // Active mic status
   const isListening = speech.isListening || convFlowState === "user-speaking";
   const isThinking = convFlowState === "ai-thinking";
-  const isSpeaking = synth.isSpeaking || convFlowState === "ai-speaking";
+  const coachPortrait = <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
+    imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} size="sm" hideCaption />;
 
   // Free trial minutes remaining
   const freeMinutesLeft = Math.ceil(guestLiveLeft / 60);
@@ -353,9 +355,7 @@ export function GuruLiveMission({
           {/* Teacher Note Card */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-left mb-6">
             <div className="flex items-center gap-2 mb-2">
-              <div className="h-7 w-7 rounded-full bg-orange-200 overflow-hidden shrink-0 flex items-center justify-center font-bold text-xs text-orange-900">
-                {tutor.name.charAt(0)}
-              </div>
+              {coachPortrait}
               <div className="text-xs font-bold text-slate-800">
                 {tutor.name} · इंग्लिश कोच
               </div>
@@ -636,11 +636,11 @@ export function GuruLiveMission({
           {/* Main Question Card */}
           <div className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-7 shadow-xs">
             {/* Coach meta indicator */}
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
-                <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                {coachPortrait}
                 <span className="text-xs font-bold text-slate-500">
-                  {tutor.name} सवाल पूछ रही हैं · Question {currentStepIdx + 1} of {steps.length}
+                  {tutor.name} सवाल पूछ {tutor.gender === "male" ? "रहे" : "रही"} हैं · Question {currentStepIdx + 1} of {steps.length}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
