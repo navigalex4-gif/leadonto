@@ -16,11 +16,13 @@ function FallbackSVG({
   isSpeaking,
   isThinking,
   size,
+  plainBackground,
 }: {
   gender: "male" | "female";
   isSpeaking: boolean;
   isThinking: boolean;
   size: string;
+  plainBackground: boolean;
 }) {
   const mouth = useMouthLevel(isSpeaking);
   const [blink, setBlink] = useState(false);
@@ -49,7 +51,7 @@ function FallbackSVG({
   const mouthPath = `M ${100 - halfSpread} 128 Q 100 ${controlY.toFixed(1)} ${100 + halfSpread} 128`;
 
   return (
-    <div className={`${sz.container} relative rounded-2xl overflow-hidden bg-gradient-to-b from-orange-50 via-white to-primary/10 border-2 border-primary/20`}>
+    <div className={`${sz.container} relative overflow-hidden ${plainBackground ? "bg-white" : "rounded-2xl bg-gradient-to-b from-orange-50 via-white to-primary/10 border-2 border-primary/20"}`}>
       <svg viewBox="0 0 200 200" className="w-full h-full">
         <defs>
           <radialGradient id="skin-fb" cx="50%" cy="40%" r="60%">
@@ -103,6 +105,8 @@ export function AnimatedAvatar({
   size = "md",
   imageSrc,
   hideCaption = false,
+  listenerLevel,
+  plainBackground = false,
 }: AvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const id = imageSrc && portraitId(imageSrc);
@@ -118,17 +122,17 @@ export function AnimatedAvatar({
       <div className="relative">
         {hasImage ? (
           <div
-            className={`${sz.container} rounded-2xl overflow-hidden shadow-lg relative`}
+            className={`${sz.container} relative overflow-hidden ${plainBackground ? "bg-white" : "rounded-2xl shadow-lg"}`}
           >
             {id ? (
-              <SpeakingPortrait key={id} id={id} original={imageSrc} name={name}
+              <SpeakingPortrait key={id} id={id} name={name} listenerLevel={listenerLevel}
                 isSpeaking={isSpeaking} onError={() => setImgFailed(true)} />
             ) : (
               <img src={imageSrc} alt={name} width={sz.px} height={sz.px}
                 className="w-full h-full object-cover object-top" onError={() => setImgFailed(true)} draggable={false} />
             )}
             {/* Thinking indicator */}
-            {isThinking && !isSpeaking && (
+            {isThinking && !isSpeaking && !(plainBackground && hideCaption) && (
               <div className="absolute bottom-0 left-0 right-0 flex justify-center pb-1.5">
                 <span className="text-[8px] font-bold text-white bg-black/40 rounded-full px-2 py-0.5">
                   thinking…
@@ -142,13 +146,14 @@ export function AnimatedAvatar({
             isSpeaking={isSpeaking}
             isThinking={isThinking}
             size={size}
+            plainBackground={plainBackground}
           />
         )}
 
         {/* AI badge */}
-        <span className="absolute -bottom-1 -right-1 bg-primary text-primary-foreground text-[9px] font-extrabold rounded-full px-1.5 py-0.5 leading-none shadow-md border border-white">
+        {!(plainBackground && hideCaption) && <span className="absolute -bottom-1 -right-1 bg-primary text-primary-foreground text-[9px] font-extrabold rounded-full px-1.5 py-0.5 leading-none shadow-md border border-white">
           AI
-        </span>
+        </span>}
       </div>
 
       {!hideCaption && (

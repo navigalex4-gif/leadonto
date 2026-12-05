@@ -292,7 +292,7 @@ export function GuruLiveMission({
   const isListening = speech.isListening || convFlowState === "user-speaking";
   const isThinking = convFlowState === "ai-thinking";
   const coachPortrait = <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
-    imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} size="sm" hideCaption />;
+    imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} listenerLevel={isListening ? speech.audioLevel : undefined} size="sm" hideCaption />;
 
   // Free trial minutes remaining
   const freeMinutesLeft = Math.ceil(guestLiveLeft / 60);

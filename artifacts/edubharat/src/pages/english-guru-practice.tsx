@@ -284,7 +284,7 @@ export default function EnglishGuruPractice() {
         <section className="mt-4 rounded-3xl border border-[#e6e1da] bg-white p-5 shadow-sm">
           <div className="flex items-start gap-3">
             <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
-              imageSrc={tutor.imageSrc} isSpeaking={tts.isSpeaking} size="sm" hideCaption />
+              imageSrc={tutor.imageSrc} isSpeaking={tts.isSpeaking} listenerLevel={listening ? mic.audioLevel : undefined} size="sm" hideCaption />
             <button
               type="button"
               onClick={() => speakSentence(1)}

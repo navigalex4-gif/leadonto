@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import binary_propagation, map_coordinates
 
 ROOT = Path(__file__).resolve().parents[1] / "artifacts/edubharat"
 PHOTOS = ROOT / "public/images/speaking"
@@ -44,19 +44,30 @@ def pose(photo, rig, amount):
     sy -= np.minimum(np.maximum(dy, 0), opening) * lip_mask
     sx += dx * 0.10 * amount * np.exp(-(dx / 20) ** 2 - (dy / 11) ** 2)
 
+    silhouette = photo.min(axis=2) < 243
+    left_edge = silhouette.argmax(axis=1)[:, None]
+    right_edge = SIZE - 1 - silhouette[:, ::-1].argmax(axis=1)[:, None]
+    inside_sleeve = fade(np.minimum(X - left_edge, right_edge - X) / 32)
     for side, (hx, hy) in zip((-1, 1), rig["hands"]):
         # Rotate each forearm about its elbow, with a soft transition into
         # the sleeve. Pin the center seam, hips and edges of the white stage.
         pivot_x = hx + side * 47
         pivot_y = min(hy + 57, 372)
-        angle = side * (amount - 0.5) * 0.52
+        # A lowered forearm at rest, a wrist-led open gesture at full reach.
+        # Keep the fingertips together as a unit as the wrist flexes.
+        angle = side * (amount - 0.50) * 0.52
         weight = np.exp(-(((X - hx) / 86) ** 4 + ((Y - hy) / 103) ** 4))
-        weight *= fade(side * (X - SIZE / 2) / 24) * fade((Y - 169) / 53)
+        weight *= fade(side * (X - SIZE / 2) / 48) * fade((Y - (hy - 102)) / 41)
         weight *= fade((SIZE - 1 - Y) / 23)
+        weight *= inside_sleeve
         a = weight * angle
         px, py = X - pivot_x, Y - pivot_y
         sx += (np.cos(a) - 1) * px + np.sin(a) * py
         sy += -np.sin(a) * px + (np.cos(a) - 1) * py
+        palm = np.exp(-(((X - hx) / 45) ** 4 + ((Y - hy) / 49) ** 4))
+        wrist_angle = side * (amount - 0.48) * 0.20 * palm * weight
+        sx += np.sin(wrist_angle) * (Y - hy - 22)
+        sy -= np.sin(wrist_angle) * (X - hx)
     result = np.stack([map_coordinates(channel, [sy, sx], order=1, mode="nearest")
                        for channel in photo.transpose(2, 0, 1)], axis=-1).astype(float)
     cavity = fade(dy / 1.4) * fade((opening - dy) / 1.6) * lip
@@ -64,10 +75,27 @@ def pose(photo, rig, amount):
     return Image.fromarray(np.uint8(np.clip(result, 0, 255)))
 
 
+def remove_backdrop(image):
+    # Only the near-white field connected to the outside is background.
+    # Preserve highlights enclosed by skin, hair and clothing.
+    rgb = np.asarray(image)
+    light = rgb.min(axis=2)
+    eligible = light >= 245
+    seed = np.zeros_like(eligible)
+    seed[[0, -1], :] = eligible[[0, -1], :]
+    seed[:, [0, -1]] = eligible[:, [0, -1]]
+    exterior = binary_propagation(seed, mask=eligible)
+    alpha = np.where(exterior, 255 * (1 - fade((light.astype(float) - 245) / 6)), 255)
+    return Image.fromarray(np.dstack((rgb, alpha.astype(np.uint8))))
+
+
 if __name__ == "__main__":
     for name, rig in json.loads(LANDMARKS.read_text()).items():
         photo = np.asarray(Image.open(PHOTOS / f"{name}.webp").convert("RGB"))
-        atlas = Image.new("RGB", (SIZE * 3, SIZE * 3))
+        atlas = Image.new("RGBA", (SIZE * 3, SIZE * 3))
         for frame in range(9):
-            atlas.paste(pose(photo, rig, frame / 8), (frame % 3 * SIZE, frame // 3 * SIZE))
+            tile = remove_backdrop(pose(photo, rig, frame / 8))
+            atlas.paste(tile, (frame % 3 * SIZE, frame // 3 * SIZE))
+            if frame == 0:
+                tile.save(PHOTOS / f"{name}-rest.webp", quality=87, method=6)
         atlas.save(PHOTOS / f"{name}-poses.webp", quality=83, method=6)

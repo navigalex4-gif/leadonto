@@ -9,6 +9,8 @@ export interface AvatarProps {
   subtitle: string;
   isSpeaking: boolean;
   isThinking?: boolean;
+  listenerLevel?: number;
+  plainBackground?: boolean;
   gender?: "male" | "female";
   size?: "sm" | "md" | "lg" | "xl";
   imageSrc?: string;

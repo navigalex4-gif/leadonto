@@ -856,6 +856,7 @@ function AvatarBar({ coach, isSpeaking, isThinking, className = "" }: {
   return (
     <div className={`flex items-center gap-3 p-3 bg-card rounded-xl border shadow-sm ${className}`}>
       <AnimatedAvatar
+        plainBackground
         name={displayName}
         subtitle={coach.role}
         isSpeaking={isSpeaking}
@@ -2846,7 +2847,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
         {/* Hero */}
         <div className="text-center">
           <div className="flex justify-center mb-4">
-            <AnimatedAvatar name={displayCoachName} subtitle={coach.role} isSpeaking={synth.isSpeaking} gender={coach.gender} size="lg" imageSrc={coach.imageSrc} />
+            <AnimatedAvatar plainBackground name={displayCoachName} subtitle={coach.role} isSpeaking={synth.isSpeaking} gender={coach.gender} size="lg" imageSrc={coach.imageSrc} />
           </div>
           <h1 className="text-3xl sm:text-4xl font-display font-bold text-secondary mt-2 mb-3">Interview Complete!</h1>
           {autoEndMessage && (
@@ -3180,7 +3181,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
     const answeredQ = questions[microFeedback.index] || currentQ;
     return (
       <InterviewFeedbackScreen
-        coachPortrait={synth.isSpeaking && <AnimatedAvatar name={displayCoachName} subtitle={coach.role}
+        coachPortrait={synth.isSpeaking && <AnimatedAvatar plainBackground name={displayCoachName} subtitle={coach.role}
           isSpeaking gender={coach.gender} size="md" imageSrc={coach.imageSrc} />}
         questionNumber={(microFeedback.index ?? currentIdx) + 1}
         totalQuestions={Math.max(questions.length, (microFeedback.index ?? currentIdx) + 1)}
@@ -3345,17 +3346,18 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             </button>
           </div>
 
-          {/* Interviewer studio card — warm non-white backdrop */}
+          {/* Interviewer and stage share the same solid white background. */}
           <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[calc(min(148px,48%)+12px)] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-white flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-0 sm:p-2 overflow-hidden">
             <button
               type="button"
-              className={`interview-portrait rounded-full transition-all duration-300 shrink-0 appearance-none border-0 bg-white p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}
-              style={synth.isSpeaking ? { boxShadow: "0 0 0 6px rgba(249,115,22,0.16)" } : {}}
+              className={`shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 appearance-none border-0 bg-white p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}
               onClick={synth.isSpeaking ? interruptCoach : undefined}
               aria-label={synth.isSpeaking ? "Tap to interrupt and respond" : undefined}
               disabled={!synth.isSpeaking}
             >
               <AnimatedAvatar
+                plainBackground
+                listenerLevel={isRecording ? speech.audioLevel : undefined}
                 name={displayCoachName}
                 subtitle={coach.role}
                 isSpeaking={synth.isSpeaking}

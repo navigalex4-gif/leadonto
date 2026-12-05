@@ -471,7 +471,6 @@
 }
 [data-testid="interview-shell"] { background: white; }
 [data-testid="interview-active-question"] { flex: 0 0 auto; max-height: 36dvh; overflow-y: auto; overscroll-behavior: contain; }
-[data-testid="interview-shell"] .interview-portrait :is(img,canvas) { filter: brightness(1.035); }
 @media (max-height: 600px) {
   [data-testid="interview-active-question"] { max-height: 39dvh; }
 }

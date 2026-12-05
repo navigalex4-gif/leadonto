@@ -1,4 +1,5 @@
 import React from "react";
+import { portraitPoster } from "@/components/avatar/speaking-portrait";
 import {
   Clock,
   Sparkles,
@@ -115,7 +116,7 @@ export function InterviewSetupScreen({
                 <span className="inline-flex items-center gap-1.5"><Globe className="h-4 w-4" /> Language support</span>
               </div>
             </div>
-            {selectedCoach?.imageSrc && <img src={selectedCoach.imageSrc} alt={selectedCoach.name} className="hidden h-24 w-24 shrink-0 rounded-2xl border-2 border-white/50 object-cover object-top shadow-lg sm:block" />}
+            {selectedCoach?.imageSrc && <img src={portraitPoster(selectedCoach.imageSrc)} alt={selectedCoach.name} className="hidden h-24 w-24 shrink-0 bg-white object-contain sm:block" />}
           </div>
         </section>
       </div>
@@ -172,7 +173,7 @@ export function InterviewSetupScreen({
                   <label key={item.id} className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-center focus-within:ring-2 focus-within:ring-indigo-500 ${selectedCoach.id === item.id ? "border-indigo-600 bg-indigo-50" : "border-slate-200 bg-white"} ${coachLocked ? "" : "cursor-pointer"}`}>
                     <input type="radio" name="interview-coach" value={item.id} checked={selectedCoach.id === item.id}
                       disabled={coachLocked} onChange={() => onSelectCoach(item)} className="accent-indigo-700 self-end" />
-                    <img src={item.imageSrc} alt="" className="h-12 w-12 rounded-full object-cover object-top" />
+                    <img src={portraitPoster(item.imageSrc)} alt="" className="h-12 w-12 bg-white object-contain" />
                     <span className="text-sm font-bold">{item.name}</span>
                     <span className="text-xs text-slate-600">{item.role}</span>
                   </label>
@@ -189,7 +190,7 @@ export function InterviewSetupScreen({
             </h3>
 
             {selectedCoach?.imageSrc && <div className="mb-4 flex items-center gap-3 rounded-xl bg-indigo-50 p-3">
-              <img src={selectedCoach.imageSrc} alt={selectedCoach.name} className="h-14 w-14 shrink-0 rounded-full border-2 border-white object-cover object-top shadow-sm" />
+              <img src={portraitPoster(selectedCoach.imageSrc)} alt={selectedCoach.name} className="h-14 w-14 shrink-0 bg-white object-contain" />
               <div className="min-w-0"><p className="text-sm font-extrabold text-indigo-950">{selectedCoach.name}</p><p className="text-xs text-indigo-700">{selectedCoach.role}</p></div>
             </div>}
             <div className="space-y-3 pb-4 border-b border-slate-100 text-sm">
