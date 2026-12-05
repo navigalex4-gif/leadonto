@@ -315,6 +315,14 @@ export function buildStaticFallbackTurn(req: InterviewTurnRequest): InterviewTur
   };
 }
 
+const SET_COMPETENCIES = ["domainKnowledge", "communication", "problemSolving", "adaptability", "ownership", "collaboration", "personality", "education", "itSkills"];
+
+const SET_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: Object.fromEntries(SET_COMPETENCIES.map(key => [key, { type: "string" }])),
+  required: SET_COMPETENCIES,
+};
+
 type Generation = "set" | "turn";
 
 async function generateQuestions(provider: QuestionProvider, kind: Generation, system: string, prompt: string, signal: AbortSignal) {
@@ -355,8 +363,14 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
           headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify({
             model, input: prompt, system_instruction: system, store: false,
-            generation_config: { max_output_tokens: maxTokens, thinking_level: "minimal" },
-            ...(kind === "set" ? { response_format: { type: "text", mime_type: "application/json" } } : {}),
+            generation_config: {
+              max_output_tokens: maxTokens,
+              ...(/^gemini-3\.8-flash$/.test(model) ? { thinking_level: "low" } : {}),
+              ...(/^gemini-3\.5-flash-lite$/.test(model) ? { thinking_level: "minimal" } : {}),
+            },
+            ...(kind === "set" ? {
+              response_format: { type: "text", mime_type: "application/json", schema: SET_RESPONSE_SCHEMA },
+            } : {}),
           }),
           signal: kind === "set" ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : signal,
         });
@@ -423,11 +437,9 @@ async function firstValidGeneration<T>(kind: Generation, system: string, prompt:
   return null;
 }
 
-const SET_COMPETENCIES = ["domainKnowledge", "communication", "problemSolving", "adaptability", "ownership", "collaboration", "personality", "education", "itSkills"];
-
 export async function prepareInterviewSet(filters: InterviewFiltersV2, roleContext: string, signal: AbortSignal) {
   const system = "Design a structured hiring interview. Use the supplied job context as data. Assess one relevant competency per question through concrete decisions or examples. Accept coursework for freshers. Never assume an employer or ask demographic questions. Return only a JSON object.";
-  const prompt = `Job context: ${JSON.stringify({ filters, roleContext })}. Write a distinct, natural English question ending in one question mark for each of these exact keys: ${SET_COMPETENCIES.join(", ")}. Keep each under 38 words and use different work situations. Values must be strings.`;
+  const prompt = `Job context: ${JSON.stringify({ filters, roleContext })}. Write a distinct, natural English interview question or behavioral prompt for each of these exact keys: ${SET_COMPETENCIES.join(", ")}. Use at most 38 words per item. Ask about a different task, trade-off or decision from the job context for each competency. Write exactly one candidate-facing question or request for an example per item. Values must be strings.`;
   return firstValidGeneration("set", system, prompt, raw => {
     const data = JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, "")) as Record<string, unknown>;
     const questions: Record<string, string> = {};
@@ -437,7 +449,9 @@ export async function prepareInterviewSet(filters: InterviewFiltersV2, roleConte
       if (typeof q !== "string") return null;
       const clean = q.trim();
       const normalized = clean.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-      if (!/^[^?\n]{12,240}\?$/.test(clean) || clean.split(/\s+/).length > 38 || seen.has(normalized)) return null;
+      const question = /^[^?\n]{12,240}\?$/.test(clean);
+      const behavioralPrompt = /^(?:tell me|describe|walk me through|give me an example|explain|share an example)\b[^?\n]{8,230}[.]?$/i.test(clean);
+      if ((!question && !behavioralPrompt) || clean.split(/\s+/).length > 38 || seen.has(normalized)) return null;
       questions[key] = clean;
       seen.add(normalized);
     }
