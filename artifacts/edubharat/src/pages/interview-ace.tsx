@@ -3302,7 +3302,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
       {/* ── Compact Interviewer Stage (keeps >=60% viewport for conversation on mobile) ── */}
       <div className="shrink-0 px-2 sm:px-4 pt-1.5 sm:pt-2">
-        <div className="relative mx-auto max-w-4xl h-[144px] sm:h-[180px] rounded-2xl bg-white overflow-hidden">
+        <div className="relative mx-auto max-w-4xl h-[168px] sm:h-[180px] rounded-2xl bg-white overflow-hidden">
           {/* Candidate camera — compact PiP */}
           <div
             className={`absolute right-1.5 sm:right-3 bottom-1.5 sm:bottom-2 z-20 rounded-xl bg-slate-900 border border-slate-300 shadow-md overflow-hidden transition-[width,height] duration-200 ${
@@ -3347,7 +3347,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           </div>
 
           {/* Interviewer and stage share the same solid white background. */}
-          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[calc(min(148px,48%)+12px)] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-white flex items-center sm:flex-col justify-start sm:justify-center gap-2.5 sm:gap-1 px-0 sm:p-2 overflow-hidden">
+          <div className="absolute left-1.5 sm:left-1/2 top-1.5 sm:top-2 bottom-1.5 sm:bottom-2 right-[calc(min(148px,48%)+12px)] sm:right-auto z-10 sm:w-[54%] sm:-translate-x-1/2 rounded-xl bg-white flex flex-col items-center justify-center gap-0 sm:gap-1 px-0 sm:p-2 overflow-hidden">
             <button
               type="button"
               className={`shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 appearance-none border-0 bg-white p-0 ${synth.isSpeaking ? "cursor-pointer" : "cursor-default"}`}
@@ -3369,7 +3369,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
               />
             </button>
 
-            <div className="min-w-0 flex flex-col sm:items-center max-sm:absolute max-sm:inset-x-0 max-sm:bottom-0 max-sm:bg-white/95 max-sm:items-center max-sm:z-10">
+            <div className="min-w-0 max-w-full flex flex-col items-center">
               <div className="flex items-center gap-1.5">
                 <p className="text-slate-900 text-xs sm:text-sm font-bold truncate">{displayCoachName}</p>
                 {(synth.isSpeaking || coachSpeaking) && (
