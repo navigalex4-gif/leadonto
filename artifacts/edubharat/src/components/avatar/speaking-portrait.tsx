@@ -8,7 +8,7 @@ const poseURL = (id: string) => `/images/speaking/${id}`;
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 
 export function portraitId(imageSrc: string) {
-  const id = imageSrc.split("/").pop()?.replace(/\.webp$/, "");
+  const id = imageSrc.split("/").pop()?.replace(/(?:-rest)?\.webp$/, "");
   return id && Object.hasOwn(landmarks, id) ? id as keyof typeof landmarks : undefined;
 }
 
@@ -48,8 +48,9 @@ export function SpeakingPortrait({ id, name, isSpeaking, listenerLevel, onError 
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sample = createConversationMotion();
     const rig = landmarks[id];
+    const seated = "wrists" in rig;
+    const sample = createConversationMotion(seated);
     const eyeLine = Math.round((rig.eyes[0]![1]! + rig.eyes[1]![1]!) / 2);
     const neck = rig.mouth[1]! + 40;
     const center = rig.mouth[0]!;
@@ -107,8 +108,22 @@ export function SpeakingPortrait({ id, name, isSpeaking, listenerLevel, onError 
       stripe(brows, 0, 0, TILE, eyeLine - 7);
       stripe(blink, 0, eyeLine - 7, TILE, 20);
       stripe(jaw, 0, eyeLine + 13, TILE, neck - eyeLine - 13);
-      stripe(pose.left, 0, neck, TILE / 2, TILE - neck);
-      stripe(pose.right, TILE / 2, neck, TILE / 2, TILE - neck);
+      if (seated) {
+        // Keep the supported elbows, sleeves and other hand in the same still
+        // frame. Only the area beyond the active wrist needs a gesture tile.
+        stripe(0, 0, neck, TILE, TILE - neck);
+        for (const [side, amount] of [pose.left, pose.right].entries()) {
+          if (!amount) continue;
+          const [wx, wy] = rig.wrists[side]!;
+          const x = side === 0 ? wx! - 3 : TILE / 2;
+          const end = side === 0 ? TILE / 2 : wx! + 3;
+          const y = wy! - 44;
+          stripe(amount, x, y, end - x, TILE - y);
+        }
+      } else {
+        stripe(pose.left, 0, neck, TILE / 2, TILE - neck);
+        stripe(pose.right, TILE / 2, neck, TILE / 2, TILE - neck);
+      }
 
       // Turn the whole face about the neck. Feather into the shoulders so
       // blinks, brows and mouth travel with the head without a cut at the collar.
@@ -126,7 +141,7 @@ export function SpeakingPortrait({ id, name, isSpeaking, listenerLevel, onError 
       head.fillRect(0, 0, TILE, TILE);
       head.globalCompositeOperation = "source-over";
 
-      const lean = pose.turn * 0.012 + (pose.right - pose.left) * 0.006;
+      const lean = seated ? 0 : pose.turn * 0.012 + (pose.right - pose.left) * 0.006;
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, TILE, TILE);
       ctx.save();

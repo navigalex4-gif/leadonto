@@ -13,7 +13,7 @@ function stroke(t: number, hold: number) {
   return 1 - ease((t - hold) / (1 - hold));
 }
 
-export function createConversationMotion() {
+export function createConversationMotion(seated = false) {
   let clip: { pose: Pose; time: number; duration: number; hold: number; lag: number } | undefined;
   let energy = 0;
   let quiet = 1;
@@ -21,9 +21,11 @@ export function createConversationMotion() {
   let cooldown = 0;
   let lastSide = 1;
   let wasSpeaking = false;
+  let handCooldown = 0;
   let release = 1;
 
   return (dt: number, speaking: boolean, voice: number, question: boolean, listener: number) => {
+    handCooldown = Math.max(0, handCooldown - dt);
     cooldown = Math.max(0, cooldown - dt);
     energy += (voice - energy) * (1 - Math.exp(-dt * 5));
     const phraseStart = voice > 0.15 && quiet > 0.18;
@@ -40,8 +42,10 @@ export function createConversationMotion() {
       const side = Math.random() < 0.68 ? -lastSide : lastSide;
       lastSide = side;
       const choice = Math.random();
-      const reach = speaking && choice > 0.23 ? between(0.42, 0.99) : 0;
-      const support = choice > 0.77 ? reach * between(0.37, 0.72) : 0;
+      const handCue = seated ? handCooldown === 0 && choice > 0.30 : choice > 0.23;
+      const reach = speaking && handCue ? between(0.42, 0.99) : 0;
+      if (seated && reach) handCooldown = between(3.2, 5.4);
+      const support = !seated && choice > 0.77 ? reach * between(0.37, 0.72) : 0;
       const lift = speaking && question && Math.random() < 0.66;
       clip = {
         pose: {

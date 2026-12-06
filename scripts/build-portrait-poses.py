@@ -44,30 +44,43 @@ def pose(photo, rig, amount):
     sy -= np.minimum(np.maximum(dy, 0), opening) * lip_mask
     sx += dx * 0.10 * amount * np.exp(-(dx / 20) ** 2 - (dy / 11) ** 2)
 
-    silhouette = photo.min(axis=2) < 243
-    left_edge = silhouette.argmax(axis=1)[:, None]
-    right_edge = SIZE - 1 - silhouette[:, ::-1].argmax(axis=1)[:, None]
-    inside_sleeve = fade(np.minimum(X - left_edge, right_edge - X) / 32)
-    for side, (hx, hy) in zip((-1, 1), rig["hands"]):
-        # Rotate each forearm about its elbow, with a soft transition into
-        # the sleeve. Pin the center seam, hips and edges of the white stage.
-        pivot_x = hx + side * 47
-        pivot_y = min(hy + 57, 372)
-        # A lowered forearm at rest, a wrist-led open gesture at full reach.
-        # Keep the fingertips together as a unit as the wrist flexes.
-        angle = side * (amount - 0.50) * 0.52
-        weight = np.exp(-(((X - hx) / 86) ** 4 + ((Y - hy) / 103) ** 4))
-        weight *= fade(side * (X - SIZE / 2) / 48) * fade((Y - (hy - 102)) / 41)
-        weight *= fade((SIZE - 1 - Y) / 23)
-        weight *= inside_sleeve
-        a = weight * angle
-        px, py = X - pivot_x, Y - pivot_y
-        sx += (np.cos(a) - 1) * px + np.sin(a) * py
-        sy += -np.sin(a) * px + (np.cos(a) - 1) * py
-        palm = np.exp(-(((X - hx) / 45) ** 4 + ((Y - hy) / 49) ** 4))
-        wrist_angle = side * (amount - 0.48) * 0.20 * palm * weight
-        sx += np.sin(wrist_angle) * (Y - hy - 22)
-        sy -= np.sin(wrist_angle) * (X - hx)
+    if "wrists" in rig:
+        # The photograph supplies the resting pose and desk contact shadows.
+        # Roll the fingers about the heel of the hand. The wrist, forearm and
+        # elbow remain planted, including when the opposite hand gestures.
+        for side, (wx, wy) in zip((-1, 1), rig["wrists"]):
+            px, py = X - wx, Y - wy
+            inward = -side * px
+            weight = fade((inward + 3) / 28) * fade((106 - inward) / 29)
+            weight *= np.exp(-(py / 36) ** 4) * fade(side * (X - SIZE / 2) / 9)
+            angle = side * 0.20 * amount * weight
+            sx += (np.cos(angle) - 1) * px + np.sin(angle) * py
+            sy += -np.sin(angle) * px + (np.cos(angle) - 1) * py
+    else:
+        silhouette = photo.min(axis=2) < 243
+        left_edge = silhouette.argmax(axis=1)[:, None]
+        right_edge = SIZE - 1 - silhouette[:, ::-1].argmax(axis=1)[:, None]
+        inside_sleeve = fade(np.minimum(X - left_edge, right_edge - X) / 32)
+        for side, (hx, hy) in zip((-1, 1), rig["hands"]):
+            # Rotate each forearm about its elbow, with a soft transition into
+            # the sleeve. Pin the center seam, hips and edges of the white stage.
+            pivot_x = hx + side * 47
+            pivot_y = min(hy + 57, 372)
+            # A lowered forearm at rest, a wrist-led open gesture at full reach.
+            # Keep the fingertips together as a unit as the wrist flexes.
+            angle = side * (amount - 0.50) * 0.52
+            weight = np.exp(-(((X - hx) / 86) ** 4 + ((Y - hy) / 103) ** 4))
+            weight *= fade(side * (X - SIZE / 2) / 48) * fade((Y - (hy - 102)) / 41)
+            weight *= fade((SIZE - 1 - Y) / 23)
+            weight *= inside_sleeve
+            a = weight * angle
+            px, py = X - pivot_x, Y - pivot_y
+            sx += (np.cos(a) - 1) * px + np.sin(a) * py
+            sy += -np.sin(a) * px + (np.cos(a) - 1) * py
+            palm = np.exp(-(((X - hx) / 45) ** 4 + ((Y - hy) / 49) ** 4))
+            wrist_angle = side * (amount - 0.48) * 0.20 * palm * weight
+            sx += np.sin(wrist_angle) * (Y - hy - 22)
+            sy -= np.sin(wrist_angle) * (X - hx)
     result = np.stack([map_coordinates(channel, [sy, sx], order=1, mode="nearest")
                        for channel in photo.transpose(2, 0, 1)], axis=-1).astype(float)
     cavity = fade(dy / 1.4) * fade((opening - dy) / 1.6) * lip
@@ -91,11 +104,16 @@ def remove_backdrop(image):
 
 if __name__ == "__main__":
     for name, rig in json.loads(LANDMARKS.read_text()).items():
-        photo = np.asarray(Image.open(PHOTOS / f"{name}.webp").convert("RGB"))
+        seated = "wrists" in rig
+        source = PHOTOS / (f"{name}-rest.webp" if seated else f"{name}.webp")
+        rgba = Image.open(source).convert("RGBA")
+        white = Image.new("RGB", rgba.size, "white")
+        white.paste(rgba, mask=rgba.getchannel("A"))
+        photo = np.asarray(white)
         atlas = Image.new("RGBA", (SIZE * 3, SIZE * 3))
         for frame in range(9):
             tile = remove_backdrop(pose(photo, rig, frame / 8))
             atlas.paste(tile, (frame % 3 * SIZE, frame // 3 * SIZE))
-            if frame == 0:
+            if frame == 0 and not seated:
                 tile.save(PHOTOS / f"{name}-rest.webp", quality=87, method=6)
         atlas.save(PHOTOS / f"{name}-poses.webp", quality=83, method=6)
