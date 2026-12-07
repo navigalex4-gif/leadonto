@@ -9,7 +9,7 @@ import {
   type QuestionBankEntryV2,
 } from "./question-bank-v2.js";
 
-export type InterviewProvider = "gemini" | "claude" | "grok" | "fallback";
+export type InterviewProvider = "groq" | "gemini" | "claude" | "grok" | "fallback";
 
 export type InterviewTurnRequest = {
   coachName: string;
@@ -37,7 +37,19 @@ export type InterviewTurnResult = {
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;
 type QuestionProvider = Exclude<InterviewProvider, "fallback">;
-export const QUESTION_PROVIDER_ORDER = ["claude", "gemini", "grok"] as const;
+export const QUESTION_PROVIDER_ORDER = ["groq", "gemini", "claude", "grok"] as const;
+const providerBackoffUntil = new Map<QuestionProvider, number>();
+let vertexDisabledUntil = 0;
+
+function pauseProvider(provider: QuestionProvider, err: unknown) {
+  const error = err as { status?: number; message?: string } | null;
+  const status = error?.status;
+  const msg = error?.message ?? "";
+  if (status === 401 || status === 403 || status === 404 || status === 429 || status === 529 || /credit balance|billing|permission|not_found/i.test(msg)) {
+    const cooldown = status === 429 ? 60_000 : 10 * 60_000;
+    providerBackoffUntil.set(provider, Date.now() + cooldown);
+  }
+}
 
 const responseCache = new Map<string, { value: InterviewTurnResult; expiresAt: number }>();
 
@@ -67,6 +79,10 @@ export function isInterviewAiDisabled(): boolean {
   return flag === "1" || flag === "true" || flag === "yes";
 }
 
+function groqApiKey() {
+  return (process.env["GROQ_API_KEY"] ?? process.env["GROQ API KEY"] ?? "").trim();
+}
+
 function grokKey() {
   return process.env["XAI_API_KEY"]?.trim() || process.env["GROK_API_KEY"]?.trim();
 }
@@ -79,16 +95,19 @@ function geminiKeys(): string[] {
 
 export function getConfiguredProviderOrder(): QuestionProvider[] {
   if (isInterviewAiDisabled()) return [];
+  const now = Date.now();
   const configured = {
+    groq: groqApiKey(),
+    gemini: geminiKeys()[0] || (vertexDisabledUntil <= now ? process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"] : ""),
     claude: process.env["ANTHROPIC_DIRECT_API_KEY"] || process.env["ANTHROPIC_API_KEY"],
-    gemini: geminiKeys()[0] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"],
     grok: grokKey(),
   };
-  return QUESTION_PROVIDER_ORDER.filter(provider => Boolean(configured[provider]?.trim()));
+  return QUESTION_PROVIDER_ORDER.filter(provider => Boolean(configured[provider]?.trim()) && (providerBackoffUntil.get(provider) ?? 0) <= now);
 }
 
 let cachedVertexAi: GoogleGenAI | null = null;
 function getVertexClient(): GoogleGenAI | null {
+  if (vertexDisabledUntil > Date.now()) return null;
   const vertexJson = process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
   if (vertexJson) {
     if (cachedVertexAi) return cachedVertexAi;
@@ -189,7 +208,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
     `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English question with brief supportive context suited for a ${language} speaker when helpful`}`,
     "For each new topic pick an actual task, decision or work sample for the named job. Ask what the candidate would do or personally did. Frame communication and HR questions in that job context. For an unspecified role, use transferable evidence from the answer. Avoid trivia and invented employer details.",
     `HARD RULES (NEVER BREAK):`,
-    `1. Ask EXACTLY ONE question per turn. Keep the entire reply to 1–2 short spoken sentences (under 38 words total).`,
+    `1. Ask EXACTLY ONE concise question per turn (1 short spoken sentence, ideally 10–22 words, strictly under 28 words total) so spoken delivery feels crisp and immediate.`,
     `2. Plain spoken dialogue ONLY: NO bullet lists, NO numbered lists, NO markdown, NO stage directions. Never say category, round, experience, competency or filter labels aloud (including Freshers / Campus or translated labels). Use complete, everyday sentences a recruiter would actually speak. For campus candidates, use studies, interests, internships, projects or realistic simple situations, not corporate jargon.`,
     `3. NEVER reveal the ideal answer, scorecard rubric, or expected themes (${candidateEntry.expectedThemes.join(", ")}) to the candidate.`,
     `4. NEVER repeat or closely paraphrase any already-asked question.`,
@@ -326,7 +345,26 @@ const SET_RESPONSE_SCHEMA = {
 type Generation = "set" | "turn";
 
 async function generateQuestions(provider: QuestionProvider, kind: Generation, system: string, prompt: string, signal: AbortSignal) {
-  const maxTokens = kind === "set" ? 2000 : 320;
+  const maxTokens = kind === "set" ? 2000 : 120;
+  if (provider === "groq") {
+    const model = process.env["GROQ_MODEL"] || "openai/gpt-oss-20b";
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqApiKey()}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+        max_tokens: maxTokens,
+        temperature: 0.6,
+        ...(model.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
+        ...(kind === "set" ? { response_format: { type: "json_object" } } : {}),
+      }),
+    });
+    if (!response.ok) throw Object.assign(new Error(`Groq interview HTTP ${response.status}`), { status: response.status });
+    const result = await response.json() as { choices?: { message?: { content?: string } }[] };
+    return result.choices?.[0]?.message?.content ?? "";
+  }
   if (provider === "claude") {
     const direct = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
     const primary = process.env["ANTHROPIC_API_KEY"]?.trim();
@@ -339,7 +377,7 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
     for (const { apiKey, baseURL } of connections) {
       signal.throwIfAborted();
       const model = (kind === "set" && process.env["CLAUDE_INTERVIEW_SET_MODEL"]) || process.env["CLAUDE_INTERVIEW_MODEL"] ||
-        (kind === "set" ? "claude-sonnet-5-5" : "claude-haiku-5-5");
+        (kind === "set" ? "claude-sonnet-4-5" : "claude-haiku-4-5");
       try {
         const client = new Anthropic({ apiKey, baseURL, maxRetries: 0 });
         const result = await client.messages.create({
@@ -350,7 +388,7 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
         logGenerationFailure(provider, kind, model, err);
       }
     }
-    throw new Error("Claude unavailable");
+    throw Object.assign(new Error("Claude unavailable"), { status: 503 });
   }
   if (provider === "gemini") {
     const model = (kind === "set" && process.env["GEMINI_INTERVIEW_SET_MODEL"]) || process.env["GEMINI_INTERVIEW_MODEL"] ||
@@ -388,13 +426,22 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
     signal.throwIfAborted();
     const vertex = getVertexClient();
     if (vertex) {
-      const result = await vertex.models.generateContent({
-        model, contents: prompt, config: {
-          systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
-          ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
-        },
-      });
-      return result.text ?? "";
+      try {
+        const result = await vertex.models.generateContent({
+          model, contents: prompt, config: {
+            systemInstruction: system, maxOutputTokens: maxTokens, abortSignal: signal,
+            ...(kind === "set" ? { responseMimeType: "application/json" } : {}),
+          },
+        });
+        return result.text ?? "";
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = (err as { status?: number })?.status;
+        if (status === 401 || status === 403 || /BILLING_DISABLED|PERMISSION_DENIED|billing/i.test(msg)) {
+          vertexDisabledUntil = Date.now() + 30 * 60_000;
+        }
+        throw err;
+      }
     }
     throw new Error("Gemini unavailable");
   }
@@ -415,13 +462,48 @@ async function generateQuestions(provider: QuestionProvider, kind: Generation, s
 
 async function firstValidGeneration<T>(kind: Generation, system: string, prompt: string, validate: (raw: string) => T | null, cancelled?: AbortSignal) {
   const providers = getConfiguredProviderOrder();
-  const deadline = Date.now() + 2250;
-  for (const [index, source] of providers.entries()) {
+  if (providers.length === 0) return null;
+
+  // Live turns race configured fast providers concurrently inside a tight
+  // 950ms window so slow/failing providers cannot consume turn latency.
+  if (kind === "turn") {
+    const turnTimeout = AbortSignal.timeout(950);
+    const raceCtrl = new AbortController();
+    const onCancel = () => raceCtrl.abort();
+    cancelled?.addEventListener("abort", onCancel, { once: true });
+    turnTimeout.addEventListener("abort", onCancel, { once: true });
+    const contenders = providers.slice(0, 3);
+    try {
+      const winner = await Promise.any(
+        contenders.map(async (source) => {
+          let raw: string;
+          try {
+            raw = await generateQuestions(source, kind, system, prompt, raceCtrl.signal);
+          } catch (err) {
+            if (!raceCtrl.signal.aborted) {
+              pauseProvider(source, err);
+              logGenerationFailure(source, kind, "race_attempt", err);
+            }
+            throw err;
+          }
+          const value = validate(raw);
+          if (value === null) {
+            logGenerationFailure(source, kind, "validation", null);
+            throw new Error("Invalid interview turn output");
+          }
+          return { source, value };
+        }),
+      ).catch(() => null);
+      return winner;
+    } finally {
+      raceCtrl.abort();
+      cancelled?.removeEventListener("abort", onCancel);
+    }
+  }
+
+  for (const source of providers) {
     if (cancelled?.aborted) break;
-    // Preparation runs during the introduction. Live turns reserve time for
-    // each remaining provider so a primary timeout cannot consume the whole turn.
-    const ms = kind === "set" ? (source === "gemini" ? 30_000 : 12_000) : Math.floor((deadline - Date.now()) / (providers.length - index));
-    if (ms <= 0) break;
+    const ms = source === "gemini" ? 30_000 : 12_000;
     const timeout = AbortSignal.timeout(ms);
     const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
     try {
@@ -430,8 +512,8 @@ async function firstValidGeneration<T>(kind: Generation, system: string, prompt:
       if (value !== null) return { source, value };
       logGenerationFailure(source, kind, "validation", null);
     } catch (err) {
+      pauseProvider(source, err);
       logGenerationFailure(source, kind, "attempt", err);
-      // Unavailable providers and malformed replies both advance to the next provider.
     }
   }
   return null;

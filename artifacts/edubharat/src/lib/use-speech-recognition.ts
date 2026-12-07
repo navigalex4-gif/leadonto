@@ -22,12 +22,10 @@ const VAD_INTERVAL_MS = 50;
 // visibly listening while never marking a phrase as started.
 const MIN_VAD_THRESHOLD = 0.008;
 const MAX_VAD_THRESHOLD = 0.05;
-// Keep the state transition responsive after an interviewer finishes. The
-// recorder itself starts immediately; this short visual warmup avoids showing
-// a false "ready" state without delaying capture.
-const WARMUP_MS = 120;
+// Immediately transition UI back to listening when stream & AudioContext are warm.
+const WARMUP_MS = 20;
 const PRE_ROLL_CHUNKS = 15;
-const RECORDER_TIMESLICE_MS = 160;
+const RECORDER_TIMESLICE_MS = 120;
 // A preview makes a second STT request while the candidate is still speaking.
 // That competes with final answer transcription and can exhaust or delay the
 // providers without ever advancing the interview. Final transcription is the
@@ -37,6 +35,7 @@ const ENABLE_SERVER_PREVIEW = false;
 type SpeechRecognitionOptions = {
   silenceMs?: number;
   realtime?: boolean;
+  helperLanguage?: string;
 };
 
 function getMimeType(): string {
@@ -106,6 +105,7 @@ function formatMicError(err: unknown): string {
 export function useSpeechRecognition(language = "English", options?: SpeechRecognitionOptions) {
   const silenceMs = options?.silenceMs ?? SILENCE_MS;
   const realtime = options?.realtime ?? false;
+  const helperLanguage = options?.helperLanguage ?? "English";
   const effectiveSilenceMs = realtime ? Math.min(silenceMs, 900) : silenceMs;
   const [status, setStatus] = useState<SpeechRecognitionStatus>("idle");
   const [transcript, setTranscript] = useState("");
@@ -235,7 +235,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         socket.close();
         return;
       }
-      socket.send(JSON.stringify({ type: "start", language, mimeType }));
+      socket.send(JSON.stringify({ type: "start", language, helperLanguage, mimeType }));
       for (const chunk of livePendingAudioRef.current) socket.send(chunk);
       livePendingAudioRef.current = [];
       console.info("[voice-latency] realtime-stt-ready");
@@ -293,7 +293,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     socket.onclose = () => {
       if (liveSocketRef.current === socket) liveSocketRef.current = null;
     };
-  }, [discardUtteranceRecorder, language, realtime, stopMonitoring]);
+  }, [discardUtteranceRecorder, helperLanguage, language, realtime, stopMonitoring]);
 
   const transcribe = useCallback(async (blob: Blob, generation: number) => {
     // Very short but valid answers are common in an interview (for example,
@@ -314,6 +314,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       const form = new FormData();
       form.append("audio", blob, `utterance.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       form.append("language", language);
+      form.append("helperLanguage", helperLanguage);
       form.append("mode", "final");
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), realtime ? 4_000 : 12_000);
@@ -358,7 +359,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         retryCaptureRef.current?.();
       }
     }
-  }, [base, language, realtime]);
+  }, [base, helperLanguage, language, realtime]);
 
   // A MediaRecorder running continuously produces WebM fragments. Joining a
   // header to a sparse selection of those fragments is not reliably decodable
@@ -489,6 +490,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     captureStartingRef.current = true;
     const generation = generationRef.current;
     try {
+      const alreadyWarm = Boolean(streamRef.current && contextRef.current);
       if (!streamRef.current || streamRef.current.getTracks().every((t) => t.readyState !== "live")) {
         streamRef.current = await acquireMicStream();
       }
@@ -508,14 +510,21 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         source.connect(analyser);
         analyserRef.current = analyser;
       }
-      await contextRef.current.resume().catch(() => {});
+      if (contextRef.current.state === "suspended") {
+        await contextRef.current.resume().catch(() => {});
+      }
       setError(null);
-      setStatus("warming");
       if (warmupTimerRef.current !== null) clearTimeout(warmupTimerRef.current);
-      warmupTimerRef.current = setTimeout(() => {
+      if (alreadyWarm) {
         warmupTimerRef.current = null;
-        if (shouldContinueRef.current && generation === generationRef.current) setStatus("listening");
-      }, WARMUP_MS);
+        setStatus("listening");
+      } else {
+        setStatus("warming");
+        warmupTimerRef.current = setTimeout(() => {
+          warmupTimerRef.current = null;
+          if (shouldContinueRef.current && generation === generationRef.current) setStatus("listening");
+        }, WARMUP_MS);
+      }
 
       if (!recorderRef.current) {
         const recorder = createSafeMediaRecorder(streamRef.current!);
@@ -613,7 +622,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
                || (
                  realtime
                  && now - lastVoiceRef.current >= effectiveSilenceMs
-                 && performance.now() - liveLastEventAtRef.current >= 450
+                 && performance.now() - liveLastEventAtRef.current >= 280
                )
              )
              && !liveFinalizingRef.current
@@ -698,6 +707,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
 
   const pause = useCallback(() => {
     clearTimers();
+    liveFinalizingRef.current = false;
     blockedUntilRef.current = Date.now() + 10 * 60 * 1000;
     stopMonitoring();
     setInterimTranscript("");

@@ -16,7 +16,7 @@ import { useProgress } from "@/lib/use-progress";
 import { useGeminiStream } from "@/lib/use-gemini-stream";
 import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { useSpeechRecognition } from "@/lib/use-speech-recognition";
-import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
+import { useGoogleTTS, unlockAudio, prefetchTtsAudio } from "@/lib/use-edge-tts";
 import { useStudentProfile } from "@/lib/use-student-profile";
 import { AnimatedAvatar } from "@/components/avatar";
 import { TUTORS, getTutorById } from "@/lib/tutors";
@@ -64,7 +64,7 @@ import { useGamification } from "@/lib/use-gamification";
 import { wordOfTheDay, type WordPowerEntry } from "@/lib/word-power";
 
 const TUTOR_SPEAKING_STYLES: Record<string, string> = {
-  priya: "Be warm, patient, and approachable. Explain things simply and use a little Hindi naturally only when it genuinely helps the learner.",
+  priya: "Be warm, patient, and approachable. Explain things simply with relatable everyday examples.",
   rohit: "Be direct and practical without sounding strict. Give clear advice and realistic workplace examples when they fit the learner's question.",
   maya: "Be relaxed, thoughtful, and conversational. Use familiar everyday examples from Indian life when useful; avoid corporate jargon.",
   arjun: "Be lively and confident without overdoing enthusiasm. Keep examples practical, especially for interviews and everyday communication.",
@@ -547,18 +547,17 @@ function detectNativeScriptLanguage(text: string, preferredLanguage: string): st
 }
 
 function detectNativeInputLanguage(text: string, preferredLanguage: string): string | null {
+  // When Helper Language is English, keep responses strictly in English even if
+  // noisy audio produces stray non-Latin characters. Explicit translation requests
+  // are handled separately before calling conversation.
+  if (preferredLanguage === "English") return null;
   // The dropdown is the learner's chosen helper language. Do not silently
   // replace Hindi with Kannada/Urdu/etc. because multilingual speech
   // recognition may render a code-switched utterance in another script.
-  if (preferredLanguage !== "English") {
-    if (isNativeLanguageTurn(text, preferredLanguage)) return preferredLanguage;
-    return detectNativeScriptLanguage(text, preferredLanguage)
-      ? preferredLanguage
-      : null;
-  }
-  // With English selected, infer the language from an explicitly native-script
-  // utterance so the tutor can still help when the learner gets stuck.
-  return detectNativeScriptLanguage(text, preferredLanguage);
+  if (isNativeLanguageTurn(text, preferredLanguage)) return preferredLanguage;
+  return detectNativeScriptLanguage(text, preferredLanguage)
+    ? preferredLanguage
+    : null;
 }
 
 const NATIVE_TURN_FALLBACKS: Record<string, { male: string; female: string }> = {
@@ -949,7 +948,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Keep the legacy label for the hook's start-message contract; the server
   // intentionally ignores it for the live multilingual path.
   const recognitionLang = "English";
-  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 350 });
+  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 350, helperLanguage: uiLang });
   /**
    * speechRef — always-current speech handle so handleConvPhrase doesn't need
    * `speech` in its deps (speech changes every render because it's an object
@@ -1631,7 +1630,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const isEnglishNative = responseHelperLanguage === "English";
         const nativeInputDetected = Boolean(nativeInputLanguage);
         const languageGuidance = isEnglishNative
-           ? `Speak in clear, simple, natural English throughout. Start with the substance of your reply rather than a repeated acknowledgement or filler. Use ordinary everyday language and natural contractions. Never force slang, motivational phrases, or artificial enthusiasm.`
+           ? `The learner's selected Helper Language is English. Respond strictly in clear, simple, natural English using Latin letters only. NEVER switch to Hindi, Telugu, Tamil, or any other Indian language or non-Latin script. Start with the substance of your reply rather than a repeated acknowledgement or filler. Use ordinary everyday language and natural contractions. Never force slang, motivational phrases, or artificial enthusiasm.`
            : nativeInputDetected
              ? `The learner's selected helper language is ${responseHelperLanguage}. This is the only Indian language you may use for help, even if speech recognition transcribes the learner's words in another Indian script. Understand and answer the actual message, not a vague acknowledgement or an unrelated question. Reply FIRST in two complete, natural ${responseHelperLanguage} sentences using its standard native script. Address the learner's meaning, explain the difficulty simply, and give one concrete next step. You may add one short English practice sentence after the ${responseHelperLanguage} explanation, but do not make English the main reply.`
            : `The student's ONLY helper language is ${uiLang} — do NOT use any other Indian language (not Hindi, not Kannada, not Tamil, not any other — ONLY ${uiLang} when needed). English is the goal, so speak MOSTLY in simple, clear English and keep them practicing. But use ${uiLang} as a warm helping hand whenever they need it: if the student replies in ${uiLang}, tells you (in any language) that they didn't understand, or clearly seems confused, briefly explain the tricky word or idea in ${uiLang}, then continue in English. You may give a short ${uiLang} explanation when it genuinely helps, but never put it in quotation marks or brackets. When the student asks you to speak, say, or translate an English sentence in ${uiLang} — including phrases like "say this in ${uiLang}" or "can you speak this in ${uiLang}" — translate that exact sentence into natural ${uiLang} immediately and say the translation. Do not answer that request with a generic recovery phrase or an English practice prompt. When the student explicitly asks what an English word or sentence MEANS in ${uiLang} (or asks you to translate or explain it in ${uiLang}), immediately give that meaning written MOSTLY in ${uiLang} — keep English down to just the word being explained — so it is spoken aloud in a natural ${uiLang} accent; keep that reply short and focused on the meaning, then switch straight back to English in your very next reply. Never guess, reinterpret, or expand an unclear or possibly misheard word or acronym. Never discuss transcription errors or invent meanings unless the student clearly said them. If you are unsure, ask one short clarification in ${uiLang} without quoting the unclear phrase. Never leave them stuck or embarrassed — slow down, simplify, and lean on ${uiLang} to unblock them, then gently guide them back to English. When they're managing fine in English, keep your whole reply in English.`;
@@ -1712,8 +1711,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
            }\n${teacherShort}:`,
            `You are ${teacherShort}, a warm, experienced Indian English coach on a live voice call with ${coachStudentName} (${level} English level). ${scenarioRef.current ? `Current practice: ${scenarioRef.current.en}. Stay in this scenario across turns unless the learner explicitly changes topic. ${scenarioRef.current.id === "customer" ? "Role-play the customer; let the learner act as the agent, then give brief feedback on their responses. " : scenarioRef.current.id === "ielts" ? "First establish whether IELTS or PTE is preferred. For IELTS, ask one examiner-style question at a time across introductory, cue-card and discussion practice. For PTE, use read-aloud, repeat-sentence or spoken-response practice. Give formative feedback, not official scores; do not invent images or claim acoustic assessment without audio evidence. " : scenarioRef.current.id === "campus" ? "Follow the learner’s choice of group discussion, viva, presentation or campus interview, ask realistic follow-ups, and give brief feedback. " : scenarioRef.current.id === "office" ? "Role-play team meetings, updates, professional requests and workplace conversations. " : ""}` : ""}${tutor.teachingStyle}. ${ENERGETIC_TUTOR_DIRECTION} ${TUTOR_SPEAKING_STYLES[tutor.id] ?? ""} ${languageGuidance}${nativeScriptQuality}
 
-The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.
-When using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}
+The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.${!isEnglishNative ? `\nWhen using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}` : ""}
 
 Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
@@ -1750,6 +1748,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               nativeInputDetected,
             );
             if (!firstClean || firstClean.length < 8) return;
+            if (isEnglishNative && INDIC_SCRIPT_CHARACTER.test(firstClean)) return;
             firstSentenceStarted = true;
             spokenFirstText = firstClean;
             setConvFlowState("ai-speaking");
@@ -1770,7 +1769,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             {
               endpoint: "/api/ai/conversation?fast=1",
               maxTokens: nativeInputDetected ? 150 : 110,
-               timeoutMs: liveChatRef.current ? 1400 : nativeInputDetected ? 8_500 : 8_000,
+              timeoutMs: liveChatRef.current ? 4_500 : nativeInputDetected ? 8_500 : 8_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -1922,10 +1921,19 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             ? translationLanguage
             : responseHelperLanguage;
           const replyUsesNativeLanguage = replyNativeLanguage !== "English";
-            const cleanResponse = sanitizeNativeDisplay(
+            let cleanResponse = sanitizeNativeDisplay(
               cleanSpokenReply(response, replyUsesNativeLanguage, tutor.voiceGender, replyNativeLanguage, !translationRequested),
               replyUsesNativeLanguage,
             );
+          // Enforce English-only replies when Helper Language is English and no
+          // explicit native translation was requested.
+          if (!replyUsesNativeLanguage && !translationRequested && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(cleanResponse)) {
+            const englishOnly = cleanResponse
+              .replace(/[\u0900-\u0D7F\u0600-\u06FF]+/gu, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+            cleanResponse = englishOnly.length >= 12 ? englishOnly : variedFallback(userMsg, isSilenceProbe);
+          }
           if (
             turnKind === "conversation"
             && cleanResponse.includes("?")
@@ -2069,11 +2077,20 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     return () => clearInterval(id);
   }, [liveChat]);
 
+  useEffect(() => {
+    const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
+    prefetchTtsAudio(intro, "English", {
+      voiceGender: tutor.voiceGender,
+      voiceStyle: tutor.voiceStyle,
+      rate: ENGLISH_GURU_SPEECH_RATE,
+    });
+  }, [tutor.name, tutor.voiceGender, tutor.voiceStyle]);
+
   const startLiveGreeting = useCallback(() => {
     const generation = liveTurnGenerationRef.current;
     const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
     aiBusyRef.current = true;
-    speechRef.current.stop();
+    speechRef.current.pause();
     setConvHistory(h => [...h, { role: "ai", text: intro }]);
     lastAiSpeechRef.current = intro;
     setConvFlowState("ai-speaking");
@@ -2086,7 +2103,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       aiBusyRef.current = false;
       lastAiSpeechEndRef.current = Date.now();
       if (!liveChatRef.current || livePausedRef.current) return;
-      speechRef.current.suppressUntil(Date.now() + 300);
+      speechRef.current.suppressUntil(Date.now() + 250);
       speechRef.current.blockFor(0);
       setConvFlowState("user-speaking");
       speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
@@ -2124,35 +2141,34 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       toast({ title: "One moment…", description: "Checking your account — please try again in a second." });
       return;
     }
-    // Prepare microphone stream & AudioContext synchronously inside the Live button gesture
-    // so Chrome Android / Safari iOS never drop permission across async state updates.
-    if (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function") {
-      const ok = await speechRef.current.prepareMicrophone();
-      if (!ok) {
-        toast({
-          title: "माइक अनुमति आवश्यक है · Microphone needed",
-          description: "कृपया ब्राउज़र में माइक Allow करें या नीचे टाइप करें। (Allow mic access or type below.)",
-          variant: "destructive",
-        });
-        return;
-      }
+    if (!user && guestLiveSecondsLeft() <= 0) {
+      setShowCreditGate(true);
+      return;
     }
-    // Guests get a free 15-minute trial (no signup); signed-in users spend credits (5/hour).
-    if (!user) {
-      if (guestLiveSecondsLeft() <= 0) {
+    // Prepare microphone stream & AudioContext synchronously inside the Live button gesture
+    // while starting billing check in parallel so the teacher greeting plays immediately.
+    const micPromise = (typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function")
+      ? speechRef.current.prepareMicrophone()
+      : Promise.resolve(true);
+    const chargePromise = user ? startLiveBlock() : Promise.resolve({ ok: true as const, status: 200 });
+    const [ok, charge] = await Promise.all([micPromise, chargePromise]);
+    if (!ok) {
+      toast({
+        title: "माइक अनुमति आवश्यक है · Microphone needed",
+        description: "कृपया ब्राउज़र में माइक Allow करें या नीचे टाइप करें। (Allow mic access or type below.)",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (user && !charge.ok) {
+      if (charge.status === 402) {
         setShowCreditGate(true);
-        return;
+      } else {
+        toast({ title: "Couldn't start live chat", description: ("error" in charge ? charge.error : undefined) ?? "Please try again.", variant: "destructive" });
       }
-    } else {
-      const charge = await startLiveBlock();
-      if (!charge.ok) {
-        if (charge.status === 402) {
-          setShowCreditGate(true);
-        } else {
-          toast({ title: "Couldn't start live chat", description: charge.error ?? "Please try again.", variant: "destructive" });
-        }
-        return;
-      }
+      return;
+    }
+    if (user && "liveId" in charge) {
       liveIdRef.current = charge.liveId ?? null;
       liveBlocksChargedRef.current = charge.blocksCharged ?? 1;
       liveStartedAtRef.current = charge.startedAt ?? Date.now();

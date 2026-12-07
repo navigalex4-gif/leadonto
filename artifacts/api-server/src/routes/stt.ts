@@ -1,7 +1,8 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { SpeechClient } from "@google-cloud/speech";
+import { GoogleGenAI } from "@google/genai";
 import multer from "multer";
-import { getAI } from "./ai.js";
+import { getAI, markVertexUnavailable } from "./ai.js";
 
 const router: IRouter = Router();
 const upload = multer({
@@ -58,6 +59,7 @@ const LANGUAGE_CODES: Record<string, string> = {
 };
 
 let googleSpeechClient: SpeechClient | null = null;
+let googleSpeechDisabledUntil = 0;
 const WORKPLACE_PHRASES = [
   "CRM", "customer relationship management", "lead generation", "sales pipeline",
   "follow up", "prospect", "conversion", "target", "objection handling",
@@ -100,8 +102,13 @@ async function transcribeWithGoogleCloud(
   mimeType: string,
   language: string,
 ): Promise<string> {
+  if (googleSpeechDisabledUntil > Date.now()) {
+    throw new Error("Google Cloud Speech disabled (billing/auth cooldown)");
+  }
   const encoding = mimeType.includes("ogg") ? "OGG_OPUS" : "WEBM_OPUS";
-  const [response] = await getGoogleSpeechClient().recognize({
+  let results: Array<{ alternatives?: Array<{ transcript?: string | null }> | null }> = [];
+  try {
+    const [response] = await getGoogleSpeechClient().recognize({
     audio: { content: buffer.toString("base64") },
     config: {
       encoding,
@@ -130,8 +137,17 @@ async function transcribeWithGoogleCloud(
       // path or reintroducing browser SpeechRecognition.
       useEnhanced: true,
     },
-  }, {});
-  const transcript = (response.results ?? [])
+    });
+    results = response.results ?? [];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = (err as { code?: number })?.code;
+    if (code === 7 || code === 16 || /billing|PERMISSION_DENIED|UNAUTHENTICATED/i.test(msg)) {
+      googleSpeechDisabledUntil = Date.now() + 30 * 60_000;
+    }
+    throw err;
+  }
+  const transcript = results
     .map((result) => result.alternatives?.[0]?.transcript ?? "")
     .join(" ")
     .trim();
@@ -145,15 +161,19 @@ async function transcribeWithGemini(
   buffer: Buffer,
   mimeType: string,
   language: string,
+  helperLanguage = "English",
 ): Promise<string> {
   const audioMimeType = mimeType.toLowerCase().includes("mp4")
     ? "audio/mp4"
     : mimeType.toLowerCase().includes("ogg")
       ? "audio/ogg"
       : "audio/webm";
-  const languageInstruction = language === "English"
-    ? "The learner may code-switch between English and an Indian language. Preserve every spoken language and use its normal written script."
-    : `The selected language is ${language}. Preserve the words as spoken; do not translate them into English.`;
+  const englishOnly = language === "English" && helperLanguage === "English";
+  const languageInstruction = englishOnly
+    ? "The audio is spoken in English (including Indian English). Transcribe strictly in English using Latin letters."
+    : language === "English"
+      ? "The learner may code-switch between English and an Indian language. Preserve every spoken language and use its normal written script."
+      : `The selected language is ${language}. Preserve the words as spoken; do not translate them into English.`;
   const prompt = [
     "Transcribe the attached microphone recording exactly as spoken.",
     languageInstruction,
@@ -161,38 +181,53 @@ async function transcribeWithGemini(
     "Return only the transcript. If no intelligible speech is present, return an empty response.",
   ].join(" ");
 
-  const response = await getAI().models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: [{
-      role: "user",
-      parts: [
-        { text: prompt },
-        {
-          inlineData: {
-            mimeType: audioMimeType,
-            data: buffer.toString("base64"),
+  const runWithClient = async (ai: GoogleGenAI) => {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{
+        role: "user",
+        parts: [
+          { text: prompt },
+          {
+            inlineData: {
+              mimeType: audioMimeType,
+              data: buffer.toString("base64"),
+            },
           },
-        },
-      ],
-    }],
-    config: {
-      maxOutputTokens: 1024,
-      temperature: 0,
-    },
-  });
-  return (response.text ?? "")
-    .trim()
-    .replace(/^```(?:text)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+        ],
+      }],
+      config: {
+        maxOutputTokens: 1024,
+        temperature: 0,
+      },
+    });
+    return (response.text ?? "")
+      .trim()
+      .replace(/^```(?:text)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+  };
+
+  try {
+    return await runWithClient(getAI());
+  } catch (err) {
+    markVertexUnavailable(err);
+    const apiKey = (
+      process.env["GEMINI_API_KEY"]
+      ?? process.env["GEMINI API KEY"]
+      ?? process.env["GEMINI_API_KEY_BACKUP"]
+      ?? process.env["GEMINI_FALLBACK_API_KEY"]
+      ?? ""
+    ).replace(/^["'\s]+|["'\s]+$/g, "");
+    if (!apiKey) throw err;
+    return await runWithClient(new GoogleGenAI({ apiKey }));
+  }
 }
 
-function getDeepgramLanguage(language: string): string {
-  // Deepgram accepts the Indian English locale directly. For the Indian
-  // language names used by the app, use Deepgram's base language identifiers.
-  // English turns may contain a native-language help phrase, so use Nova-3's
-  // multilingual mode instead of forcing the whole utterance into en-IN.
-  if (language === "English") return "multi";
+function getDeepgramLanguage(language: string, helperLanguage = "English"): string {
+  // Deepgram accepts the Indian English locale directly. When Helper Language
+  // is strictly English, stay on en-IN so noisy speech cannot emit stray Indic script.
+  if (language === "English") return helperLanguage !== "English" ? "multi" : "en-IN";
   const languages: Record<string, string> = {
     English: "en-IN",
     Hindi: "hi",
@@ -215,13 +250,15 @@ async function transcribeWithDeepgram(
   buffer: Buffer,
   mimeType: string,
   language: string,
+  helperLanguage = "English",
 ): Promise<string> {
   const apiKey = process.env["DEEPGRAM_API_KEY"];
   if (!apiKey) throw new Error("DEEPGRAM_API_KEY is not configured");
 
+  const dgLanguage = getDeepgramLanguage(language, helperLanguage);
   const params = new URLSearchParams({
-    model: "nova-3",
-    language: getDeepgramLanguage(language),
+    model: dgLanguage === "multi" ? "nova-3" : "nova-2",
+    language: dgLanguage,
     smart_format: "true",
     punctuate: "true",
     utterances: "true",
@@ -229,15 +266,8 @@ async function transcribeWithDeepgram(
     numerals: "true",
     paragraphs: "false",
   });
-  // MediaRecorder commonly reports `audio/webm;codecs=opus`. Deepgram's
-  // upload endpoint is stricter than browsers and can reject the codec
-  // parameter as corrupt even though the container is valid. The container
-  // type is sufficient here; Google remains the primary Indian-language path.
-  const contentType = mimeType.toLowerCase().startsWith("audio/webm")
-    ? "audio/webm"
-    : mimeType.toLowerCase().startsWith("audio/ogg")
-      ? "audio/ogg"
-      : mimeType || "audio/webm";
+  const baseMime = (mimeType.split(";")[0] ?? "").trim().toLowerCase();
+  const contentType = baseMime || "audio/webm";
   const response = await fetch(`https://api.deepgram.com/v1/listen?${params}`, {
     method: "POST",
     headers: {
@@ -245,7 +275,7 @@ async function transcribeWithDeepgram(
       "Content-Type": contentType,
     },
     body: buffer,
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -271,17 +301,18 @@ router.post("/stt", upload.single("audio"), async (req: Request, res: Response) 
     return;
   }
   const language = String(req.body.language || "English");
+  const helperLanguage = String(req.body.helperLanguage || "English");
   const mimeType = req.file.mimetype || "audio/webm";
   const isPreview = req.body.mode === "preview";
   // Nova is particularly reliable for natural conversational English. Google
   // remains first for Indian-language input, where its locale support is
   // stronger. Both providers are attempted before the AI fallback.
   const google = { name: "Google Cloud", run: () => transcribeWithGoogleCloud(req.file!.buffer, mimeType, language) };
-  const deepgram = { name: "Deepgram Nova-3", run: () => transcribeWithDeepgram(req.file!.buffer, mimeType, language) };
+  const deepgram = { name: "Deepgram Nova", run: () => transcribeWithDeepgram(req.file!.buffer, mimeType, language, helperLanguage) };
   // Gemini uses the same API key already used by chat and TTS, so it remains
   // a working transcription fallback even when Deepgram or Cloud Speech
   // credentials have not been added to Railway.
-  const gemini = { name: "Gemini Flash audio transcription", run: () => transcribeWithGemini(req.file!.buffer, mimeType, language) };
+  const gemini = { name: "Gemini Flash audio transcription", run: () => transcribeWithGemini(req.file!.buffer, mimeType, language, helperLanguage) };
   const providers = language === "English"
     ? [deepgram, google, gemini]
     : [google, deepgram, gemini];

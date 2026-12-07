@@ -8,7 +8,7 @@ import path from "node:path";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-named-voices-v6";
+const TTS_BUILD = "gemini-auto-latest-named-voices-v7";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -16,9 +16,14 @@ const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-2.5-flash-preview-tts",
 ] as const;
 
-const MODEL_DISCOVERY_TTL_MS = 5 * 60 * 1000;
+type TtsTransportMode = "interactions" | "generateContent_styled" | "generateContent_plain";
+type TutorSessionLock = { model: string; mode: TtsTransportMode; keyIndex?: number; touched: number };
+
+const MODEL_DISCOVERY_TTL_MS = 15 * 60 * 1000;
 let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = null;
 let discoveryInFlight: Promise<string[]> | null = null;
+const endpointCooldownUntil = new Map<string, number>();
+let preferredGlobalRoute: { model: string; mode: TtsTransportMode } | null = null;
 
 function scoreTtsModel(name: string): number {
   const verMatch = name.match(/^gemini-(\d+)(?:\.(\d+))?/i);
@@ -91,9 +96,9 @@ async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
 }
 
 
-// Cache generated Gemini audio in RAM so teacher intros & handoffs cost 0 credits and return in <5ms
-// A teacher's model stays fixed for the duration of an active client session.
-const tutorSessions = new Map<string, { model: string; touched: number }>();
+// Cache generated Gemini audio in RAM so teacher intros, handoffs, & repeated turns return in <5ms
+// A teacher's model AND endpoint mode stay fixed for the duration of an active client session.
+const tutorSessions = new Map<string, TutorSessionLock>();
 const TUTOR_SESSION_TTL = 30 * 60 * 1000;
 const AUDIO_CACHE = new Map<string, { audio: Buffer; contentType: string; provider: string; voiceLabel: string }>();
 
@@ -210,6 +215,7 @@ function getCandidateApiKeys(): string[] {
   const raw = [
     process.env["GEMINI_API_KEY"],
     process.env["GEMINI API KEY"],
+    process.env["GEMINI_API_KEY_BACKUP"],
     process.env["GOOGLE_API_KEY"],
     process.env["GEMINI_FALLBACK_API_KEY"],
     process.env["GEMINI_TTS_FALLBACK_API_KEY"],
@@ -219,6 +225,126 @@ function getCandidateApiKeys(): string[] {
     .map((k) => (k ?? "").replace(/^["'\s]+|["'\s]+$/g, ""))
     .filter((k) => k.length > 20);
   return [...new Set(keys)];
+}
+
+function endpointCooldownKey(model: string, mode: string, key: string): string {
+  return `${model}:${mode}:${key.slice(-8)}`;
+}
+
+function isEndpointCoolingDown(model: string, mode: string, key: string): boolean {
+  return (endpointCooldownUntil.get(endpointCooldownKey(model, mode, key)) ?? 0) > Date.now();
+}
+
+function markEndpointCooldown(model: string, mode: string, key: string, statusOrMsg: unknown): void {
+  const text = statusOrMsg instanceof Error ? statusOrMsg.message : String(statusOrMsg ?? "");
+  const isRateLimit = /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(text);
+  const isUnsupported = /\b(?:400|403|404)\b|not found|not supported|INVALID_ARGUMENT|PERMISSION_DENIED/i.test(text);
+  if (!isRateLimit && !isUnsupported) return;
+  const duration = isUnsupported ? 15 * 60_000 : 45_000;
+  endpointCooldownUntil.set(endpointCooldownKey(model, mode, key), Date.now() + duration);
+}
+
+function stripWavHeaderIfPresent(buf: Buffer): Buffer {
+  if (buf.length >= 44 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WAVE") {
+    return buf.subarray(44);
+  }
+  return buf;
+}
+
+async function streamGeminiAudioEndpoint(
+  model: string,
+  text: string,
+  voice: string,
+  style: string,
+  apiKey: string,
+  useStyle: boolean,
+  onFirstAudio: () => void,
+  onPcmChunk: (chunk: Buffer) => void,
+): Promise<Buffer> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text, ...(useStyle && style ? { speech_metadata: { style } } : {}) }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+
+  if (!response.ok || !response.body) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`${model} stream HTTP ${response.status}${detail ? `: ${detail.slice(0, 160)}` : ""}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let sseBuffer = "";
+  const pcmChunks: Buffer[] = [];
+  let started = false;
+
+  const handleEventBlock = (block: string) => {
+    const dataLines = block
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim())
+      .filter(Boolean);
+    if (!dataLines.length) return;
+    const rawJson = dataLines.join("");
+    if (rawJson === "[DONE]") return;
+    let payload: {
+      candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>;
+    };
+    try {
+      payload = JSON.parse(rawJson);
+    } catch {
+      return;
+    }
+    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      const encoded = part?.inlineData?.data;
+      if (!encoded) continue;
+      let chunkBuf: Buffer = Buffer.from(encoded, "base64");
+      if (!chunkBuf.length) continue;
+      if (!started) {
+        chunkBuf = stripWavHeaderIfPresent(chunkBuf);
+        started = true;
+        onFirstAudio();
+      }
+      if (chunkBuf.length) {
+        pcmChunks.push(chunkBuf);
+        onPcmChunk(chunkBuf);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+      let sepIdx: number;
+      while ((sepIdx = sseBuffer.indexOf("\n\n")) >= 0 || (sepIdx = sseBuffer.indexOf("\r\n\r\n")) >= 0) {
+        const isCrLf = sseBuffer.startsWith("\r\n\r\n", sepIdx);
+        const block = sseBuffer.slice(0, sepIdx);
+        sseBuffer = sseBuffer.slice(sepIdx + (isCrLf ? 4 : 2));
+        if (block.trim()) handleEventBlock(block);
+      }
+    }
+    if (sseBuffer.trim()) handleEventBlock(sseBuffer);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (pcmChunks.length === 0) {
+    throw new Error(`${model} stream returned no inline audio chunks`);
+  }
+  return pcmToWav(Buffer.concat(pcmChunks));
 }
 
 async function generateInteractionAudio(model: string, text: string, style: string, voice: string, key: string): Promise<Buffer> {
@@ -286,57 +412,74 @@ async function generateGemini(
   text: string,
   voice: string,
   style: string,
-  lockedModel?: string,
-): Promise<{ audio: Buffer; model: string }> {
+  locked?: { model: string; mode: TtsTransportMode; keyIndex?: number },
+): Promise<{ audio: Buffer; model: string; mode: TtsTransportMode; keyIndex: number }> {
   const keys = getCandidateApiKeys();
   const availableModels = await getLatestGeminiTtsModels(keys);
-  const models = [...new Set([...(lockedModel ? [lockedModel] : []), ...availableModels])];
+  // Start with the session-locked model (or the last known healthy global route)
+  // so Q1 and Q2 never needlessly probe failing endpoints or switch voice timbre.
+  const orderedModels = [...new Set([
+    ...(locked?.model ? [locked.model] : []),
+    ...(!locked?.model && preferredGlobalRoute ? [preferredGlobalRoute.model] : []),
+    ...availableModels,
+  ])];
   const failures: string[] = [];
   const invalidKeys = new Set<string>();
-  // Send strictly the speakable text to TTS — instruction prose gets read aloud by neural/Gemini TTS models.
   const transcriptPrompt = text;
-  const speakWithStyle = (url: string, model: string) => {
-    if (/^gemini-3\.8/i.test(model)) return callGeminiTtsEndpoint(url, transcriptPrompt, voice, model, style)
-      .catch(() => callGeminiTtsEndpoint(url, transcriptPrompt, voice, model));
-    return callGeminiTtsEndpoint(url, transcriptPrompt, voice, model);
+
+  const modesForModel = (model: string): TtsTransportMode[] => {
+    const is38 = /^gemini-3\.8/i.test(model);
+    const defaultModes: TtsTransportMode[] = is38
+      ? ["interactions", "generateContent_styled", "generateContent_plain"]
+      : ["generateContent_plain"];
+    const hint = locked?.model === model ? locked.mode : (preferredGlobalRoute?.model === model ? preferredGlobalRoute.mode : undefined);
+    return hint ? [...new Set([hint, ...defaultModes])] : defaultModes;
   };
 
-  // Try all configured API keys on the top model first before downgrading to fallback TTS models.
-  for (const model of models) {
-    for (const apiKey of keys) {
-      if (invalidKeys.has(apiKey)) continue;
-      if (/^gemini-3\.8.*tts/.test(model)) {
+  for (const model of orderedModels) {
+    const modes = modesForModel(model);
+    for (const mode of modes) {
+      const keyOrder = locked?.keyIndex != null && keys[locked.keyIndex]
+        ? [locked.keyIndex, ...keys.map((_, idx) => idx).filter((idx) => idx !== locked.keyIndex)]
+        : keys.map((_, idx) => idx);
+      for (const keyIndex of keyOrder) {
+        const apiKey = keys[keyIndex]!;
+        if (invalidKeys.has(apiKey) || isEndpointCoolingDown(model, mode, apiKey)) continue;
         try {
-          const audio = await generateInteractionAudio(model, text, style, voice, apiKey);
-          return { audio, model };
-        } catch {
-          // Some account/key types expose this model only through generateContent.
-        }
-      }
-      const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      try {
-        const audio = await speakWithStyle(glUrl, model);
-        return { audio, model };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        failures.push(`${model}: ${msg}`);
-
-        // Google Cloud / Vertex Express keys (`AQ.`) may require aiplatform.googleapis.com.
-        if (apiKey.startsWith("AQ.") && /API key not valid|API_KEY_INVALID|not supported|permission|403|404/i.test(msg)) {
-          const vertexUrl = `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          try {
-            const audio = await speakWithStyle(vertexUrl, model);
-            return { audio, model };
-          } catch (vertexErr) {
-            const vMsg = vertexErr instanceof Error ? vertexErr.message : String(vertexErr);
-            failures.push(`${model} (vertex): ${vMsg}`);
-            if (/API key not valid|API_KEY_INVALID/i.test(vMsg)) invalidKeys.add(apiKey);
-            continue;
+          if (mode === "interactions") {
+            const audio = await generateInteractionAudio(model, transcriptPrompt, style, voice, apiKey);
+            if (!preferredGlobalRoute) preferredGlobalRoute = { model, mode };
+            return { audio, model, mode, keyIndex };
           }
-        }
-
-        if (/API key not valid|API_KEY_INVALID/i.test(msg)) {
-          invalidKeys.add(apiKey);
+          const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const audio = await callGeminiTtsEndpoint(
+            glUrl,
+            transcriptPrompt,
+            voice,
+            model,
+            mode === "generateContent_styled" ? style : undefined,
+          );
+          if (!preferredGlobalRoute) preferredGlobalRoute = { model, mode };
+          return { audio, model, mode, keyIndex };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          failures.push(`${model}[${mode}]: ${msg}`);
+          markEndpointCooldown(model, mode, apiKey, msg);
+          if (mode !== "interactions" && apiKey.startsWith("AQ.") && /API key not valid|API_KEY_INVALID|not supported|permission|403|404/i.test(msg)) {
+            const vertexUrl = `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            try {
+              const audio = await callGeminiTtsEndpoint(vertexUrl, transcriptPrompt, voice, model, mode === "generateContent_styled" ? style : undefined);
+              return { audio, model, mode, keyIndex };
+            } catch (vertexErr) {
+              const vMsg = vertexErr instanceof Error ? vertexErr.message : String(vertexErr);
+              failures.push(`${model} (vertex): ${vMsg}`);
+              if (/API key not valid|API_KEY_INVALID/i.test(vMsg)) invalidKeys.add(apiKey);
+              continue;
+            }
+          }
+          if (/API key not valid|API_KEY_INVALID/i.test(msg)) {
+            invalidKeys.add(apiKey);
+          }
         }
       }
     }
@@ -402,7 +545,7 @@ async function generateEdge(
   }
 }
 
-function sendAudio(res: any, audio: Buffer, contentType: string, provider: string, voiceLabel: string) {
+function sendAudio(res: any, audio: Buffer, contentType: string, provider: string, voiceLabel: string, extraHeaders?: Record<string, string>) {
   res.setHeader("Content-Type", contentType);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Length", audio.length);
@@ -410,10 +553,14 @@ function sendAudio(res: any, audio: Buffer, contentType: string, provider: strin
   res.setHeader("X-TTS-Model", voiceLabel);
   res.setHeader("X-TTS-Voice", voiceLabel);
   res.setHeader("X-TTS-Build", TTS_BUILD);
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
+  }
   res.end(audio);
 }
 
 router.post("/tts", async (req, res) => {
+  const reqStartedAt = Date.now();
   const { text, language = "English", voiceStyle, gender, speechStyle, voiceSession } = req.body as {
     text?: string; language?: string; voiceStyle?: string; gender?: "male" | "female"; speechStyle?: string; voiceSession?: string;
   };
@@ -431,8 +578,10 @@ router.post("/tts", async (req, res) => {
   const geminiVoice = CHARACTER_VOICE[character] ?? (voiceGender === "male" ? "Puck" : "Kore");
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
-  const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak the transcript verbatim in a natural conversational voice. ${typeof speechStyle === "string" ? speechStyle.slice(0, 500) : ""}`;
-  // Every named teacher and interviewer keeps one Gemini voice across languages.
+  // Keep speech style compact and deterministic across all turns so Gemini does
+  // not vary speaking persona/accent between Question 1 and Question 2.
+  const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak naturally as a conversational coach. ${typeof speechStyle === "string" ? speechStyle.slice(0, 180) : ""}`.trim();
+  // Every named teacher and interviewer keeps one Gemini voice and one model across turns.
   const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
   const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
     ? `${voiceSession}:${character}` : null;
@@ -440,52 +589,139 @@ router.post("/tts", async (req, res) => {
   for (const [key, session] of tutorSessions) {
     if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
   }
-  const lockedModel = sessionKey ? tutorSessions.get(sessionKey)?.model : undefined;
+  const lockedSession = sessionKey ? tutorSessions.get(sessionKey) : undefined;
   const preferEdge = !lockedTutorVoice && req.query.provider === "edge";
-  const cacheKey = `${preferEdge ? "edge" : "gemini"}:${character || voiceGender}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-  const cached = lockedTutorVoice ? undefined : AUDIO_CACHE.get(cacheKey);
+  const wantStream = req.query.stream === "1" && !preferEdge;
+  const modelScope = lockedSession?.model ?? preferredGlobalRoute?.model ?? "default";
+  const modeScope = lockedSession?.mode ?? preferredGlobalRoute?.mode ?? "default";
+  const cacheKey = `${preferEdge ? "edge" : `gemini:${modelScope}:${modeScope}`}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+  const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
-    sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel);
+    sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel, {
+      "X-TTS-Cache": "HIT",
+      "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
+    });
     return;
   }
 
   const failures: string[] = [];
 
-  const tryEdge = async () => {
-    const generated = await generateEdge(cleaned, language, voiceGender, character);
-    if (AUDIO_CACHE.size > 400) {
+  const saveCache = (audio: Buffer, contentType: string, provider: string, voiceLabel: string, keyOverride?: string) => {
+    const key = keyOverride ?? cacheKey;
+    if (AUDIO_CACHE.size > 600) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
       if (oldestKey) AUDIO_CACHE.delete(oldestKey);
     }
-    AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice });
-    sendAudio(res, generated.audio, "audio/mpeg", "edge", generated.voice);
+    AUDIO_CACHE.set(key, { audio, contentType, provider, voiceLabel });
+  };
+
+  const tryEdge = async () => {
+    const generated = await generateEdge(cleaned, language, voiceGender, character);
+    saveCache(generated.audio, "audio/mpeg", "edge", generated.voice);
+    sendAudio(res, generated.audio, "audio/mpeg", "edge", generated.voice, {
+      "X-TTS-Cache": "MISS",
+      "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
+    });
+  };
+
+  const tryGeminiStream = async (): Promise<boolean> => {
+    if (!wantStream) return false;
+    const keys = getCandidateApiKeys();
+    const availableModels = await getLatestGeminiTtsModels(keys);
+    const streamModel = lockedSession?.model
+      ?? (preferredGlobalRoute?.mode && preferredGlobalRoute.mode !== "interactions" ? preferredGlobalRoute.model : undefined)
+      ?? availableModels.find((m) => !/^gemini-3\.8/i.test(m) || preferredGlobalRoute?.mode !== "interactions")
+      ?? availableModels[0];
+    if (!streamModel) return false;
+    const streamMode: TtsTransportMode = lockedSession?.mode === "generateContent_plain" || !/^gemini-3\.8/i.test(streamModel)
+      ? "generateContent_plain"
+      : "generateContent_styled";
+    // Only use streamGenerateContent when session mode isn't pinned exclusively to /interactions
+    if (lockedSession?.mode === "interactions") return false;
+
+    const keyOrder = lockedSession?.keyIndex != null && keys[lockedSession.keyIndex]
+      ? [lockedSession.keyIndex]
+      : keys.map((_, idx) => idx);
+
+    for (const keyIndex of keyOrder) {
+      const apiKey = keys[keyIndex]!;
+      if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
+      let headersSent = false;
+      const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
+      try {
+        const wavAudio = await streamGeminiAudioEndpoint(
+          streamModel,
+          cleaned,
+          geminiVoice,
+          style,
+          apiKey,
+          streamMode === "generateContent_styled",
+          () => {
+            headersSent = true;
+            res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("X-TTS-Provider", "gemini");
+            res.setHeader("X-TTS-Model", voiceLabel);
+            res.setHeader("X-TTS-Voice", voiceLabel);
+            res.setHeader("X-TTS-Mode", `stream_${streamMode}`);
+            res.setHeader("X-TTS-Build", TTS_BUILD);
+            res.setHeader("X-TTS-TTFB", `${Date.now() - reqStartedAt}ms`);
+          },
+          (pcmChunk) => {
+            if (!res.writableEnded) res.write(pcmChunk);
+          },
+        );
+        if (!preferredGlobalRoute) preferredGlobalRoute = { model: streamModel, mode: streamMode };
+        if (sessionKey) {
+          tutorSessions.set(sessionKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
+        }
+        const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+        saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey);
+        if (!res.writableEnded) res.end();
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, msg);
+        if (headersSent) {
+          if (!res.writableEnded) res.end();
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   const tryGemini = async () => {
-    const generated = await generateGemini(cleaned, geminiVoice, style, lockedModel);
+    const generated = await generateGemini(cleaned, geminiVoice, style, lockedSession);
     if (sessionKey) {
       const existing = tutorSessions.get(sessionKey);
-      // If a model becomes unavailable, recover with the same named Gemini voice.
       if (tutorSessions.size >= 5000 && !existing) {
         const oldest = tutorSessions.keys().next().value;
         if (oldest) tutorSessions.delete(oldest);
       }
-      tutorSessions.set(sessionKey, { model: generated.model, touched: Date.now() });
+      tutorSessions.set(sessionKey, { model: generated.model, mode: generated.mode, keyIndex: generated.keyIndex, touched: Date.now() });
     }
     const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
-    if (AUDIO_CACHE.size > 400) {
-      const oldestKey = AUDIO_CACHE.keys().next().value;
-      if (oldestKey) AUDIO_CACHE.delete(oldestKey);
-    }
-    if (!lockedTutorVoice) AUDIO_CACHE.set(cacheKey, { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel });
-    sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel);
+    const resolvedCacheKey = `gemini:${generated.model}:${generated.mode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+    saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, resolvedCacheKey);
+    if (!lockedSession) saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, cacheKey);
+    sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel, {
+      "X-TTS-Cache": "MISS",
+      "X-TTS-Mode": generated.mode,
+      "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
+    });
   };
 
   if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   } else {
-    // 1. PRIMARY: LATEST GEMINI TTS (gemini-3.8-flash-tts -> 3.8-flash-lite-tts -> 3.1-flash-tts-preview -> 2.5-flash-preview-tts)
+    try {
+      if (await tryGeminiStream()) return;
+    } catch (e) {
+      failures.push(e instanceof Error ? e.message : String(e));
+    }
+    // 1. PRIMARY: LATEST GEMINI TTS (session-locked model & transport mode)
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     // Switching to Edge would change a named tutor's voice; keep the text reply instead.
     if (!lockedTutorVoice) {

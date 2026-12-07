@@ -148,6 +148,28 @@ let _audio: HTMLAudioElement | null = null;
 let _abort: AbortController | null = null;
 let _url:   string | null = null;
 let _browserUtterance: SpeechSynthesisUtterance | null = null;
+let _activePcmSources: AudioBufferSourceNode[] = [];
+const _audioBlobCache = new Map<string, Blob>();
+const _audioBlobInFlight = new Map<string, Promise<Blob | null>>();
+
+function getBlobCacheKey(text: string, language: string, gender: "male" | "female", voiceStyle?: string): string {
+  return `${(voiceStyle ?? gender).trim().toLowerCase()}:${language}:${text.trim()}`;
+}
+
+function getPlayableAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (!_audioCtx || _audioCtx.state === "closed") {
+      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return null;
+      _audioCtx = new AC();
+    }
+    if (_audioCtx.state === "suspended") void _audioCtx.resume().catch(() => {});
+    return _audioCtx;
+  } catch {
+    return null;
+  }
+}
 type QueuedSpeech = {
   chunks: SpeechChunk[];
   gender: "male" | "female";
@@ -391,6 +413,10 @@ function globalStop() {
   _queueActive = false;
   _abort?.abort();
   _abort = null;
+  for (const src of _activePcmSources) {
+    try { src.onended = null; src.stop(); src.disconnect(); } catch { /* already stopped */ }
+  }
+  _activePcmSources = [];
   const browserUtterance = _browserUtterance;
   _browserUtterance = null;
   if (browserUtterance && typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -559,8 +585,9 @@ function fetchChunkBlob(
   gender: "male" | "female",
   options: GoogleSpeakOptions,
   signal?: AbortSignal,
+  stream = false,
 ): Promise<Response> {
-  return fetch(`${BASE}/api/tts`, {
+  return fetch(`${BASE}/api/tts${stream ? "?stream=1" : ""}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
@@ -575,6 +602,174 @@ function fetchChunkBlob(
     }),
     signal,
   });
+}
+
+/**
+ * Warm both the server RAM cache and the local client Blob cache for an upcoming
+ * greeting or static phrase so playback begins instantaneously when triggered.
+ */
+export function prefetchTtsAudio(
+  text: string,
+  language = "English",
+  options: GoogleSpeakOptions = {},
+): void {
+  if (typeof window === "undefined" || !text.trim()) return;
+  const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
+  const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
+  const gender: "male" | "female" =
+    MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
+  const cacheKey = getBlobCacheKey(text, language, gender, styleKey || undefined);
+  if (_audioBlobCache.has(cacheKey) || _audioBlobInFlight.has(cacheKey)) return;
+
+  const p = fetchChunkBlob({ text: text.trim(), language }, gender, { ...options, voiceStyle: styleKey || undefined })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob.type.startsWith("audio/") || blob.size < 512) return null;
+      if (_audioBlobCache.size > 40) {
+        const oldest = _audioBlobCache.keys().next().value;
+        if (oldest) _audioBlobCache.delete(oldest);
+      }
+      _audioBlobCache.set(cacheKey, blob);
+      return blob;
+    })
+    .catch(() => null)
+    .finally(() => {
+      _audioBlobInFlight.delete(cacheKey);
+    });
+  _audioBlobInFlight.set(cacheKey, p);
+}
+
+async function playPcmStreamResponse(
+  res: Response,
+  chunkText: string,
+  myGen: number,
+  rate: number,
+  hangTimer: ReturnType<typeof setTimeout>,
+  onSuccess: () => void,
+  onFailure: () => void,
+): Promise<void> {
+  const ctx = getPlayableAudioCtx();
+  const reader = res.body?.getReader();
+  if (!ctx || !reader) {
+    onFailure();
+    return;
+  }
+
+  let firstChunkCleared = false;
+  let leftover = new Uint8Array(0);
+  let nextStartTime = Math.max(ctx.currentTime + 0.015, ctx.currentTime);
+  let totalScheduled = 0;
+  let streamEnded = false;
+  let doneCalled = false;
+  let animation = 0;
+  const question = /[?？؟]/u.test(chunkText);
+  const scheduledWindows: Array<{ start: number; end: number; rms: number; zcRatio: number }> = [];
+
+  const tick = () => {
+    if (doneCalled || myGen !== _speakGen) return;
+    const now = ctx.currentTime;
+    const active = scheduledWindows.find((w) => now >= w.start && now <= w.end);
+    if (active) {
+      publishMouthLevel({
+        openness: Math.min(1, Math.pow(active.rms * 3.8, 0.6)),
+        width: Math.min(1, active.zcRatio * 1.4),
+        question,
+      });
+    } else if (scheduledWindows.some((w) => w.end > now)) {
+      publishMouthLevel(CLOSED_MOUTH);
+    }
+    animation = requestAnimationFrame(tick);
+  };
+  animation = requestAnimationFrame(tick);
+
+  const maybeFinish = () => {
+    if (doneCalled || !streamEnded || totalScheduled > 0) return;
+    doneCalled = true;
+    cancelAnimationFrame(animation);
+    publishMouthLevel(CLOSED_MOUTH);
+    if (myGen === _speakGen) onSuccess();
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (myGen !== _speakGen) {
+        cancelAnimationFrame(animation);
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return;
+      }
+      if (done) break;
+      if (!firstChunkCleared) {
+        firstChunkCleared = true;
+        clearTimeout(hangTimer);
+        console.info("[voice-latency] audio-playback-start (pcm-stream)");
+      }
+      const combined = new Uint8Array(leftover.length + value.length);
+      combined.set(leftover, 0);
+      combined.set(value, leftover.length);
+      const evenLen = combined.length & ~1;
+      leftover = combined.slice(evenLen);
+      if (evenLen < 2) continue;
+
+      const sampleCount = evenLen / 2;
+      const view = new DataView(combined.buffer, combined.byteOffset, evenLen);
+      const floatBuf = new Float32Array(sampleCount);
+      let sumSq = 0;
+      let zc = 0;
+      let prev = 0;
+      for (let i = 0; i < sampleCount; i++) {
+        const s = view.getInt16(i * 2, true) / 32768;
+        floatBuf[i] = s;
+        sumSq += s * s;
+        if (i > 0 && (s >= 0) !== (prev >= 0)) zc++;
+        prev = s;
+      }
+      const audioBuffer = ctx.createBuffer(1, sampleCount, 24000);
+      audioBuffer.getChannelData(0).set(floatBuf);
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.playbackRate.value = rate;
+      source.connect(ctx.destination);
+      const startAt = Math.max(ctx.currentTime + 0.01, nextStartTime);
+      const dur = audioBuffer.duration / rate;
+      nextStartTime = startAt + dur;
+      scheduledWindows.push({
+        start: startAt,
+        end: nextStartTime,
+        rms: Math.sqrt(sumSq / sampleCount),
+        zcRatio: zc / Math.max(1, sampleCount),
+      });
+      totalScheduled += 1;
+      _activePcmSources.push(source);
+      source.onended = () => {
+        totalScheduled -= 1;
+        _activePcmSources = _activePcmSources.filter((s) => s !== source);
+        maybeFinish();
+      };
+      source.start(startAt);
+    }
+    clearTimeout(hangTimer);
+    streamEnded = true;
+    if (scheduledWindows.length === 0) {
+      cancelAnimationFrame(animation);
+      if (!doneCalled) {
+        doneCalled = true;
+        onFailure();
+      }
+      return;
+    }
+    maybeFinish();
+  } catch {
+    clearTimeout(hangTimer);
+    cancelAnimationFrame(animation);
+    if (!doneCalled && myGen === _speakGen) {
+      doneCalled = true;
+      onFailure();
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function prefetchNextChunk(
@@ -647,13 +842,22 @@ function playChunkChain(
   const prefetchKey = `${myGen}:${index}:${chunkText}`;
   const prefetched = _prefetchedChunks.get(prefetchKey);
   if (prefetched) _prefetchedChunks.delete(prefetchKey);
+  const blobCacheKey = getBlobCacheKey(chunkText, language, gender, options.voiceStyle);
 
-  const loadAudioBlob = async (): Promise<Blob | null> => {
+  const loadAudioBlob = async (): Promise<Blob | "pcm-handled" | null> => {
+    const cachedBlob = _audioBlobCache.get(blobCacheKey);
+    if (cachedBlob) return cachedBlob;
+    const inFlight = _audioBlobInFlight.get(blobCacheKey);
+    if (inFlight) {
+      const hit = await inFlight;
+      if (hit) return hit;
+    }
     if (prefetched) {
       const hit = await prefetched;
       if (hit) return hit;
     }
-    const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal);
+    const canStreamPcm = Boolean(getPlayableAudioCtx());
+    const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
       const providerError = ctrl.signal.aborted
         ? "request aborted or timed out"
@@ -686,7 +890,31 @@ function playChunkChain(
     console.info("[TTS] selected voice", {
       provider: res.headers.get("X-TTS-Provider"),
       voice: selectedVoice,
+      cache: res.headers.get("X-TTS-Cache"),
+      mode: res.headers.get("X-TTS-Mode"),
     });
+    const contentType = res.headers.get("Content-Type") ?? "";
+    if (contentType.includes("audio/pcm")) {
+      const rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
+      await playPcmStreamResponse(
+        res,
+        chunkText,
+        myGen,
+        rate,
+        hangTimer,
+        () => {
+          if (myGen !== _speakGen) return;
+          if (index + 1 < chunks.length) setTimeout(next, CHUNK_GAP_MS);
+          else onAllDone();
+        },
+        () => {
+          if (myGen !== _speakGen) return;
+          if (retry()) return;
+          useFallbackThenNext();
+        },
+      );
+      return "pcm-handled";
+    }
     const blob = await res.blob();
     if (myGen !== _speakGen) return null;
     if (!blob.type.startsWith("audio/") || blob.size < 512) {
@@ -699,6 +927,7 @@ function playChunkChain(
 
   loadAudioBlob()
     .then(async (blob) => {
+      if (blob === "pcm-handled") return;
       clearTimeout(hangTimer);
       if (!blob || myGen !== _speakGen) return;
 
@@ -865,10 +1094,14 @@ export function useGoogleTTS() {
       if (isLockedTutor && !voiceSessionRef.current) {
         voiceSessionRef.current = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       }
-      // One multilingual synthesis per complete tutor reply: no per-sentence or
-      // script-dependent voice/model changes. Other tools retain their queue.
+      // Mixed/native replies stay a single chunk to preserve natural bilingual prosody.
+      // Multi-sentence English replies split cleanly by sentence under the same
+      // locked voiceSession so sentence 1 plays sooner while sentence 2 prefetches.
+      const hasNativeChars = /[\u0900-\u0D7F\u0600-\u06FF]/u.test(text);
       const chunks = isLockedTutor
-        ? [{ text: text.trim(), language }]
+        ? (!options.nativeLanguage && !hasNativeChars
+            ? splitSentenceChunks(text.trim()).map((sentence) => ({ text: sentence, language }))
+            : [{ text: text.trim(), language }])
         : splitIntoSpeechChunks(text, language, options.nativeLanguage, options.forceNativeLanguage);
       if (isLockedTutor) options = { ...options, voiceStyle: styleKey, voiceSession: voiceSessionRef.current };
       if (chunks.length === 0) {
@@ -882,11 +1115,11 @@ export function useGoogleTTS() {
         gender,
         options,
         onAllDone: () => {
-          onEnd?.();
           if (ownerRef.current && !_queueActive && _speechQueue.length === 0) {
             ownerRef.current = false;
             setIsSpeaking(false);
           }
+          onEnd?.();
         },
       });
       runNextQueuedSpeech();

@@ -54,6 +54,12 @@ const MISTRAL_MODEL = process.env["MISTRAL_MODEL"] || "mistral-small-latest";
 // Rozgar, interviews, and Live Conversation all receive the same native-
 // language rules. Client prompts remain free to choose the language; this only
 // activates when an Indian language is actually requested.
+const COMMERCIAL_OUTPUT_ENGLISH_RULE = `MANDATORY LIVE VOICE COACHING RULES (HIGHEST PRIORITY):
+1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 35 words total).
+2. NEVER output numbered lists (1., 2., 3.), bullet points, bold markdown (**), or blockquotes (>). Write plain spoken dialogue only.
+3. Answer the learner's latest turn directly and accurately.
+4. STRICT ENGLISH HELPER LANGUAGE: The learner's Helper Language is English. Respond strictly in plain English using Latin letters only. NEVER reply in Hindi, Telugu, Tamil, or any other Indian language or non-Latin script.`;
+
 const COMMERCIAL_OUTPUT_QUALITY_RULE = `MANDATORY LIVE VOICE COACHING RULES (HIGHEST PRIORITY):
 1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 35 words total).
 2. NEVER output numbered lists (1., 2., 3.), bullet points, bold markdown (**), or blockquotes (>). Write plain spoken dialogue only.
@@ -149,6 +155,13 @@ function applyLanguageQuality(
   const resolved = resolveLanguageMetadata(prompt, system, responseLanguage, nativeInputDetected);
   const effectiveResponseLanguage = resolved.responseLanguage;
   const effectiveNativeInputDetected = resolved.nativeInputDetected;
+
+  // When the client explicitly selected English and did not input native text,
+  // enforce English-only responses and do not inject Indian-language triggers.
+  if (effectiveResponseLanguage === "English" && !effectiveNativeInputDetected) {
+    return [system, COMMERCIAL_OUTPUT_ENGLISH_RULE].filter(Boolean).join("\n\n") || undefined;
+  }
+
   const requestedText = `${latestStudentText(prompt)}\n${system ?? ""}`;
   const nativePolicy = applyNativeLanguagePolicy(latestStudentText(prompt), system);
   const explicitLanguagePolicy =
@@ -158,9 +171,10 @@ function applyLanguageQuality(
       ? `Highest-priority response contract: The selected helper-language response must be in ${effectiveResponseLanguage}. Use this language even if speech recognition transcribes the learner's words in a different Indian script. Reply first in two complete, useful sentences in natural ${effectiveResponseLanguage} using its standard native script. Address the learner's actual message and meaning. Do not reply in English first, do not give a generic acknowledgement, and do not invent a new question. You may add one short English practice sentence only after the ${effectiveResponseLanguage} explanation.`
       : null;
   if (!/(?:Hindi|Marathi|Tamil|Telugu|Bengali|Gujarati|Kannada|Malayalam|Punjabi|Odia|Assamese|Urdu| - | - | - | - |matra| - | - | - | - | - | - | - | - | - | - | - )/iu.test(requestedText)) {
-    return [COMMERCIAL_OUTPUT_QUALITY_RULE, nativePolicy, explicitLanguagePolicy].filter(Boolean).join("\n\n") || undefined;
+    return [system, COMMERCIAL_OUTPUT_QUALITY_RULE, nativePolicy, explicitLanguagePolicy].filter(Boolean).join("\n\n") || undefined;
   }
   return [
+    system,
     COMMERCIAL_OUTPUT_QUALITY_RULE,
     nativePolicy,
     explicitLanguagePolicy,
@@ -196,15 +210,50 @@ type VertexServiceAccount = {
 };
 
 let vertexAI: GoogleGenAI | null = null;
+let vertexDisabledUntil = 0;
+
+function isVertexBillingOrAuthError(err: unknown): boolean {
+  const e = err as { status?: number; message?: string };
+  const msg = e?.message ?? "";
+  return e?.status === 401
+    || e?.status === 403
+    || /BILLING_DISABLED|PERMISSION_DENIED|billing|service account/i.test(msg);
+}
+
+export function markVertexUnavailable(err?: unknown): void {
+  if (!err || isVertexBillingOrAuthError(err)) {
+    vertexDisabledUntil = Date.now() + 30 * 60_000;
+  }
+}
 
 function isVertexAIConfigured(): boolean {
-  return Boolean(process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"]);
+  return Boolean(process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"]) && vertexDisabledUntil <= Date.now();
 }
 
 function getGeminiConfig(maxOutputTokens: number) {
   return {
-    maxOutputTokens: Math.min(maxOutputTokens, 512), thinkingConfig: { thinkingBudget: 0 }, ...(isVertexAIConfigured() ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    maxOutputTokens: Math.min(maxOutputTokens, 512), thinkingConfig: { thinkingBudget: 0 },
   };
+}
+
+function getGeminiApiKeys(): string[] {
+  const raw = [
+    process.env["GEMINI_API_KEY"],
+    process.env["GEMINI API KEY"],
+    process.env["GEMINI_API_KEY_BACKUP"],
+    process.env["GEMINI_FALLBACK_API_KEY"],
+    FALLBACK_WORKING_GEMINI_KEY,
+  ];
+  return [...new Set(raw.map((k) => (k ?? "").replace(/^["'\s]+|["'\s]+$/g, "")).filter((k) => k.length > 20))];
+}
+
+function getGeminiApiKeyClient(keyIndex = 0): GoogleGenAI {
+  const keys = getGeminiApiKeys();
+  const apiKey = keys[keyIndex] ?? keys[0];
+  if (!apiKey) {
+    throw new Error("Neither Vertex AI service account nor GEMINI_API_KEY is configured");
+  }
+  return new GoogleGenAI({ apiKey });
 }
 
 function getVertexAI(): GoogleGenAI {
@@ -240,16 +289,14 @@ function getVertexAI(): GoogleGenAI {
 }
 
 export function getAI() {
-  // Vertex AI is preferred when the service-account secret is present. The
-  // API-key path remains available for older environments and local setups.
-  if (process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"]) return getVertexAI();
-
-  // Support both underscore and space variants (Replit sometimes stores secrets with spaces)
-  const apiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GEMINI API KEY"] ?? "").replace(/^["'\s]+|["'\s]+$/g, "");
-  if (!apiKey) {
-    throw new Error("Neither Vertex AI service account nor GEMINI_API_KEY is configured");
+  if (isVertexAIConfigured()) {
+    try {
+      return getVertexAI();
+    } catch (err) {
+      markVertexUnavailable(err);
+    }
   }
-  return new GoogleGenAI({ apiKey });
+  return getGeminiApiKeyClient(0);
 }
 
 function getAnthropic() {
@@ -344,18 +391,14 @@ async function streamGemini(
   state: { wrote: boolean },
 ) {
   const fastTurn = req.query.fast === "1";
-  const ai = getAI();
   const contents = buildContents(prompt, system);
 
-  // Vertex streaming has occasionally closed after only the first few words
-  // in this runtime. A complete Vertex response is safer for voice turns than
-  // forwarding an incomplete sentence; it is still emitted as SSE so clients
-  // keep the same response contract.
   if (isVertexAIConfigured()) {
+    const vertex = getVertexAI();
     for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
       const model = GEMINI_MODEL_CHAIN[i]!;
       try {
-        const response = await ai.models.generateContent({
+        const response = await vertex.models.generateContent({
           model,
           contents,
           config: getGeminiConfig(maxTokens),
@@ -374,18 +417,24 @@ async function streamGemini(
         res.end();
         return;
       } catch (err) {
-        if (fastTurn && (isAuthError(err) || isRateLimit(err))) throw err;
+        if (isVertexBillingOrAuthError(err)) {
+          markVertexUnavailable(err);
+          req.log.warn({ err }, "Vertex Gemini disabled (billing/auth) - using API key");
+          break;
+        }
+        if (fastTurn && isRateLimit(err)) throw err;
         const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
         if (!isLast) {
           req.log.warn({ model, err }, "Vertex Gemini issue  -  trying next model");
           continue;
         }
-        req.log.warn({ err }, "Vertex Gemini failed for all models  -  falling through to fallback");
+        req.log.warn({ err }, "Vertex Gemini failed for all models  -  falling through to API key");
         break;
       }
     }
   }
 
+  const ai = getGeminiApiKeyClient(0);
   for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
     const model = GEMINI_MODEL_CHAIN[i]!;
     try {
@@ -1042,6 +1091,10 @@ export async function generateTextWithFallback(opts: {
         }
         if (full.trim()) return full;
       } catch (err) {
+        if (isVertexBillingOrAuthError(err)) {
+          markVertexUnavailable(err);
+          break;
+        }
         log?.warn({ model, err }, "Gemini model failed in generateTextWithFallback");
         if (isRateLimit(err)) {
           const delay = retryDelayMs(err);
@@ -1051,6 +1104,7 @@ export async function generateTextWithFallback(opts: {
       }
     }
   } catch (err) {
+    if (isVertexBillingOrAuthError(err)) markVertexUnavailable(err);
     log?.warn({ err }, "Gemini provider unavailable");
   }
   //  -  Groq fallback (fast OpenAI-compatible API)  - 

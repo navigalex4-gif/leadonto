@@ -977,7 +977,7 @@ function InterviewAceContent() {
   const { save } = useHistory();
   const { text: streamText, isStreaming, stream, reset: resetStream } = useGeminiStream();
   const synth = useGoogleTTS();
-  const speech = useSpeechRecognition("English", { realtime: true, silenceMs: 650 });
+  const speech = useSpeechRecognition("English", { realtime: true, silenceMs: 420, helperLanguage: "English" });
   // Tracks whether the coach is currently speaking (TTS active). The auto-listen
   // effect checks this so it never restarts the mic while the coach is mid-speech,
   // fixing the "stops after 1 question" bug caused by the effect firing eagerly
@@ -993,6 +993,7 @@ function InterviewAceContent() {
   // The TTS callback must be able to wake the current answer listener without
   // waiting for a React effect/state round-trip.
   const resumeInterviewListeningRef = useRef<(() => void) | null>(null);
+  const coachIdRef = useRef("priya_coach");
   /**
    * speakCoach — the ONLY way the interviewer should talk. It hard-pauses the
    * mic the instant the AI begins speaking (kills echo/self-repeat on phones
@@ -1014,30 +1015,29 @@ function InterviewAceContent() {
       coachSafetyTimerRef.current = setTimeout(() => {
         coachSafetyTimerRef.current = null;
         synth.stop();
-          // Pre-warm the recorder immediately, but ignore speaker echo for
-          // 2.5s after TTS ends. This is the same release contract as Live
-          // Conversation and avoids mobile "ting/tong" recognition artefacts
-          // being captured as the next candidate turn.
-          speech.suppressUntil(Date.now() + 350);
-         speech.blockFor(0); // reopen the mic immediately after interviewer audio ends
+        turnInFlightRef.current = false;
+        speech.suppressUntil(Date.now() + 200);
+        speech.blockFor(0);
         setCoachSpeaking(false);
+        resumeInterviewListeningRef.current?.();
       }, safetyMs);
       void synth.speak(ttsText, getSavedLanguageSettings().questionLang === "english" ? "English" : getSavedLanguageSettings().helpLang, () => {
         if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
-          speech.suppressUntil(Date.now() + 350);
-         speech.blockFor(0);
-         resumeInterviewListeningRef.current?.();
+        turnInFlightRef.current = false;
+        speech.suppressUntil(Date.now() + 200);
+        speech.blockFor(0);
         setCoachSpeaking(false);
+        resumeInterviewListeningRef.current?.();
       }, {
         ...opts,
         firstAudioTimeoutMs,
-        speechStyle: "Speak directly to one candidate in a natural Indian English accent. Let acknowledgements sound attentive, give the main point a little emphasis, and leave a short beat before a follow-up question. Use a relaxed, falling cadence for closing remarks.",
-         // Keep interviewer replies brisk and conversational so the candidate
-         // gets the next question within the live-turn budget.
-         rate: Math.min(
-           opts.rate ?? (coach.id === "ananya" ? ANANYA_SPEECH_RATE : INTERVIEW_SPEECH_RATE),
-           coach.id === "ananya" ? ANANYA_SPEECH_RATE : INTERVIEW_SPEECH_RATE,
-         ),
+        speechStyle: "Natural Indian English conversational interviewer.",
+        // Keep interviewer replies brisk and conversational so the candidate
+        // gets the next question within the live-turn budget.
+        rate: Math.min(
+          opts.rate ?? (coachIdRef.current === "ananya" ? ANANYA_SPEECH_RATE : INTERVIEW_SPEECH_RATE),
+          coachIdRef.current === "ananya" ? ANANYA_SPEECH_RATE : INTERVIEW_SPEECH_RATE,
+        ),
       });
     },
     [speech, synth],
@@ -1123,6 +1123,7 @@ function InterviewAceContent() {
   const invitedCoach = INTERVIEW_COACHES.find(item => item.id === b2bParams.coach);
   const [manualCoach, setManualCoach] = useState<Coach | null>(null);
   const coach = invitedCoach ?? manualCoach ?? recommendedCoachFor(type, round);
+  coachIdRef.current = coach.id;
   const displayCoachName = interviewerDisplayName(coach.name);
   const candidateDisplayName = profile.name || user?.name || "You";
   const [duration, setDuration] = useState(() => b2bParams.duration || 10);
@@ -1590,9 +1591,12 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   }, [phase, stopWebcam]);
 
   useEffect(() => {
-    if (phase !== "interview" || isStreaming || synth.isSpeaking) {
+    if (phase !== "interview") {
       clearAutoSubmitTimer();
-      if (isRecording && (isStreaming || synth.isSpeaking)) { setIsRecording(false); speech.stop(); }
+      if (isRecording) { setIsRecording(false); speech.stop(); }
+    } else if (isStreaming || synth.isSpeaking) {
+      clearAutoSubmitTimer();
+      if (isRecording) { setIsRecording(false); speech.pause(); }
     }
   }, [phase, isStreaming, synth.isSpeaking, isRecording, speech, clearAutoSubmitTimer]);
 
@@ -1737,7 +1741,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const safeOpening = await localizeInterviewQuestion(opening);
     turnInFlightRef.current = false;
     answerRef.current = "";
-    resumeInterviewListeningRef.current = null;
     setQuestions([{ question: safeOpening }]);
     setCurrentIdx(0);
     setAnswer("");
@@ -1755,12 +1758,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     beatIdxRef.current = 0;
     retryRef.current = 0;
     setPhase("interview");
-    // Camera does NOT start automatically — user must enable it via the button.
-    // Set coachSpeaking BEFORE the delay so the auto-listen effect cannot fire
-    // during the 300ms window between phase="interview" and speakCoach start.
-    const pitchVariation = coach.gender === "male" ? 0.88 : 1.08;
+    const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
     setCoachSpeaking(true);
-    setTimeout(() => speakCoach(safeOpening, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation }), 300);
+    speakCoach(safeOpening, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
   }, [typeMeta, experience, duration, coach, stream, resetStream, speakCoach, profile.name, user, authLoading, toast, spokenInterviewRoleLabel, displayCoachName, interviewRoleLabel, companyType, difficulty, round, helperLanguage]);
 
   const toggleRecording = useCallback(() => {
@@ -1807,7 +1807,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       resetStream();
       setCoachThinking(false);
       setIsRecording(false);
-      speech.stop();
+      speech.pause();
       setCoachSpeaking(true);
       const asked = questionsRef.current.map(q => q.question);
       const recoveryArea = areaForBeat(beatIdxRef.current + 1, {
@@ -1834,12 +1834,12 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       speakCoach(recoveryQuestion, {
         voiceGender: coach.gender,
         voiceStyle: coach.voiceStyle,
-        pitch: coach.gender === "male" ? 0.88 : 1.08,
+        pitch: coach.gender === "male" ? 0.9 : 1.05,
       });
-    }, 3_200);
+    }, 2_000);
     clearAutoSubmitTimer();
     setIsRecording(false);
-    speech.stop();
+    speech.pause();
     // Lock the coach-speaking flag BEFORE the async stream call so the auto-listen
     // effect never sees a window where isRecording=false AND coachSpeaking=false AND
     // isStreaming=false all at once (which would make it restart the mic mid-processing).
@@ -1932,21 +1932,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     }
 
     let response: string;
-    // Neutral fallback questions used when the AI stream times out or errors.
-    // Defined here so they're available both in the timeout path and the parsing fallback below.
-
-    // Keep the response human-paced without letting a slow model stall the
-    // interview. The stream and the short conversational pause run in parallel;
-    // a slow response has a hard deadline and a useful fallback.
-     const naturalPauseMs = (() => {
-      const words = recordedAnswer.split(/\s+/).filter(Boolean).length;
-       const hesitationMs = /\b(um|uh|well|let me think|actually)\b/i.test(recordedAnswer) ? 120 : 0;
-        const base = words < 15 ? 300 : words <= 50 ? 410 : 520;
-        return Math.min(180, Math.max(80, (base + hesitationMs) / 4));
-    })();
-    const turnStartedAt = performance.now();
-      const minWaitPromise = Promise.resolve();
-        const STREAM_DEADLINE_MS = 2_500;
+    const STREAM_DEADLINE_MS = 1_250;
     const streamDeadlinePromise = new Promise<string>(resolve =>
       setTimeout(() => resolve(""), STREAM_DEADLINE_MS)
     );
@@ -1987,7 +1973,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             isOpening: false,
           },
           () => {},
-          2_450,
+          1_200,
         ),
         streamDeadlinePromise.then(() => ({ text: "", source: "timeout" })),
       ]);
@@ -2021,26 +2007,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       response = `Next: ${prepared && !isRepeatedInterviewQuestion(prepared, askedQuestions) ? prepared : v2Entry.question}`;
     }
 
-     // Keep a tiny human pause without adding the old multi-second delay. The
-     // hard stream deadline plus this pause lets the next question start quickly.
-    await minWaitPromise;
-    if (
-      endingRef.current
-      || phaseRef.current !== "interview"
-      || turnGeneration !== turnGenerationRef.current
-    ) { setCoachThinking(false); return; }
-    const remainingPause = Math.min(
-      Math.max(0, naturalPauseMs - (performance.now() - turnStartedAt)),
-       1200 - (performance.now() - turnStartedAt),
-    );
-    if (remainingPause > 0) await new Promise<void>((resolve) => setTimeout(resolve, remainingPause));
-     if (
-       endingRef.current
-       || phaseRef.current !== "interview"
-       || turnGeneration !== turnGenerationRef.current
-     ) { setCoachThinking(false); return; }
-
-    // If the interview ended while the stream or pause was in flight, stop here.
     if (
       endingRef.current
       || phaseRef.current !== "interview"
@@ -2109,8 +2075,11 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setCoachThinking(false);
 
     if (preparedQuestions.current[area.key] === nextQuestion) delete preparedQuestions.current[area.key];
-    // Translation is optional and must not hold up the spoken turn.
-    nextQuestion = await Promise.race([localizeInterviewQuestion(nextQuestion), new Promise<string>(resolve => setTimeout(() => resolve(nextQuestion!), 150))]);
+    // Skip localization wait when English is active so audio starts immediately.
+    const langSettings = getSavedLanguageSettings();
+    if (langSettings.questionLang !== "english" && langSettings.helpLang !== "English") {
+      nextQuestion = await Promise.race([localizeInterviewQuestion(nextQuestion), new Promise<string>(resolve => setTimeout(() => resolve(nextQuestion!), 150))]);
+    }
     if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
     // Commit the beat advance + retry counter now that we have a valid question.
     beatIdxRef.current = targetBeatIdx;
@@ -2120,13 +2089,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setAnswer("");
     answerRef.current = "";
     setIsRecording(false);
-    // speech.stop() is intentionally used at the start of a turn to cancel
-    // stale capture. Explicitly clear any speaker block before the next
-    // continuous listener starts; relying only on the state transition can
-    // leave the mic visually active but not actually capturing.
     speech.blockFor(0);
-    const pitchVariation = coach.gender === "male" ? 0.88 + Math.random() * 0.06 : 1.06 + Math.random() * 0.06;
-     speakCoach(nextQuestion, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
+    const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
+    speakCoach(nextQuestion, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
   }, [currentQ, currentIdx, experience, duration, elapsedSeconds, coach, stream, resetStream, synth, typeMeta, interviewRoleLabel, domainExpertise, buildProfileSummary, buildTranscript, clearAutoSubmitTimer, speech, profile, rewardCompletedAnswer]);
 
   /**
@@ -2160,10 +2125,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setHint(null);
     setHintOpen(false);
     setMicroFeedback(null);
-    // Guard against the 300ms window before speakCoach fires
     setCoachSpeaking(true);
-     setTimeout(() => speakCoach(questions[nextIdx]!.question, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle }), 300);
-  }, [currentIdx, questions, resetStream, speakCoach, clearAutoSubmitTimer]);
+    speakCoach(questions[nextIdx]!.question, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle });
+  }, [currentIdx, questions, resetStream, speakCoach, clearAutoSubmitTimer, coach.gender, coach.voiceStyle]);
 
   const endEarly = useCallback(() => {
     endingRef.current = true;
@@ -2239,44 +2203,24 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     };
   }, [phase, user, duration, toast]);
 
+  const handleCandidatePhrase = useCallback((text: string) => {
+    const chunk = text.trim();
+    if (!chunk) return;
+    if (endingRef.current || turnInFlightRef.current || phaseRef.current !== "interview") return;
+    const next = `${answerRef.current ? `${answerRef.current} ` : ""}${chunk}`.trim();
+    answerRef.current = next;
+    setAnswer(next);
+    clearAutoSubmitTimer();
+    // Phrase finalization already waited for silenceMs VAD; submit briskly (60ms
+    // debounce merges back-to-back finalized chunks without adding dead lag).
+    autoSubmitRef.current = setTimeout(() => {
+      autoSubmitRef.current = null;
+      const latest = answerRef.current.trim();
+      if (latest) void submitCurrentAnswerRef.current(latest);
+    }, 60);
+  }, [clearAutoSubmitTimer]);
+
   useEffect(() => {
-    // coachSpeaking guard: don't start mic while the AI coach is speaking — prevents
-    // the mic from activating between when the stream ends and when TTS actually starts.
-    if (phase !== "interview" || !autoListenEnabled || !speech.isSupported || !currentQ || isStreaming || synth.isSpeaking || isRecording || coachSpeaking || coachThinking || endingRef.current) return;
-    // Silence window before auto-submit: under 1 s. Once the candidate starts
-    // talking, this gives room for a natural mid-answer pause without cutting
-    // off a sentence.
-    // (Initial thinking before the FIRST word is still unlimited — the timer below
-    // is only armed once the candidate starts talking.) The Submit button stays
-    // enabled the whole time as a manual override to submit sooner.
-    // A completed server transcript can arrive just before the candidate adds a
-    // final thought. Leave a real conversational pause so fragmented answers
-    // are not submitted as separate one-line turns.
-    const silenceMs = 300;
-    speech.blockFor(0);
-    setIsRecording(true);
-    // No-reply watchdog is managed by the dedicated 33 s effect below.
-    const handleCandidatePhrase = (text: string) => {
-      const chunk = text.trim();
-      if (!chunk) return;
-      if (endingRef.current || turnInFlightRef.current || phaseRef.current !== "interview") return;
-      const next = `${answerRef.current ? `${answerRef.current} ` : ""}${chunk}`.trim();
-      answerRef.current = next;
-      setAnswer(next);
-      clearAutoSubmitTimer();
-      // 750 ms of quiet → auto-submit. The Submit button stays enabled as a manual
-      // override.
-      // Uses submitCurrentAnswerRef (not submitCurrentAnswer directly) so the
-      // closure always calls the latest version without adding submitCurrentAnswer
-      // to deps. Without this, elapsedSeconds (a dep of submitCurrentAnswer) gives
-      // it a new reference every second → effect re-runs every second → cleanup
-      // fires clearAutoSubmitTimer() before it elapses → answer never submitted.
-      autoSubmitRef.current = setTimeout(() => {
-        autoSubmitRef.current = null;
-        const latest = answerRef.current.trim();
-        if (latest) void submitCurrentAnswerRef.current(latest);
-      }, silenceMs);
-    };
     resumeInterviewListeningRef.current = () => {
       if (phaseRef.current !== "interview" || !autoListenEnabled || endingRef.current) return;
       turnInFlightRef.current = false;
@@ -2284,11 +2228,20 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       speech.blockFor(0);
       speech.startContinuous(handleCandidatePhrase);
     };
+  }, [autoListenEnabled, speech, handleCandidatePhrase]);
+
+  useEffect(() => {
+    // coachSpeaking guard: don't start mic while the AI coach is speaking — prevents
+    // the mic from activating between when the stream ends and when TTS actually starts.
+    if (phase !== "interview" || !autoListenEnabled || !speech.isSupported || !currentQ || isStreaming || synth.isSpeaking || isRecording || coachSpeaking || coachThinking || endingRef.current) return;
+    speech.blockFor(0);
+    setIsRecording(true);
+    // No-reply watchdog is managed by the dedicated 33 s effect below.
     speech.startContinuous(handleCandidatePhrase);
     // No clearAutoSubmitTimer in cleanup: timer must survive normal dep changes.
     // Unmount cleanup is handled by the dedicated effect above. Clearing here
     // would cancel in-flight auto-submits whenever any dep ticks (e.g. speech.status).
-  }, [phase, currentQ, autoListenEnabled, speech.isSupported, speech.startContinuous, isStreaming, synth.isSpeaking, isRecording, coachSpeaking, clearAutoSubmitTimer]);
+  }, [phase, currentQ, autoListenEnabled, speech.isSupported, speech.startContinuous, isStreaming, synth.isSpeaking, isRecording, coachSpeaking, coachThinking, handleCandidatePhrase]);
 
   // Interim speech means the candidate is still talking, even before the
   // browser emits a final chunk. Cancel a pending submit immediately so a

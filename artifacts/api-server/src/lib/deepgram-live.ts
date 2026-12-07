@@ -7,8 +7,37 @@ const DEEPGRAM_URL = "wss://api.deepgram.com/v1/listen";
 type LiveStartMessage = {
   type: "start";
   language?: string;
+  helperLanguage?: string;
   mimeType?: string;
 };
+
+const DEEPGRAM_LIVE_LANGUAGES: Record<string, string> = {
+  English: "en-IN",
+  Hindi: "hi",
+  Tamil: "ta",
+  Telugu: "te",
+  Bengali: "bn",
+  Marathi: "mr",
+  Gujarati: "gu",
+  Kannada: "kn",
+  Malayalam: "ml",
+  Punjabi: "pa",
+  Odia: "or",
+  Assamese: "as",
+  Urdu: "ur",
+};
+
+function resolveLiveSttModelAndLanguage(language?: string, helperLanguage?: string): { model: string; language: string } {
+  const effectiveHelper = helperLanguage?.trim() || "English";
+  const effectiveLang = language?.trim() || "English";
+  if (effectiveLang === "English" && effectiveHelper === "English") {
+    return { model: "nova-2", language: "en-IN" };
+  }
+  if (effectiveHelper !== "English" && effectiveLang === "English") {
+    return { model: "nova-3", language: "multi" };
+  }
+  return { model: "nova-2", language: DEEPGRAM_LIVE_LANGUAGES[effectiveLang] ?? "hi" };
+}
 
 function isStartMessage(value: unknown): value is LiveStartMessage {
   if (!value || typeof value !== "object") return false;
@@ -65,19 +94,17 @@ export function attachDeepgramLive(server: Server): void {
         }
         if (!isStartMessage(message) || started) return;
         started = true;
+        const sttTarget = resolveLiveSttModelAndLanguage(message.language, message.helperLanguage);
         const params = new URLSearchParams({
-          model: "nova-2",
-          // Live practice intentionally allows English/native-language
-          // code-switching. A fixed en-IN model turns a Hindi sentence into
-          // phonetic English gibberish before the AI ever sees it.
-          language: "hi",
+          model: sttTarget.model,
+          language: sttTarget.language,
           interim_results: "true",
           smart_format: "true",
           punctuate: "true",
-          // 250ms catches a real end-of-speech pause quickly without the
-          // 100ms setting treating tiny intra-sentence gaps as a finished turn.
-          endpointing: "250",
-          utterance_end_ms: "1000",
+          // 180ms catches a real end-of-speech pause briskly while keeping
+          // natural clause pacing intact.
+          endpointing: "180",
+          utterance_end_ms: "550",
           vad_events: "true",
           filler_words: "true",
           numerals: "true",
