@@ -514,7 +514,14 @@ async def handle(line):
         if req.get("warmup"):
             out = {"id": req_id, "ok": True, "b64": ""}
         else:
-            comm = edge_tts.Communicate(req["text"], req["voice"])
+            comm = edge_tts.Communicate(
+                req["text"],
+                req["voice"],
+                connect_timeout=4,
+                receive_timeout=7,
+                max_retries=1,
+                retry_delay=0.2,
+            )
             chunks = []
             async for msg in comm.stream():
                 if msg["type"] == "audio":
@@ -867,7 +874,7 @@ router.post("/tts", async (req, res) => {
     const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
     const resolvedCacheKey = `gemini:${generated.model}:${generated.mode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
     saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, resolvedCacheKey);
-    if (!lockedSession) saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, cacheKey);
+    if (!lockedSession && !preferEdge) saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, cacheKey);
     sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel, {
       "X-TTS-Cache": "MISS",
       "X-TTS-Mode": generated.mode,

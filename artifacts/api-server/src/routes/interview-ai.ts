@@ -44,6 +44,7 @@ const NextTurnBodySchema = z.object({
   targetCompetency: z.string().max(40).optional(),
   variationSeed: z.string().max(80).optional(),
   isOpening: z.boolean().optional(),
+  unclearRetryCount: z.number().int().min(0).max(5).optional(),
 });
 
 async function loadResumeSummaryIfSignedIn(req: Request): Promise<string | undefined> {
