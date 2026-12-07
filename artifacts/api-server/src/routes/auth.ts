@@ -214,7 +214,7 @@ function setupPassport() {
       },
       async (_accessToken, _refreshToken, profile, done) => {
         try {
-          const email = profile.emails?.[0]?.value;
+          const email = profile.emails?.[0]?.value?.trim().toLowerCase();
           if (!email) return done(new Error("No email from Google"));
 
           const existing = await db
@@ -298,7 +298,7 @@ router.get("/auth/config", (_req, res) => {
 
 // Pass callbackURL dynamically so both dev-preview and production domains work
 // without requiring a server restart when REPLIT_DOMAINS changes.
-router.get("/auth/google", (req, res, next) => {
+router.get("/auth/google", async (req, res, next) => {
   // Guard: if the Google strategy was never registered (missing/invalid env),
   // passport.authenticate("google") throws "Unknown authentication strategy"
   // and the learner lands on a raw 500 with no way back and no tracking.
@@ -315,51 +315,119 @@ router.get("/auth/google", (req, res, next) => {
   if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
     req.session.pendingReturnTo = returnTo;
   }
+  if (guestId || returnTo) {
+    try {
+      await saveSession(req);
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Failed to pre-save session before Google OAuth");
+    }
+  }
   passport.authenticate("google", {
     scope: ["profile", "email"],
     callbackURL,
-  } as any)(req, res, next);
+  } as any)(req, res, (err: unknown) => {
+    if (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Google OAuth start error");
+      const loginUrl = new URL("/login", "https://leadonto.local");
+      loginUrl.searchParams.set("error", "google_failed");
+      if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+        loginUrl.searchParams.set("returnTo", returnTo);
+      }
+      res.redirect(`${loginUrl.pathname}${loginUrl.search}`);
+      return;
+    }
+    next();
+  });
 });
+
+function buildGoogleFailureRedirect(code: string, returnTo?: string): string {
+  const loginUrl = new URL("/login", "https://leadonto.local");
+  loginUrl.searchParams.set("error", code);
+  if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+    loginUrl.searchParams.set("returnTo", returnTo);
+  }
+  return `${loginUrl.pathname}${loginUrl.search}`;
+}
 
 router.get(
   "/auth/google/callback",
   (req, res, next) => {
-    const callbackURL = getCallbackURL();
-    passport.authenticate("google", {
-      failureRedirect: "/login?error=google_failed",
-      callbackURL,
-    } as any)(req, res, next);
-  },
-  async (req, res) => {
-    if (req.user) {
-      const u = req.user as { id: number; email: string; name?: string; _isNewSignup?: boolean };
-      const pendingGuestId = req.session.pendingGuestId;
-      const returnTo = req.session.pendingReturnTo;
-      // A successful student identity change gets a fresh session. This clears
-      // any prior user's admin/B2B authority and active paid-product meters.
-      await regenerateSession(req);
-      req.session.userId = u.id;
-      req.session.userEmail = u.email;
-      req.session.userName = u.name ?? undefined;
-
-      // Merge any guest progress that was saved before login
-      if (pendingGuestId) {
-        await mergeGuestProgress(pendingGuestId, String(u.id));
-      }
-
-      await saveSession(req);
-      void recordLogin(u.id, req);
-      const safeReturn = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
-      if (u._isNewSignup) {
-        const redirectUrl = new URL(safeReturn, "https://leadonto.local");
-        redirectUrl.searchParams.set("signup", "google");
-        res.redirect(`${redirectUrl.pathname}${redirectUrl.search}${redirectUrl.hash}`);
-      } else {
-        res.redirect(safeReturn);
-      }
+    const returnTo = req.session?.pendingReturnTo;
+    const providerError = typeof req.query["error"] === "string" ? req.query["error"] : "";
+    if (providerError) {
+      const description = typeof req.query["error_description"] === "string" ? req.query["error_description"] : undefined;
+      logger.warn({ googleError: providerError, description }, "Google OAuth returned error on callback");
+      const code = providerError === "access_denied" || providerError === "org_internal"
+        ? "google_access_denied"
+        : "google_failed";
+      res.redirect(buildGoogleFailureRedirect(code, returnTo));
       return;
     }
-    res.redirect("/");
+
+    const callbackURL = getCallbackURL();
+    passport.authenticate(
+      "google",
+      { callbackURL } as any,
+      async (err: unknown, user: unknown, info: unknown) => {
+        if (err || !user) {
+          const errMessage = err instanceof Error ? err.message : typeof err === "string" ? err : undefined;
+          const infoMessage = typeof info === "object" && info !== null && "message" in info
+            ? String((info as { message?: unknown }).message)
+            : typeof info === "string"
+              ? info
+              : undefined;
+          logger.warn(
+            { err: errMessage, info: infoMessage, hasSession: Boolean(req.sessionID), hasStateParam: Boolean(req.query["state"]) },
+            "Google OAuth callback authentication failed"
+          );
+          const combined = `${errMessage ?? ""} ${infoMessage ?? ""}`;
+          const code = /state|csrf|authorization request/i.test(combined)
+            ? "google_state_mismatch"
+            : err
+              ? "google_token_error"
+              : "google_failed";
+          res.redirect(buildGoogleFailureRedirect(code, returnTo));
+          return;
+        }
+
+        try {
+          const u = user as { id: number; email: string; name?: string; _isNewSignup?: boolean };
+          const pendingGuestId = req.session.pendingGuestId;
+          const pendingReturnTo = req.session.pendingReturnTo;
+          // A successful student identity change gets a fresh session. This clears
+          // any prior user's admin/B2B authority and active paid-product meters.
+          await regenerateSession(req);
+          req.session.userId = u.id;
+          req.session.userEmail = u.email;
+          req.session.userName = u.name ?? undefined;
+
+          // Merge any guest progress that was saved before login
+          if (pendingGuestId) {
+            await mergeGuestProgress(pendingGuestId, String(u.id));
+          }
+
+          await saveSession(req);
+          void recordLogin(u.id, req);
+          const safeReturn =
+            pendingReturnTo && pendingReturnTo.startsWith("/") && !pendingReturnTo.startsWith("//")
+              ? pendingReturnTo
+              : "/";
+          if (u._isNewSignup) {
+            const redirectUrl = new URL(safeReturn, "https://leadonto.local");
+            redirectUrl.searchParams.set("signup", "google");
+            res.redirect(`${redirectUrl.pathname}${redirectUrl.search}${redirectUrl.hash}`);
+          } else {
+            res.redirect(safeReturn);
+          }
+        } catch (saveErr) {
+          logger.error(
+            { err: saveErr instanceof Error ? saveErr.message : String(saveErr) },
+            "Google OAuth session save failed"
+          );
+          res.redirect(buildGoogleFailureRedirect("server_error", returnTo));
+        }
+      }
+    )(req, res, next);
   }
 );
 
@@ -471,6 +539,7 @@ router.post("/auth/otp/verify", async (req, res) => {
       await mergeGuestProgress(guestId, String(user[0].id));
     }
 
+    await saveSession(req);
     void recordLogin(user[0].id, req);
 
     res.json({ success: true, isNewUser, user: { id: user[0].id, email: user[0].email, name: user[0].name } });
@@ -551,14 +620,12 @@ router.post("/auth/admin-login", async (req, res) => {
     }
 
     const user = adminRecords[0]!;
+    await regenerateSession(req);
     req.session.userId = user.id;
     req.session.userEmail = user.email;
     req.session.userName = user.name ?? undefined;
     req.session.isAdmin = true; // Only set here — after password-hash verification
-    // Admin login is a student-side path — clear any B2B session
-    delete req.session.b2bCompanyId;
-    delete req.session.b2bCompanyEmail;
-    delete req.session.b2bCompanyName;
+    await saveSession(req);
 
     void recordLogin(user.id, req);
 

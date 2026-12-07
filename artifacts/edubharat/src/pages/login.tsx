@@ -10,7 +10,7 @@ import { track, trackFunnel, trackGoogleAdsSignup, withAcquisition } from "@/lib
 
 type AuthConfig = { googleConfigured: boolean; googleCallbackUrl: string; otpEmailConfigured: boolean; otpDevMode: boolean };
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
-function detectEmbeddedWebView(userAgent: string): boolean { return /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|Twitter|LinkedInApp|Snapchat|TikTok|Pinterest|;\s*wv\)|\bwv\b/i.test(userAgent); }
+function detectEmbeddedWebView(userAgent: string): boolean { return /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|Twitter|LinkedInApp|Snapchat|TikTok|Pinterest|GSA\/|GoogleApp|MicroMessenger|;\s*wv\)|\bwv\b/i.test(userAgent); }
 function getExternalBrowserUrl(url: string, userAgent: string): string {
   if (/Android/i.test(userAgent)) { const browserTarget = url.replace(/^https?:\/\//i, ""); return `intent://${browserTarget}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`; }
   if (/(iPhone|iPad|iPod)/i.test(userAgent) && /^https:/i.test(url)) return url.replace(/^https:/i, "x-safari-https:");
@@ -31,7 +31,15 @@ export default function Login() { return <><PageMeta title="Create Your Free Acc
 function LoginContent() {
   const [, navigate] = useLocation(); const search = useSearch(); const { loginWithGoogle, sendOtp, verifyOtp } = useAuth();
   const [step, setStep] = useState<"email" | "otp">("email"); const [email, setEmail] = useState(""); const [otp, setOtp] = useState(""); const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(() => { const e = new URLSearchParams(search).get("error"); if (e === "google_failed") return "Google Sign-In failed. Please try again or use Email OTP below."; if (e === "google_unavailable") return "Google Sign-In is temporarily unavailable. Email OTP below works instantly."; if (e === "server_error") return "A temporary server issue occurred. Please try signing in again."; return ""; });
+  const [error, setError] = useState(() => {
+    const e = new URLSearchParams(search).get("error");
+    if (e === "google_access_denied") return "Google Sign-In was cancelled or could not grant access here. Enter your email below for an instant 6-digit OTP — works in every browser.";
+    if (e === "google_state_mismatch") return "Your browser session timed out before Google finished signing you in. Please try again or use instant Email OTP below.";
+    if (e === "google_token_error" || e === "google_failed") return "Google Sign-In could not complete here. Use instant 6-digit Email OTP below — no password needed.";
+    if (e === "google_unavailable") return "Google Sign-In is temporarily unavailable. Email OTP below works instantly.";
+    if (e === "server_error") return "A temporary server issue occurred. Please try signing in again or use Email OTP below.";
+    return "";
+  });
   const [devCode, setDevCode] = useState<string | undefined>(); const [otpSentAt, setOtpSentAt] = useState<number | null>(null); const [config, setConfig] = useState<AuthConfig | null>(null); const [configLoaded, setConfigLoaded] = useState(false); const [configError, setConfigError] = useState(false); const [copied, setCopied] = useState(false);
   const [isEmbeddedWebView] = useState(() => detectEmbeddedWebView(navigator.userAgent));
   useEffect(() => {
@@ -72,9 +80,9 @@ function LoginContent() {
       <Card><CardHeader><CardTitle>{contextualCopy.title}</CardTitle><CardDescription>{contextualCopy.description}</CardDescription></CardHeader><CardContent>
         {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
         {step === "email" ? <div className="space-y-4">
-          {googleReady && !isEmbeddedWebView && <Button type="button" className="w-full h-12" disabled={loading} onClick={() => { trackFunnel("signup_started", { method: "google" }); void loginWithGoogle(undefined, withAcquisition(new URLSearchParams(search).get("returnTo") || "/")); }}><ShieldCheck className="mr-2 h-4 w-4" />Continue with Google</Button>}
-          {googleReady && !isEmbeddedWebView && <div className="relative my-2"><div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div><div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">or continue with email</span></div></div>}
-          <form onSubmit={(e) => { e.preventDefault(); void handleSendOtp(); }} className="space-y-3"><label className="text-sm font-medium">Email address</label><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required /><Button type="submit" className="w-full h-12" disabled={loading}>{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}Continue with email</Button></form>
+          {googleReady && !isEmbeddedWebView && <Button type="button" className="w-full h-12" disabled={loading} onClick={() => { trackFunnel("signup_started", { method: "google" }); void loginWithGoogle(getGuestIdSafely(), withAcquisition(new URLSearchParams(search).get("returnTo") || "/")); }}><ShieldCheck className="mr-2 h-4 w-4" />Continue with Google</Button>}
+          {googleReady && !isEmbeddedWebView && <div className="relative my-2"><div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div><div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">{error ? "fastest in any browser: instant email OTP" : "or continue with email"}</span></div></div>}
+          <form onSubmit={(e) => { e.preventDefault(); void handleSendOtp(); }} className={`space-y-3 ${error ? "rounded-lg border border-orange-200 bg-orange-50/40 p-3" : ""}`}><label className="text-sm font-medium">{error ? "Instant Email Sign-In (10-second 6-digit code)" : "Email address"}</label><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required /><Button type="submit" className="w-full h-12" disabled={loading}>{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}Continue with email</Button></form>
         </div> : <form onSubmit={(e) => { e.preventDefault(); void handleVerifyOtp(); }} className="space-y-4"><label className="text-sm font-medium">Enter the 6-digit code</label><Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))} placeholder="123456" autoFocus /><Button type="submit" className="w-full h-12" disabled={loading}>{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}Verify and continue</Button><button type="button" className="w-full text-xs text-muted-foreground" onClick={() => { setStep("email"); setError(""); }}>Use a different email</button>{devCode && <div className="rounded-lg bg-muted p-3 text-xs">Development OTP: <strong>{devCode}</strong></div>}</form>}
       </CardContent></Card>
       <p className="text-center text-xs text-muted-foreground">By continuing, you agree to Lead Onto's terms and privacy policy.</p>

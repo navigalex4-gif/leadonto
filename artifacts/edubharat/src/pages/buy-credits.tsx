@@ -75,9 +75,13 @@ export default function BuyCredits() {
   const heroSubtitle = useContent("credits.hero.subtitle", "1 credit = ₹1. Pay securely with UPI, cards, or net banking. Credits never expire.");
   const billingEmail = useContent("contact.billing.email", "email@leadonto.com");
   const [stage, setStage] = useState<Stage>("pick");
-  const [amount, setAmount] = useState(10);
+  const initialAmount = useMemo(() => {
+    const raw = Number(params.get("amount"));
+    return Number.isFinite(raw) && raw >= CREDIT_MIN_PURCHASE && raw <= 100_000 ? Math.floor(raw) : 10;
+  }, [params]);
+  const [amount, setAmount] = useState(initialAmount);
   const [orderId, setOrderId] = useState<string | null>(returnedOrder);
-  const [orderCredits, setOrderCredits] = useState(amount);
+  const [orderCredits, setOrderCredits] = useState(initialAmount);
   const [submitting, setSubmitting] = useState(false);
   const [manualChecking, setManualChecking] = useState(false);
   const [pollCount, setPollCount] = useState(0);
@@ -85,7 +89,7 @@ export default function BuyCredits() {
   const trackedPurchaseRef = useRef<string | null>(null);
 
   const valid = Number.isFinite(amount) && amount >= CREDIT_MIN_PURCHASE && amount <= 100_000;
-  const loginReturnTo = returnTo ?? "/credits";
+  const loginReturnTo = returnTo ?? `/credits?amount=${valid ? amount : 10}`;
 
   useEffect(() => { if (authenticated) void fetchTransactions().then(setTxns); }, [authenticated, balance]);
   useEffect(() => { trackFunnel("payment_page_viewed", { returnTo: returnTo ?? undefined }); }, [returnTo]);
@@ -239,11 +243,19 @@ export default function BuyCredits() {
       ) : loaded ? (
         <Card className="mb-6 border-none shadow-lg bg-gradient-to-br from-primary/5 to-white"><CardContent className="py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"><div className="flex items-start gap-3"><Sparkles className="w-6 h-6 text-primary shrink-0 mt-0.5" /><div><p className="font-bold text-secondary">Get 20 free credits</p><p className="text-sm text-muted-foreground">Create your free account to add 20 credits—enough for about 4 hours of live conversation.</p></div></div><Link href={withAcquisition(`/login?returnTo=${encodeURIComponent(loginReturnTo)}`)}><Button className="font-bold shrink-0"><LogIn className="w-4 h-4 mr-1.5" />Create free account</Button></Link></CardContent></Card>
       ) : <div className="mb-6 flex items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>}
-      {loaded && authenticated && stage === "pick" && <Card className="mb-6 border shadow-sm"><CardContent className="py-6">
+      {loaded && stage === "pick" && <Card className="mb-6 border shadow-sm"><CardContent className="py-6">
         <h2 className="font-bold text-secondary mb-4">Choose an amount</h2>
          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-5">{CREDIT_QUICK_PICKS.map((c) => <button key={c} type="button" onClick={() => setAmount(c)} className={`relative rounded-xl border-2 px-4 py-3 text-left transition-all hover:shadow-sm ${amount === c ? "border-amber-400 bg-amber-50" : "border-border bg-card hover:border-amber-200"}`}><span className="block text-lg font-extrabold text-secondary flex items-center gap-1"><Coins className="w-4 h-4 text-amber-500" />{c}</span><span className="block text-xs text-muted-foreground">₹{c}</span>{c === 99 && <span className="absolute -top-2 right-2 bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">Popular</span>}</button>)}<div className={`rounded-xl border-2 px-3 py-2 flex flex-col justify-center ${!CREDIT_QUICK_PICKS.includes(amount) ? "border-amber-400 bg-amber-50" : "border-border"}`}><label htmlFor="custom-credit-amount" className="text-[11px] font-semibold text-muted-foreground mb-1">Custom</label><input id="custom-credit-amount" type="number" min={CREDIT_MIN_PURCHASE} max={100000} value={amount} onChange={(e) => setAmount(Math.floor(Number(e.target.value)))} className="w-full bg-transparent text-lg font-extrabold text-secondary outline-none" /></div></div>
         <div className="flex items-center justify-between rounded-xl bg-muted/50 px-4 py-3 mb-5"><span className="text-sm text-muted-foreground">You'll get</span><span className="font-bold text-secondary">{valid ? amount : "—"} credits <span className="text-muted-foreground font-normal">for ₹{valid ? amount : "—"}</span></span></div>
-        <Button className="w-full h-12 font-bold text-base bg-amber-500 hover:bg-amber-600 text-white" onClick={() => void startCheckout()} disabled={!valid || submitting}><CreditCard className="w-5 h-5 mr-2" />{submitting ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Opening secure checkout…</> : `Pay ₹${valid ? amount : "—"} securely`}</Button>
+        {authenticated ? (
+          <Button className="w-full h-12 font-bold text-base bg-amber-500 hover:bg-amber-600 text-white" onClick={() => void startCheckout()} disabled={!valid || submitting}><CreditCard className="w-5 h-5 mr-2" />{submitting ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Opening secure checkout…</> : `Pay ₹${valid ? amount : "—"} securely`}</Button>
+        ) : (
+          <Link href={withAcquisition(`/login?returnTo=${encodeURIComponent(loginReturnTo)}`)}>
+            <Button className="w-full h-12 font-bold text-base bg-amber-500 hover:bg-amber-600 text-white" disabled={!valid}>
+              <LogIn className="w-5 h-5 mr-2" />Continue to sign in &amp; pay ₹{valid ? amount : "—"}
+            </Button>
+          </Link>
+        )}
         {!valid && <p className="text-xs text-center text-destructive mt-2">Choose between {CREDIT_MIN_PURCHASE} and 100,000 credits.</p>}
       </CardContent></Card>}
       {stage === "pending" && <Card className="mb-6 border-amber-200 bg-amber-50/60 shadow-sm"><CardContent className="py-8 text-center"><Clock className="w-10 h-10 text-amber-600 animate-pulse mx-auto mb-4" /><h2 className="font-bold text-secondary text-xl mb-2">Confirming your payment</h2><p className="text-sm text-muted-foreground">Cashfree is confirming ₹{orderCredits}. Credits appear automatically after successful confirmation.</p><p className="text-xs text-muted-foreground mt-2">{pollCount ? `Checked ${pollCount} time${pollCount > 1 ? "s" : ""}.` : "Please keep this page open."}</p></CardContent></Card>}

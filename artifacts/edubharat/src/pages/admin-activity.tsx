@@ -29,7 +29,10 @@ type ActivityRow = {
 
 type FunnelSummary = {
   days: number;
+  source?: "all" | "google";
   uniqueVisitors: number;
+  adminExcludedEvents?: number;
+  adminExcludedActors?: number;
   stages: { stage: string; events: number; uniqueVisitors: number; conversionFromLanding: number }[];
   errors: Record<string, number>;
   breakdowns: Record<string, { label: string; uniqueVisitors: number }[]>;
@@ -135,6 +138,7 @@ export default function AdminActivity() {
   const [visitorFilter, setVisitorFilter] = useState<"all" | "anonymous" | "signed-in">("all");
   const [locationFilters, setLocationFilters] = useState<string[]>([]);
   const [activityTab, setActivityTab] = useState<ActivityTab>("visitors");
+  const [sourceScope, setSourceScope] = useState<"all" | "google">("all");
   const [funnelDays, setFunnelDays] = useState("30");
   const [funnelSummary, setFunnelSummary] = useState<FunnelSummary | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -146,7 +150,7 @@ export default function AdminActivity() {
   const fetchActivity = useCallback(async () => {
     setFetching(true);
     try {
-      const scope = activityTab === "admin" ? "admin" : "visitor";
+      const scope = activityTab === "admin" ? "admin" : sourceScope === "google" ? "google" : "visitor";
       const res = await fetch(`${BASE}/api/admin/visitor-activity?scope=${scope}`, { credentials: "include" });
       if (!res.ok) {
         toast({ title: "Failed to load activity", variant: "destructive" });
@@ -160,18 +164,18 @@ export default function AdminActivity() {
     } finally {
       setFetching(false);
     }
-  }, [activityTab, toast]);
+  }, [activityTab, sourceScope, toast]);
 
   const fetchFunnel = useCallback(async () => {
     try {
-      const response = await fetch(`${BASE}/api/admin/funnel?days=${funnelDays}`, { credentials: "include" });
+      const response = await fetch(`${BASE}/api/admin/funnel?days=${funnelDays}&source=${sourceScope}`, { credentials: "include" });
       const data = await response.json() as FunnelSummary & { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load acquisition funnel");
       setFunnelSummary(data);
     } catch (error) {
       toast({ title: "Could not load acquisition funnel", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
     }
-  }, [funnelDays, toast]);
+  }, [funnelDays, sourceScope, toast]);
 
   useEffect(() => {
     if (!isLoading && !isAdmin) navigate("/");
@@ -236,10 +240,12 @@ export default function AdminActivity() {
   );
   const allLocationsSelected = locationFilters.length === 0;
   const allVisibleSelected = sessions.length > 0 && sessions.every((session) => session.rows.every((row) => selectedIds.includes(row.id)));
-  const scopeLabel = activityTab === "admin" ? "Admin Activity" : "Unique Visitors";
+  const scopeLabel = activityTab === "admin" ? "Admin Activity" : sourceScope === "google" ? "Google Ads Visitors" : "Unique Visitors";
   const scopeDescription = activityTab === "admin"
-    ? "Admin routes and this PC activity are shown here separately from other visitors."
-    : "Unique visitor events include captured IP addresses and resolved location details.";
+    ? "Admin logins, /admin pages, and all testing sessions from admin PC or mobile devices are isolated here — never counted in Unique Visitors or Google Ads funnel reports."
+    : sourceScope === "google"
+      ? "Showing only Google Ads (utm_source=google / gclid) external visitors. Admin and internal test sessions are automatically moved to the Admin Activity tab."
+      : "Real external visitor activity with captured IP addresses and location details. Admin and internal test sessions are automatically moved to the Admin Activity tab.";
   const funnelExportRows = funnelSummary
     ? [
         ...funnelSummary.stages.map((stage) => ({ type: "stage", ...stage })),
@@ -330,50 +336,102 @@ export default function AdminActivity() {
           <Card className="mb-5">
             <CardContent className="p-4">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <BarChart3 className="h-5 w-5 text-primary" />
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-secondary">Acquisition funnel</h2>
-                    <p className="text-xs text-muted-foreground">Visitor conversion for the selected duration.</p>
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="h-5 w-5 text-primary" />
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-secondary">
+                        {sourceScope === "google" ? "Google Ads acquisition funnel" : "Acquisition funnel"}
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        Clean external visitor conversion ({sourceScope === "google" ? "Google Ads traffic only" : "all external sources"}).
+                        {funnelSummary?.adminExcludedEvents ? ` ${funnelSummary.adminExcludedEvents} admin/test events isolated in Admin Activity tab.` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-border bg-muted/30 p-0.5 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setSourceScope("all")}
+                        className={`rounded-md px-2.5 py-1 transition-colors ${sourceScope === "all" ? "bg-background text-secondary shadow-sm" : "text-muted-foreground hover:text-secondary"}`}
+                      >
+                        All sources
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSourceScope("google")}
+                        className={`rounded-md px-2.5 py-1 transition-colors ${sourceScope === "google" ? "bg-background text-primary shadow-sm" : "text-muted-foreground hover:text-secondary"}`}
+                      >
+                        Google Ads
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                      Duration
+                      <input
+                        aria-label="Acquisition funnel duration in days"
+                        type="number"
+                        min="1"
+                        max="180"
+                        value={funnelDays}
+                        onChange={(event) => setFunnelDays(event.target.value)}
+                        onBlur={() => void fetchFunnel()}
+                        onKeyDown={(event) => { if (event.key === "Enter") void fetchFunnel(); }}
+                        className="w-20 rounded-md border border-border bg-background px-2 py-1.5 text-sm font-normal text-secondary"
+                      />
+                      <span>days</span>
+                    </label>
+                    <Button variant="outline" size="sm" onClick={() => void fetchFunnel()} disabled={fetching}>
+                      <RefreshCw className={`mr-1.5 h-4 w-4 ${fetching ? "animate-spin" : ""}`} />Refresh
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => downloadCsv(funnelExportRows, sourceScope === "google" ? "leadonto-google-ads-funnel" : "leadonto-acquisition-funnel")} disabled={!funnelExportRows.length}>
+                      <Download className="mr-1.5 h-4 w-4" />Download CSV
+                    </Button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                    Duration
-                    <input
-                      aria-label="Acquisition funnel duration in days"
-                      type="number"
-                      min="1"
-                      max="180"
-                      value={funnelDays}
-                      onChange={(event) => setFunnelDays(event.target.value)}
-                      onBlur={() => void fetchFunnel()}
-                      onKeyDown={(event) => { if (event.key === "Enter") void fetchFunnel(); }}
-                      className="w-20 rounded-md border border-border bg-background px-2 py-1.5 text-sm font-normal text-secondary"
-                    />
-                    <span>days</span>
-                  </label>
-                  <Button variant="outline" size="sm" onClick={() => void fetchFunnel()} disabled={fetching}>
-                    <RefreshCw className={`mr-1.5 h-4 w-4 ${fetching ? "animate-spin" : ""}`} />Refresh
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => downloadCsv(funnelExportRows, "leadonto-acquisition-funnel")} disabled={!funnelExportRows.length}>
-                    <Download className="mr-1.5 h-4 w-4" />Download CSV
-                  </Button>
-                </div>
-              </div>
-              {funnelSummary ? (
-                <div className="space-y-3">
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="rounded-lg border border-border bg-muted/20 p-3"><Users className="h-4 w-4 text-primary" /><p className="mt-1 text-2xl font-extrabold text-secondary">{funnelSummary.uniqueVisitors}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Unique visitors</p></div>
-                    <div className="rounded-lg border border-border bg-muted/20 p-3"><p className="text-2xl font-extrabold text-secondary">{funnelSummary.stages.find((stage) => stage.stage === "communication_check_completed")?.uniqueVisitors ?? 0}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Completed checks</p></div>
-                    <div className="rounded-lg border border-border bg-muted/20 p-3"><p className="text-2xl font-extrabold text-secondary">{funnelSummary.stages.find((stage) => stage.stage === "account_created")?.uniqueVisitors ?? 0}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Accounts created</p></div>
+                {funnelSummary ? (
+                  <div className="space-y-3">
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="rounded-lg border border-border bg-muted/20 p-3"><Users className="h-4 w-4 text-primary" /><p className="mt-1 text-2xl font-extrabold text-secondary">{funnelSummary.uniqueVisitors}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Unique visitors</p></div>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3"><p className="text-2xl font-extrabold text-secondary">{funnelSummary.stages.find((stage) => stage.stage === "account_created")?.uniqueVisitors ?? 0}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Accounts created</p></div>
+                      <div className="rounded-lg border border-border bg-muted/20 p-3"><p className="text-2xl font-extrabold text-secondary">{funnelSummary.stages.find((stage) => stage.stage === "payment_succeeded")?.uniqueVisitors ?? 0}</p><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Purchases completed</p></div>
+                    </div>
+                    <div className="rounded-lg border border-border p-3">
+                      <h3 className="mb-2 text-sm font-bold text-secondary">Stage conversion</h3>
+                      <div className="space-y-2">{funnelSummary.stages.map((stage) => <div key={stage.stage} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 text-xs"><span className="font-semibold capitalize text-secondary">{funnelLabel(stage.stage)}</span><span className="text-muted-foreground">{stage.uniqueVisitors} visitors · {stage.events} events</span><span className="font-bold text-primary">{stage.conversionFromLanding}%</span></div>)}</div>
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {(["source", "device", "browser"] as const).map((kind) => (
+                        <div key={kind} className="rounded-lg border border-border p-3 text-xs">
+                          <h4 className="mb-1.5 font-bold capitalize text-secondary">{kind}</h4>
+                          {(funnelSummary.breakdowns[kind] ?? []).length ? (
+                            <div className="space-y-1">
+                              {funnelSummary.breakdowns[kind]!.map((item) => (
+                                <div key={item.label} className="flex justify-between gap-2">
+                                  <span className="truncate text-secondary">{item.label}</span>
+                                  <span className="font-bold text-muted-foreground">{item.uniqueVisitors}</span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-muted-foreground">No data yet.</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {Object.keys(funnelSummary.errors).length > 0 && (
+                      <div className="rounded-lg border border-red-200 bg-red-50/60 p-3">
+                        <h4 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-red-800">Funnel errors</h4>
+                        <div className="flex flex-wrap gap-2">
+                          {Object.entries(funnelSummary.errors).map(([error, count]) => (
+                            <span key={error} className="rounded-full border border-red-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-red-700">
+                              {funnelLabel(error)} · {count}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="rounded-lg border border-border p-3">
-                    <h3 className="mb-2 text-sm font-bold text-secondary">Stage conversion</h3>
-                    <div className="space-y-2">{funnelSummary.stages.map((stage) => <div key={stage.stage} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 text-xs"><span className="font-semibold capitalize text-secondary">{funnelLabel(stage.stage)}</span><span className="text-muted-foreground">{stage.uniqueVisitors} visitors</span><span className="font-bold text-primary">{stage.conversionFromLanding}%</span></div>)}</div>
-                  </div>
-                </div>
-              ) : <p className="py-4 text-sm text-muted-foreground">Loading acquisition funnel…</p>}
+                ) : <p className="py-4 text-sm text-muted-foreground">Loading acquisition funnel…</p>}
             </CardContent>
           </Card>
         )}

@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import { db, analyticsEventsTable, webVitalsTable, usersTable } from "@workspace/db";
-import { and, desc, eq, gte, inArray, like, not, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
 import { requireAdmin } from "../lib/guards.js";
 import { logger } from "../lib/logger.js";
 import { geolocateIp } from "../lib/geo.js";
@@ -62,8 +62,16 @@ router.post("/analytics/events", async (req, res) => {
     res.status(400).json({ error: "Invalid event payload" });
     return;
   }
-  const userId = req.user ? (req.user as { id: number }).id : null;
+  const userId = req.session?.userId ?? (req.user ? (req.user as { id: number }).id : null);
   const { anonymousId, event, path, properties } = parse.data;
+  const sessionIsAdmin =
+    req.session?.isAdmin === true ||
+    req.session?.userEmail?.toLowerCase() === "admin@edubharat.in" ||
+    Boolean(req.headers.cookie?.includes("leadonto_admin_actor=1"));
+  const mergedProperties =
+    properties || sessionIsAdmin
+      ? { ...(properties ?? {}), ...(sessionIsAdmin ? { isAdmin: true } : {}) }
+      : null;
   const forwarded = req.headers["x-forwarded-for"];
   const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(",")[0];
   const ipAddress =
@@ -79,7 +87,7 @@ router.post("/analytics/events", async (req, res) => {
       anonymousId,
       event,
       path,
-      properties: properties ? JSON.stringify(properties) : null,
+      properties: mergedProperties ? JSON.stringify(mergedProperties) : null,
       ipAddress,
       userAgent,
     });
@@ -125,6 +133,7 @@ function parseProperties(raw: string | null): Record<string, unknown> {
 
 function browserFromUserAgent(userAgent: string | null): string {
   if (!userAgent) return "Unknown";
+  if (/GSA\/|GoogleApp/i.test(userAgent)) return "Google App";
   if (/Instagram/i.test(userAgent)) return "Instagram";
   if (/FBAN|FBAV|FB_IAB/i.test(userAgent)) return "Facebook";
   if (/CriOS/i.test(userAgent)) return "Chrome iOS";
@@ -148,15 +157,113 @@ function isTargetPcActivity(userAgent: string | null, ipAddress: string | null):
 }
 
 function sourceFrom(properties: Record<string, unknown>, path: string): string {
-  const value = properties.utm_source ?? properties.source ?? properties.trafficSource;
-  if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
-  const match = path.match(/[?&](?:utm_source|source)=([^&]+)/i);
-  if (!match) return "Direct / unknown";
-  try {
-    return decodeURIComponent(match[1]!).slice(0, 80);
-  } catch {
-    return match[1]!.slice(0, 80);
+  const acquisition =
+    properties.acquisition && typeof properties.acquisition === "object"
+      ? (properties.acquisition as Record<string, unknown>)
+      : {};
+  const rawSource =
+    properties.utm_source ??
+    properties.source ??
+    properties.trafficSource ??
+    acquisition.utm_source ??
+    acquisition.source;
+  if (typeof rawSource === "string" && rawSource.trim()) {
+    const cleaned = rawSource.trim().slice(0, 80);
+    return /^google$/i.test(cleaned) ? "google" : cleaned;
   }
+  if (acquisition.gclid || acquisition.gad_source || acquisition.gad_campaignid) {
+    return "google";
+  }
+  const sourceMatch = path.match(/[?&](?:utm_source|source)=([^&]+)/i);
+  if (sourceMatch?.[1]) {
+    try {
+      const cleaned = decodeURIComponent(sourceMatch[1]).trim().slice(0, 80);
+      if (cleaned) return /^google$/i.test(cleaned) ? "google" : cleaned;
+    } catch {
+      const cleaned = sourceMatch[1].trim().slice(0, 80);
+      if (cleaned) return /^google$/i.test(cleaned) ? "google" : cleaned;
+    }
+  }
+  if (/[?&](?:gclid|gad_source|gad_campaignid)=/i.test(path)) {
+    return "google";
+  }
+  return "Direct / unknown";
+}
+
+type AdminClassifiableRow = {
+  path: string;
+  properties: string | null;
+  anonymousId: string;
+  userId: number | null;
+  userEmail: string | null;
+  userAgent: string | null;
+  ipAddress: string | null;
+};
+
+function isDirectAdminOrTestRow(row: AdminClassifiableRow, props: Record<string, unknown>): boolean {
+  if (row.path.startsWith("/admin")) return true;
+  if (isTargetPcActivity(row.userAgent, row.ipAddress)) return true;
+  if (row.userEmail?.toLowerCase() === "admin@edubharat.in") return true;
+  if (
+    props.isAdmin === true ||
+    props.adminActor === true ||
+    props.test === true ||
+    props.isTest === true ||
+    props.environment === "test"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchKnownAdminActorSets() {
+  const rows = await db
+    .select({
+      anonymousId: analyticsEventsTable.anonymousId,
+      userId: analyticsEventsTable.userId,
+      userEmail: usersTable.email,
+      ipAddress: analyticsEventsTable.ipAddress,
+      userAgent: analyticsEventsTable.userAgent,
+      path: analyticsEventsTable.path,
+      properties: analyticsEventsTable.properties,
+    })
+    .from(analyticsEventsTable)
+    .leftJoin(usersTable, eq(analyticsEventsTable.userId, usersTable.id))
+    .where(
+      or(
+        like(analyticsEventsTable.path, "/admin%"),
+        eq(usersTable.email, "admin@edubharat.in"),
+        eq(analyticsEventsTable.ipAddress, TARGET_PC_IP),
+        like(analyticsEventsTable.properties, "%\"isAdmin\":true%"),
+        like(analyticsEventsTable.properties, "%\"adminActor\":true%")
+      )
+    )
+    .limit(5000);
+
+  const adminAnonIds = new Set<string>();
+  const adminUserIds = new Set<number>();
+  for (const row of rows) {
+    const props = parseProperties(row.properties);
+    if (isDirectAdminOrTestRow(row, props)) {
+      if (row.anonymousId && row.anonymousId !== "anon-unknown") adminAnonIds.add(row.anonymousId);
+      if (row.userId !== null) adminUserIds.add(row.userId);
+    }
+  }
+  return { adminAnonIds, adminUserIds };
+}
+
+function buildCanonicalSourceMap(rows: AdminClassifiableRow[]): Map<string, string> {
+  const sourceByVisitor = new Map<string, string>();
+  for (const row of rows) {
+    const candidate = sourceFrom(parseProperties(row.properties), row.path);
+    const existing = sourceByVisitor.get(row.anonymousId);
+    if (candidate === "google") {
+      sourceByVisitor.set(row.anonymousId, "google");
+    } else if (!existing || (existing === "Direct / unknown" && candidate !== "Direct / unknown")) {
+      sourceByVisitor.set(row.anonymousId, candidate);
+    }
+  }
+  return sourceByVisitor;
 }
 
 // Funnel summary deliberately uses anonymous IDs rather than user IDs so a
@@ -165,32 +272,49 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
   try {
     const daysRaw = Number(req.query.days ?? 30);
     const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(180, Math.round(daysRaw))) : 30;
+    const sourceFilter = req.query.source === "google" ? "google" : "all";
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-    const rows = await db
-      .select({
-        event: analyticsEventsTable.event,
-        path: analyticsEventsTable.path,
-        properties: analyticsEventsTable.properties,
-        anonymousId: analyticsEventsTable.anonymousId,
-        userId: analyticsEventsTable.userId,
-        userEmail: usersTable.email,
-        userAgent: analyticsEventsTable.userAgent,
-        ipAddress: analyticsEventsTable.ipAddress,
-        createdAt: analyticsEventsTable.createdAt,
-      })
-      .from(analyticsEventsTable)
-      .leftJoin(usersTable, eq(analyticsEventsTable.userId, usersTable.id))
-      .where(gte(analyticsEventsTable.createdAt, since))
-      .orderBy(desc(analyticsEventsTable.createdAt))
-      .limit(20000);
+    const [rows, { adminAnonIds, adminUserIds }] = await Promise.all([
+      db
+        .select({
+          event: analyticsEventsTable.event,
+          path: analyticsEventsTable.path,
+          properties: analyticsEventsTable.properties,
+          anonymousId: analyticsEventsTable.anonymousId,
+          userId: analyticsEventsTable.userId,
+          userEmail: usersTable.email,
+          userAgent: analyticsEventsTable.userAgent,
+          ipAddress: analyticsEventsTable.ipAddress,
+          createdAt: analyticsEventsTable.createdAt,
+        })
+        .from(analyticsEventsTable)
+        .leftJoin(usersTable, eq(analyticsEventsTable.userId, usersTable.id))
+        .where(gte(analyticsEventsTable.createdAt, since))
+        .orderBy(desc(analyticsEventsTable.createdAt))
+        .limit(20000),
+      fetchKnownAdminActorSets(),
+    ]);
 
-    const usable = rows.filter((row) => {
-      if (row.path.startsWith("/admin")) return false;
-      if (isTargetPcActivity(row.userAgent, row.ipAddress)) return false;
-      if (row.userEmail?.toLowerCase() === "admin@edubharat.in") return false;
+    const externalRows: typeof rows = [];
+    const adminRows: typeof rows = [];
+    for (const row of rows) {
       const props = parseProperties(row.properties);
-      return props.test !== true && props.isTest !== true && props.environment !== "test";
-    });
+      const isAdminRow =
+        isDirectAdminOrTestRow(row, props) ||
+        adminAnonIds.has(row.anonymousId) ||
+        (row.userId !== null && adminUserIds.has(row.userId));
+      if (isAdminRow) {
+        adminRows.push(row);
+      } else {
+        externalRows.push(row);
+      }
+    }
+
+    const visitorSourceMap = buildCanonicalSourceMap(externalRows);
+    const usable = sourceFilter === "google"
+      ? externalRows.filter((row) => visitorSourceMap.get(row.anonymousId) === "google")
+      : externalRows;
+
     const unique = (items: typeof usable) => new Set(items.map((row) => row.anonymousId)).size;
     const stageRows = FUNNEL_STAGES.map((stage) => {
       const matching = usable.filter((row) => row.event === `funnel_${stage}`);
@@ -205,12 +329,11 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
     const breakdown = (key: "browser" | "device" | "source") => {
       const map = new Map<string, Set<string>>();
       for (const row of usable) {
-        const props = parseProperties(row.properties);
         const value = key === "browser"
           ? browserFromUserAgent(row.userAgent)
           : key === "device"
             ? deviceFromUserAgent(row.userAgent)
-            : sourceFrom(props, row.path);
+            : (visitorSourceMap.get(row.anonymousId) ?? "Direct / unknown");
         if (!map.has(value)) map.set(value, new Set());
         map.get(value)!.add(row.anonymousId);
       }
@@ -222,8 +345,11 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({
       days,
+      source: sourceFilter,
       generatedAt: new Date().toISOString(),
       uniqueVisitors: unique(usable),
+      adminExcludedEvents: adminRows.length,
+      adminExcludedActors: new Set(adminRows.map((row) => row.anonymousId)).size,
       stages: stageRows.map((stage) => ({
         ...stage,
         conversionFromLanding: landing ? Math.round((stage.uniqueVisitors / landing) * 1000) / 10 : 0,
@@ -237,57 +363,73 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
   }
 });
 
-// Admin activity view — includes anonymous visitors as well as signed-in users.
+// Admin activity view — separates external visitors (and Google Ads filter) from admin/internal testing.
 router.get("/admin/visitor-activity", requireAdmin, async (req, res) => {
   try {
-    const scope = req.query.scope === "admin" || req.query.scope === "mobile" || req.query.scope === "pc"
-      ? req.query.scope
-      : "visitor";
-    const targetPcFilter = and(
-      eq(analyticsEventsTable.ipAddress, TARGET_PC_IP),
-      not(like(analyticsEventsTable.userAgent, "%Mobile%")),
-      not(like(analyticsEventsTable.userAgent, "%Android%")),
-      not(like(analyticsEventsTable.userAgent, "%iPhone%")),
-      not(like(analyticsEventsTable.userAgent, "%iPod%")),
-      not(like(analyticsEventsTable.userAgent, "%iPad%")),
-      not(like(analyticsEventsTable.userAgent, "%Tablet%")),
-    )!;
-    const scopeFilter = scope === "admin"
-      ? or(like(analyticsEventsTable.path, "/admin%"), targetPcFilter)
-      : and(not(like(analyticsEventsTable.path, "/admin%")), not(targetPcFilter));
-    const activities = await db
-      .select({
-        id: analyticsEventsTable.id,
-        event: analyticsEventsTable.event,
-        path: analyticsEventsTable.path,
-        properties: analyticsEventsTable.properties,
-        anonymousId: analyticsEventsTable.anonymousId,
-        ipAddress: analyticsEventsTable.ipAddress,
-        userAgent: analyticsEventsTable.userAgent,
-        createdAt: analyticsEventsTable.createdAt,
-        userId: analyticsEventsTable.userId,
-        userName: usersTable.name,
-        userEmail: usersTable.email,
-        signupLocation: usersTable.signupLocation,
-        lastLoginLocation: usersTable.lastLoginLocation,
-      })
-      .from(analyticsEventsTable)
-      .leftJoin(usersTable, eq(analyticsEventsTable.userId, usersTable.id))
-      .where(scopeFilter)
-      .orderBy(desc(analyticsEventsTable.createdAt))
-      .limit(2000);
-    const scopedActivities = scope === "mobile"
-      ? activities.filter((activity) => deviceFromUserAgent(activity.userAgent) === "Mobile" || deviceFromUserAgent(activity.userAgent) === "Tablet")
-      : scope === "pc"
-        ? activities.filter((activity) => isTargetPcActivity(activity.userAgent, activity.ipAddress))
-        : activities;
+    const scope =
+      req.query.scope === "admin" ||
+      req.query.scope === "google" ||
+      req.query.scope === "mobile" ||
+      req.query.scope === "pc"
+        ? req.query.scope
+        : "visitor";
+    const [activities, { adminAnonIds, adminUserIds }] = await Promise.all([
+      db
+        .select({
+          id: analyticsEventsTable.id,
+          event: analyticsEventsTable.event,
+          path: analyticsEventsTable.path,
+          properties: analyticsEventsTable.properties,
+          anonymousId: analyticsEventsTable.anonymousId,
+          ipAddress: analyticsEventsTable.ipAddress,
+          userAgent: analyticsEventsTable.userAgent,
+          createdAt: analyticsEventsTable.createdAt,
+          userId: analyticsEventsTable.userId,
+          userName: usersTable.name,
+          userEmail: usersTable.email,
+          signupLocation: usersTable.signupLocation,
+          lastLoginLocation: usersTable.lastLoginLocation,
+        })
+        .from(analyticsEventsTable)
+        .leftJoin(usersTable, eq(analyticsEventsTable.userId, usersTable.id))
+        .orderBy(desc(analyticsEventsTable.createdAt))
+        .limit(4000),
+      fetchKnownAdminActorSets(),
+    ]);
+
+    const isAdminRow = (activity: (typeof activities)[number]) => {
+      const props = parseProperties(activity.properties);
+      return (
+        isDirectAdminOrTestRow(activity, props) ||
+        adminAnonIds.has(activity.anonymousId) ||
+        (activity.userId !== null && adminUserIds.has(activity.userId))
+      );
+    };
+
+    const externalActivities = activities.filter((activity) => !isAdminRow(activity));
+    const visitorSourceMap = buildCanonicalSourceMap(externalActivities);
+
+    const scopedActivities = scope === "admin"
+      ? activities.filter((activity) => isAdminRow(activity))
+      : scope === "google"
+        ? externalActivities.filter((activity) => visitorSourceMap.get(activity.anonymousId) === "google")
+        : scope === "mobile"
+          ? externalActivities.filter((activity) => {
+              const dev = deviceFromUserAgent(activity.userAgent);
+              return dev === "Mobile" || dev === "Tablet";
+            })
+          : scope === "pc"
+            ? activities.filter((activity) => isTargetPcActivity(activity.userAgent, activity.ipAddress))
+            : externalActivities;
+
+    const limitedActivities = scopedActivities.slice(0, 2000);
     const activityIps = Array.from(new Set(
-      scopedActivities
+      limitedActivities
         .filter((activity) => !activity.lastLoginLocation && !activity.signupLocation && activity.ipAddress)
         .map((activity) => activity.ipAddress as string),
     ));
     const ipLocations = await resolveActivityLocations(activityIps);
-    const enrichedActivities = scopedActivities.map(({ signupLocation, lastLoginLocation, ...activity }) => ({
+    const enrichedActivities = limitedActivities.map(({ signupLocation, lastLoginLocation, ...activity }) => ({
       ...activity,
       location: lastLoginLocation || signupLocation || (activity.ipAddress ? ipLocations.get(activity.ipAddress) ?? null : null),
     }));

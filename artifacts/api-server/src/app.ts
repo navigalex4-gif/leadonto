@@ -7,6 +7,8 @@ import passport from "passport";
 import router from "./routes";
 import { logger } from "./lib/logger";
 
+import { pool } from "@workspace/db";
+
 const PgSession = connectPgSimple(session);
 
 const app: Express = express();
@@ -96,9 +98,13 @@ app.use(express.urlencoded({ extended: true }));
 
 const sessionStore = databaseUrl
   ? new PgSession({
-      conString: databaseUrl,
+      pool,
       createTableIfMissing: false,
       tableName: "user_sessions",
+      pruneSessionInterval: 3600,
+      errorLog: (err: unknown) => {
+        logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Session store warning");
+      },
     })
   : undefined;
 

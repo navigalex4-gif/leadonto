@@ -12,7 +12,9 @@ import { downloadCsv } from "@/lib/export-data";
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 type Summary = {
   days: number;
+  source?: "all" | "google";
   uniqueVisitors: number;
+  adminExcludedEvents?: number;
   stages: { stage: string; events: number; uniqueVisitors: number; conversionFromLanding: number }[];
   errors: Record<string, number>;
   breakdowns: Record<string, { label: string; uniqueVisitors: number }[]>;
@@ -27,6 +29,7 @@ export default function AdminFunnel() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [days, setDays] = useState("30");
+  const [sourceScope, setSourceScope] = useState<"all" | "google">("all");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [fetching, setFetching] = useState(false);
   const isAdmin = user?.isAdmin === true;
@@ -34,7 +37,7 @@ export default function AdminFunnel() {
   const fetchSummary = useCallback(async () => {
     setFetching(true);
     try {
-      const response = await fetch(`${BASE}/api/admin/funnel?days=${days}`, { credentials: "include" });
+      const response = await fetch(`${BASE}/api/admin/funnel?days=${days}&source=${sourceScope}`, { credentials: "include" });
       const data = await response.json() as Summary & { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load funnel");
       setSummary(data);
@@ -43,7 +46,7 @@ export default function AdminFunnel() {
     } finally {
       setFetching(false);
     }
-  }, [days, toast]);
+  }, [days, sourceScope, toast]);
 
   useEffect(() => { if (!isLoading && !isAdmin) navigate("/"); }, [isAdmin, isLoading, navigate]);
   useEffect(() => { if (isAdmin) void fetchSummary(); }, [fetchSummary, isAdmin]);
@@ -58,12 +61,28 @@ export default function AdminFunnel() {
       <main className="min-w-0">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3"><BarChart3 className="h-6 w-6 text-primary" /><h1 className="font-display text-2xl font-bold text-secondary">Acquisition funnel</h1></div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted/30 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setSourceScope("all")}
+                className={`rounded-md px-2.5 py-1 transition-colors ${sourceScope === "all" ? "bg-background text-secondary shadow-sm" : "text-muted-foreground hover:text-secondary"}`}
+              >
+                All sources
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceScope("google")}
+                className={`rounded-md px-2.5 py-1 transition-colors ${sourceScope === "google" ? "bg-background text-primary shadow-sm" : "text-muted-foreground hover:text-secondary"}`}
+              >
+                Google Ads
+              </button>
+            </div>
             <select aria-label="Funnel date range" className="rounded-md border border-border bg-background px-3 py-2 text-sm" value={days} onChange={(event) => setDays(event.target.value)}>
               <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option>
             </select>
             <Button variant="outline" size="sm" onClick={() => void fetchSummary()} disabled={fetching}><RefreshCw className={`mr-1.5 h-4 w-4 ${fetching ? "animate-spin" : ""}`} />Refresh</Button>
-            <Button variant="outline" size="sm" disabled={!summary} onClick={() => summary && downloadCsv(summary.stages, "leadonto-funnel-stages")}><Download className="mr-1.5 h-4 w-4" />Export</Button>
+            <Button variant="outline" size="sm" disabled={!summary} onClick={() => summary && downloadCsv(summary.stages, sourceScope === "google" ? "leadonto-google-ads-funnel-stages" : "leadonto-funnel-stages")}><Download className="mr-1.5 h-4 w-4" />Export</Button>
           </div>
         </div>
         <p className="mb-5 text-sm text-muted-foreground">Unique external visitors and stage conversion. Admin routes, the seeded admin account, and events marked as test are excluded.</p>

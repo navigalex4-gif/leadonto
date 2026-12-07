@@ -76,7 +76,6 @@ function Analytics() {
     }
     trackPageView(location);
     if (location === "/") trackFunnel("landing_viewed", { placement: "homepage" });
-    if (location === "/pricing") trackFunnel("payment_page_viewed", { placement: "pricing_page" });
   }, [location]);
   return null;
 }

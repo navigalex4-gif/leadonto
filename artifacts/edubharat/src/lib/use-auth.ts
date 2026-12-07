@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { trackFunnel } from "./analytics";
+import { trackFunnel, markAdminDevice } from "./analytics";
 
 export type AuthUser = {
   id: number;
@@ -22,6 +22,7 @@ export function useAuth() {
       const data = (await res.json()) as { user: AuthUser | null };
       setUser(data.user);
       if (data.user) {
+        if (data.user.isAdmin) markAdminDevice();
         try {
           if (sessionStorage.getItem("leadonto_google_signup_pending")) {
             sessionStorage.removeItem("leadonto_google_signup_pending");
@@ -115,6 +116,7 @@ export function useAuth() {
       error?: string;
     };
     if (data.success && data.user) {
+      markAdminDevice();
       setUser({ ...data.user, isAdmin: true });
       window.dispatchEvent(new Event("edubharat-auth-changed"));
     }
