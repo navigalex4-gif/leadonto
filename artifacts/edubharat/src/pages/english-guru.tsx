@@ -2820,15 +2820,16 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
           <div className={liveChat ? "guru-live-stage" : "contents"}>
           {/* Voice controls stay above the conversation in both call and reply modes. */}
-                <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white p-1 sm:p-2 space-y-0.5 shadow-sm guru-call-controls grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 lg:block`} data-live={liveChat}>
-                  <figure className="m-0 self-start lg:hidden">
+                <div className={`sticky top-0 z-20 rounded-xl border border-slate-200/90 bg-white ${liveChat ? "p-1 gap-x-1.5 space-y-0" : "p-1 sm:p-2 gap-x-2 space-y-0.5"} shadow-sm guru-call-controls grid grid-cols-[auto_minmax(0,1fr)] items-center lg:block`} data-live={liveChat}>
+                  <figure className="m-0 self-center lg:hidden">
                     <AnimatedAvatar name={tutor.name} subtitle={tutor.role} gender={tutor.gender}
-                      size="sm" imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} listenerLevel={speech.isListening ? speech.audioLevel : undefined} hideCaption />
+                      size={liveChat ? "xs" : "sm"} imageSrc={tutor.imageSrc} isSpeaking={synth.isSpeaking} listenerLevel={speech.isListening ? speech.audioLevel : undefined} hideCaption />
                   </figure>
                   {liveChat ? (
-                    /* Active Live Call HUD */
-                    <div className="space-y-1 sm:space-y-3 [&_button:not([data-mic-target='true'])]:max-sm:min-h-8 [&_button:not([data-mic-target='true'])]:max-sm:h-8">
+                    /* Active Live Call HUD — compact height (~1/2), all controls preserved */
+                    <div className="space-y-0.5 sm:space-y-1.5 [&_button:not([data-mic-target='true'])]:max-sm:min-h-5 [&_button:not([data-mic-target='true'])]:max-sm:h-5">
                       <VoiceControlBar
+                        compact
                         state={
                           !liveChat
                             ? "off"
@@ -2855,25 +2856,25 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         onPauseResume={togglePauseLiveChat}
                       />
 
-                      <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
-                        <div className="flex items-center gap-1 sm:gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-2.5 py-1 text-[11px] font-bold text-green-800">
-                            <span className="h-2 w-2 rounded-full bg-green-600 animate-pulse" />
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <div className="flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-1.5 py-0 text-[9px] leading-tight font-bold text-green-800">
+                            <span className="h-1.5 w-1.5 rounded-full bg-green-600 animate-pulse" />
                             {copy.liveActiveBadge}
                           </span>
-                          <span className="text-xs font-bold text-slate-700 tabular-nums">
+                          <span className="text-[10px] font-bold text-slate-700 tabular-nums leading-none">
                             {formatLiveTime(liveElapsedSeconds)}
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
-                          <Button type="button" size="sm" variant="outline" onClick={toggleAutoMic} aria-pressed={autoMic && !livePaused} className="font-bold text-xs h-7 sm:h-10 px-2 rounded-xl bg-white">Auto-mic: {autoMic && !livePaused ? "ON" : "OFF"}</Button>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Button type="button" size="sm" variant="outline" onClick={toggleAutoMic} aria-pressed={autoMic && !livePaused} className="font-bold text-[10px] h-5 sm:h-7 px-1.5 rounded-md bg-white leading-none">Auto-mic: {autoMic && !livePaused ? "ON" : "OFF"}</Button>
                           {speech.isListening && (
                             <Button
                               type="button"
                               size="sm"
                               onClick={() => speech.finishCurrentSpeech()}
-                              className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white"
+                              className="font-bold text-[10px] h-5 sm:h-7 px-1.5 sm:px-2.5 rounded-md bg-green-600 hover:bg-green-700 text-white leading-none"
                             >
                               {copy.sendNowBtn}
                             </Button>
@@ -2883,18 +2884,18 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             size="sm"
                             variant="outline"
                             onClick={togglePauseLiveChat}
-                            className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3 rounded-xl bg-white"
+                            className="font-bold text-[10px] h-5 sm:h-7 px-1.5 sm:px-2 rounded-md bg-white leading-none"
                           >
-                            {livePaused ? <><Play className="w-3.5 h-3.5 mr-1" />Resume</> : <><Pause className="w-3.5 h-3.5 mr-1" />Pause</>}
+                            {livePaused ? <><Play className="w-2.5 h-2.5 mr-0.5" />Resume</> : <><Pause className="w-2.5 h-2.5 mr-0.5" />Pause</>}
                           </Button>
                           <Button
                             type="button"
                             size="sm"
                             variant="destructive"
                             onClick={toggleLiveChat}
-                            className="font-bold text-xs h-7 sm:h-10 px-2 sm:px-3 rounded-xl"
+                            className="font-bold text-[10px] h-5 sm:h-7 px-1.5 sm:px-2 rounded-md leading-none"
                           >
-                            <StopCircle className="w-3.5 h-3.5 mr-1" />End Call
+                            <StopCircle className="w-2.5 h-2.5 mr-0.5" />End Call
                           </Button>
                         </div>
                       </div>
@@ -3015,9 +3016,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                 </div>
 
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
-          <section id="english-guru-live" className="flex flex-col min-h-0">
-            <Card className={`flex flex-col overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 flex-1" : "border-slate-200/90 bg-white"}`}>
-              <CardContent className="px-2.5 pt-2 pb-3 sm:px-5 sm:pt-3 sm:pb-3 space-y-2 sm:space-y-3 flex min-h-0 flex-col flex-1">
+          <section id="english-guru-live" className="flex flex-col flex-1 min-h-0">
+            <Card className={`flex flex-col flex-1 overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[54dvh]" : "border-slate-200/90 bg-white min-h-[44dvh]"}`}>
+              <CardContent className="px-2.5 pt-1.5 pb-2 sm:px-4 sm:pt-2 sm:pb-2.5 space-y-1.5 flex min-h-0 flex-col flex-1">
 
                 {/* Empty / Scenario Pickers Fallback (only if cleared manually) */}
                 {convHistory.length === 0 && !isStreaming && !speech.interimTranscript && (
@@ -3049,27 +3050,27 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
                   return (
                     <div ref={convScrollRef} data-testid="guru-latest-conversation" className="guru-transcript min-w-0 space-y-1.5" aria-label="Latest conversation">
-                      <p className="text-xs font-extrabold uppercase tracking-wide text-orange-800">{uiLang === "Hindi" ? "ताज़ा बातचीत · Latest conversation" : "Latest conversation"}</p>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <img
                             src={tutor.imageSrc}
                             alt=""
-                            className="h-7 w-7 rounded-full object-cover object-top border border-orange-300 shrink-0"
+                            className="h-5 w-5 rounded-full object-cover object-top border border-orange-300 shrink-0"
                           />
-                          <span className="text-xs font-extrabold text-slate-900 truncate">
+                          <span className="text-[11px] font-extrabold text-slate-900 truncate">
                             {tutor.name}
                           </span>
-                          <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-[10px] font-bold text-orange-900">
+                          <span className="rounded-full bg-orange-100 px-2 py-0 text-[9px] font-bold text-orange-900">
                             {copy.coachAskedTag}
                           </span>
-                          <span className="hidden sm:inline rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          <span className="hidden sm:inline rounded-full bg-slate-100 px-2 py-0 text-[10px] font-semibold text-slate-600">
                             {activeTopicTitle}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[9px] font-extrabold uppercase tracking-wide text-orange-700">{uiLang === "Hindi" ? "ताज़ा बातचीत" : "Latest"}</span>
                           {levelCheckQuestionIdx !== null && (
-                            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800">
+                            <span className="rounded-full bg-blue-100 px-2 py-0 text-[9px] font-bold text-blue-800">
                               Level Check {levelCheckQuestionIdx}/3
                             </span>
                           )}
@@ -3077,7 +3078,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             <button
                               type="button"
                               onClick={() => setShowWelcomeGuide(prev => !prev)}
-                              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"
                             >
                               <HelpCircle className="h-3 w-3 text-orange-600" />
                               Guide
@@ -3114,6 +3115,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         <div className="space-y-3">
                           <TutorBubble
                             fullWidth
+                            compact={liveChat}
                             text={cleanLatestText}
                             nativeLanguage={uiLang}
                             showNative={Boolean(showNativeFor[latestIdx])}
@@ -3184,7 +3186,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         if (msg.role === "user") {
                           return (
                             <div key={idx} className="flex flex-col items-end gap-0.5">
-                              <div className="max-w-[90%] rounded-2xl bg-slate-800 px-4 py-2.5 text-base leading-relaxed text-white">
+                              <div className="max-w-[90%] rounded-xl bg-slate-800 px-2.5 py-1.5 text-xs sm:text-sm leading-snug text-white">
                                 {msg.text}
                               </div>
                               {coachNotes[idx] && (
@@ -3209,6 +3211,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         return (
                           <div key={idx} className="flex justify-start">
                             <TutorBubble
+                              compact
                               text={cleanText}
                               nativeLanguage={uiLang}
                               showNative={Boolean(showNativeFor[idx])}

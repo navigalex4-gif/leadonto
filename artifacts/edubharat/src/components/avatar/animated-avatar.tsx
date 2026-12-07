@@ -4,6 +4,7 @@ import type { AvatarProps } from "./types";
 import { useMouthLevel } from "@/lib/use-edge-tts";
 
 const sizeClasses: Record<string, { container: string; image: string; ring: string; px: number }> = {
+  xs: { container: "w-9 h-9", image: "w-9 h-9", ring: "w-9 h-9", px: 36 },
   sm: { container: "w-16 h-16", image: "w-16 h-16", ring: "w-16 h-16", px: 64 },
   md: { container: "w-24 h-24", image: "w-24 h-24", ring: "w-24 h-24", px: 96 },
   lg: { container: "w-32 h-32", image: "w-32 h-32", ring: "w-32 h-32", px: 128 },
@@ -151,7 +152,7 @@ export function AnimatedAvatar({
         )}
 
         {/* AI badge */}
-        {!(plainBackground && hideCaption) && <span className="absolute -bottom-1 -right-1 bg-primary text-primary-foreground text-[9px] font-extrabold rounded-full px-1.5 py-0.5 leading-none shadow-md border border-white">
+        {!(plainBackground && hideCaption) && <span className={`absolute bg-primary text-primary-foreground font-extrabold rounded-full leading-none shadow-md border border-white ${size === "xs" ? "-bottom-0.5 -right-0.5 text-[7px] px-1 py-0" : "-bottom-1 -right-1 text-[9px] px-1.5 py-0.5"}`}>
           AI
         </span>}
       </div>

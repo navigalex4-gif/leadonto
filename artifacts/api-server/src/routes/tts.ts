@@ -9,7 +9,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "edge-indian-neural-warm-v8";
+const TTS_BUILD = "gemini-latest-indian-fallback-v9";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -21,10 +21,20 @@ type TtsTransportMode = "interactions" | "generateContent_styled" | "generateCon
 type TutorSessionLock = { model: string; mode: TtsTransportMode; keyIndex?: number; touched: number };
 
 const MODEL_DISCOVERY_TTL_MS = 15 * 60 * 1000;
+const GLOBAL_ROUTE_TTL_MS = 3 * 60 * 1000;
 let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = null;
 let discoveryInFlight: Promise<string[]> | null = null;
 const endpointCooldownUntil = new Map<string, number>();
-let preferredGlobalRoute: { model: string; mode: TtsTransportMode } | null = null;
+let preferredGlobalRoute: { model: string; mode: TtsTransportMode; at: number } | null = null;
+
+function getPreferredGlobalRoute(): { model: string; mode: TtsTransportMode } | null {
+  if (!preferredGlobalRoute) return null;
+  if (Date.now() - preferredGlobalRoute.at > GLOBAL_ROUTE_TTL_MS) {
+    preferredGlobalRoute = null;
+    return null;
+  }
+  return preferredGlobalRoute;
+}
 
 function scoreTtsModel(name: string): number {
   const verMatch = name.match(/^gemini-(\d+)(?:\.(\d+))?/i);
@@ -261,6 +271,7 @@ async function streamGeminiAudioEndpoint(
   useStyle: boolean,
   onFirstAudio: () => void,
   onPcmChunk: (chunk: Buffer) => void,
+  timeoutMs = 8_500,
 ): Promise<Buffer> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
   const response = await fetch(url, {
@@ -275,7 +286,7 @@ async function streamGeminiAudioEndpoint(
         },
       },
     }),
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok || !response.body) {
@@ -419,9 +430,10 @@ async function generateGemini(
   const availableModels = await getLatestGeminiTtsModels(keys);
   // Start with the session-locked model (or the last known healthy global route)
   // so Q1 and Q2 never needlessly probe failing endpoints or switch voice timbre.
+  const activeRoute = getPreferredGlobalRoute();
   const orderedModels = [...new Set([
     ...(locked?.model ? [locked.model] : []),
-    ...(!locked?.model && preferredGlobalRoute ? [preferredGlobalRoute.model] : []),
+    ...(!locked?.model && activeRoute ? [activeRoute.model] : []),
     ...availableModels,
   ])];
   const failures: string[] = [];
@@ -431,9 +443,9 @@ async function generateGemini(
   const modesForModel = (model: string): TtsTransportMode[] => {
     const is38 = /^gemini-3\.8/i.test(model);
     const defaultModes: TtsTransportMode[] = is38
-      ? ["interactions", "generateContent_styled", "generateContent_plain"]
+      ? ["generateContent_styled", "interactions", "generateContent_plain"]
       : ["generateContent_plain"];
-    const hint = locked?.model === model ? locked.mode : (preferredGlobalRoute?.model === model ? preferredGlobalRoute.mode : undefined);
+    const hint = locked?.model === model ? locked.mode : (activeRoute?.model === model ? activeRoute.mode : undefined);
     return hint ? [...new Set([hint, ...defaultModes])] : defaultModes;
   };
 
@@ -449,7 +461,7 @@ async function generateGemini(
         try {
           if (mode === "interactions") {
             const audio = await generateInteractionAudio(model, transcriptPrompt, style, voice, apiKey);
-            if (!preferredGlobalRoute) preferredGlobalRoute = { model, mode };
+            if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model, mode, at: Date.now() };
             return { audio, model, mode, keyIndex };
           }
           const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -460,7 +472,7 @@ async function generateGemini(
             model,
             mode === "generateContent_styled" ? style : undefined,
           );
-          if (!preferredGlobalRoute) preferredGlobalRoute = { model, mode };
+          if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model, mode, at: Date.now() };
           return { audio, model, mode, keyIndex };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -733,9 +745,11 @@ router.post("/tts", async (req, res) => {
   const geminiVoice = CHARACTER_VOICE[character] ?? (voiceGender === "male" ? "Puck" : "Kore");
   const effectiveScriptLang = detectScriptLanguage(cleaned) ?? "English";
 
-  // Keep speech style compact and deterministic across all turns so Gemini does
-  // not vary speaking persona/accent between Question 1 and Question 2.
-  const style = `${effectiveScriptLang === "English" ? "Natural Indian English (en-IN) pronunciation and accent. " : ""}Speak naturally as a conversational coach. ${typeof speechStyle === "string" ? speechStyle.slice(0, 180) : ""}`.trim();
+  // Keep speech style explicit and deterministic across turns for natural en-IN cadence.
+  const indianAccentGuidance = effectiveScriptLang === "English"
+    ? "Audio Profile: Warm Indian voice coach. Accent: Speak in clear, natural standard Indian English (en-IN) pronunciation, cadence, and rhythm, not American or British. "
+    : "";
+  const style = `${indianAccentGuidance}Tone: Warm, confident, articulate, conversational.${typeof speechStyle === "string" && speechStyle.trim() ? ` ${speechStyle.trim().slice(0, 160)}` : ""}`.trim();
   // Every named teacher and interviewer keeps one Gemini voice and one model across turns.
   const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
   const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
@@ -745,11 +759,12 @@ router.post("/tts", async (req, res) => {
     if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
   }
   const lockedSession = sessionKey ? tutorSessions.get(sessionKey) : undefined;
-  const preferEdge = req.query.provider !== "gemini";
+  const preferEdge = req.query.provider === "edge";
   const wantStream = req.query.stream === "1" && !preferEdge;
   const resolvedEdge = preferEdge ? resolveEdgeVoice(cleaned, language, voiceGender, character) : null;
-  const modelScope = lockedSession?.model ?? preferredGlobalRoute?.model ?? "default";
-  const modeScope = lockedSession?.mode ?? preferredGlobalRoute?.mode ?? "default";
+  const activeRoute = getPreferredGlobalRoute();
+  const modelScope = lockedSession?.model ?? activeRoute?.model ?? "default";
+  const modeScope = lockedSession?.mode ?? activeRoute?.mode ?? "default";
   const cacheKey = preferEdge
     ? `edge:${resolvedEdge!.voiceLabel}:${cleaned}`
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
@@ -796,65 +811,71 @@ router.post("/tts", async (req, res) => {
 
   const tryGeminiStream = async (): Promise<boolean> => {
     if (!wantStream) return false;
+    // Only skip streamGenerateContent when session mode is pinned exclusively to /interactions
+    if (lockedSession?.mode === "interactions") return false;
     const keys = getCandidateApiKeys();
     const availableModels = await getLatestGeminiTtsModels(keys);
-    const streamModel = lockedSession?.model
-      ?? (preferredGlobalRoute?.mode && preferredGlobalRoute.mode !== "interactions" ? preferredGlobalRoute.model : undefined)
-      ?? availableModels.find((m) => !/^gemini-3\.8/i.test(m) || preferredGlobalRoute?.mode !== "interactions")
-      ?? availableModels[0];
-    if (!streamModel) return false;
-    const streamMode: TtsTransportMode = lockedSession?.mode === "generateContent_plain" || !/^gemini-3\.8/i.test(streamModel)
-      ? "generateContent_plain"
-      : "generateContent_styled";
-    // Only use streamGenerateContent when session mode isn't pinned exclusively to /interactions
-    if (lockedSession?.mode === "interactions") return false;
+    const activeStreamRoute = getPreferredGlobalRoute();
+    const orderedModels = [...new Set([
+      ...(lockedSession?.model ? [lockedSession.model] : []),
+      ...(!lockedSession?.model && activeStreamRoute && activeStreamRoute.mode !== "interactions" ? [activeStreamRoute.model] : []),
+      ...availableModels,
+    ])];
+    if (orderedModels.length === 0) return false;
 
     const keyOrder = lockedSession?.keyIndex != null && keys[lockedSession.keyIndex]
-      ? [lockedSession.keyIndex]
+      ? [lockedSession.keyIndex, ...keys.map((_, idx) => idx).filter((idx) => idx !== lockedSession.keyIndex)]
       : keys.map((_, idx) => idx);
+    const streamTimeoutMs = keys.length > 1 ? 8_000 : 12_000;
 
-    for (const keyIndex of keyOrder) {
-      const apiKey = keys[keyIndex]!;
-      if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
-      let headersSent = false;
-      const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
-      try {
-        const wavAudio = await streamGeminiAudioEndpoint(
-          streamModel,
-          cleaned,
-          geminiVoice,
-          style,
-          apiKey,
-          streamMode === "generateContent_styled",
-          () => {
-            headersSent = true;
-            res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
-            res.setHeader("Cache-Control", "no-store");
-            res.setHeader("X-TTS-Provider", "gemini");
-            res.setHeader("X-TTS-Model", voiceLabel);
-            res.setHeader("X-TTS-Voice", voiceLabel);
-            res.setHeader("X-TTS-Mode", `stream_${streamMode}`);
-            res.setHeader("X-TTS-Build", TTS_BUILD);
-            res.setHeader("X-TTS-TTFB", `${Date.now() - reqStartedAt}ms`);
-          },
-          (pcmChunk) => {
-            if (!res.writableEnded) res.write(pcmChunk);
-          },
-        );
-        if (!preferredGlobalRoute) preferredGlobalRoute = { model: streamModel, mode: streamMode };
-        if (sessionKey) {
-          tutorSessions.set(sessionKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
-        }
-        const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-        saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey);
-        if (!res.writableEnded) res.end();
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, msg);
-        if (headersSent) {
+    for (const streamModel of orderedModels) {
+      const streamMode: TtsTransportMode = lockedSession?.mode === "generateContent_plain" || !/^gemini-3\.8/i.test(streamModel)
+        ? "generateContent_plain"
+        : "generateContent_styled";
+      for (const keyIndex of keyOrder) {
+        const apiKey = keys[keyIndex]!;
+        if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
+        let headersSent = false;
+        const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
+        try {
+          const wavAudio = await streamGeminiAudioEndpoint(
+            streamModel,
+            cleaned,
+            geminiVoice,
+            style,
+            apiKey,
+            streamMode === "generateContent_styled",
+            () => {
+              headersSent = true;
+              res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
+              res.setHeader("Cache-Control", "no-store");
+              res.setHeader("X-TTS-Provider", "gemini");
+              res.setHeader("X-TTS-Model", voiceLabel);
+              res.setHeader("X-TTS-Voice", voiceLabel);
+              res.setHeader("X-TTS-Mode", `stream_${streamMode}`);
+              res.setHeader("X-TTS-Build", TTS_BUILD);
+              res.setHeader("X-TTS-TTFB", `${Date.now() - reqStartedAt}ms`);
+            },
+            (pcmChunk) => {
+              if (!res.writableEnded) res.write(pcmChunk);
+            },
+            streamTimeoutMs,
+          );
+          if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model: streamModel, mode: streamMode, at: Date.now() };
+          if (sessionKey) {
+            tutorSessions.set(sessionKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
+          }
+          const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+          saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey);
           if (!res.writableEnded) res.end();
           return true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, msg);
+          if (headersSent) {
+            if (!res.writableEnded) res.end();
+            return true;
+          }
         }
       }
     }
@@ -862,22 +883,33 @@ router.post("/tts", async (req, res) => {
   };
 
   const tryGemini = async () => {
-    const generated = await generateGemini(cleaned, geminiVoice, style, lockedSession);
-    if (sessionKey) {
-      const existing = tutorSessions.get(sessionKey);
-      if (tutorSessions.size >= 5000 && !existing) {
-        const oldest = tutorSessions.keys().next().value;
-        if (oldest) tutorSessions.delete(oldest);
-      }
-      tutorSessions.set(sessionKey, { model: generated.model, mode: generated.mode, keyIndex: generated.keyIndex, touched: Date.now() });
+    let pending = IN_FLIGHT_TTS.get(cacheKey);
+    if (!pending) {
+      pending = generateGemini(cleaned, geminiVoice, style, lockedSession)
+        .then((generated) => {
+          if (sessionKey) {
+            const existing = tutorSessions.get(sessionKey);
+            if (tutorSessions.size >= 5000 && !existing) {
+              const oldest = tutorSessions.keys().next().value;
+              if (oldest) tutorSessions.delete(oldest);
+            }
+            tutorSessions.set(sessionKey, { model: generated.model, mode: generated.mode, keyIndex: generated.keyIndex, touched: Date.now() });
+          }
+          const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
+          const resolvedCacheKey = `gemini:${generated.model}:${generated.mode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+          const item = { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel };
+          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, resolvedCacheKey);
+          if (!lockedSession && !preferEdge) saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, cacheKey);
+          return item;
+        })
+        .finally(() => {
+          IN_FLIGHT_TTS.delete(cacheKey);
+        });
+      IN_FLIGHT_TTS.set(cacheKey, pending);
     }
-    const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
-    const resolvedCacheKey = `gemini:${generated.model}:${generated.mode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-    saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, resolvedCacheKey);
-    if (!lockedSession && !preferEdge) saveCache(generated.audio, "audio/wav", "gemini", voiceLabel, cacheKey);
-    sendAudio(res, generated.audio, "audio/wav", "gemini", voiceLabel, {
+    const result = await pending;
+    sendAudio(res, result.audio, result.contentType, result.provider, result.voiceLabel, {
       "X-TTS-Cache": "MISS",
-      "X-TTS-Mode": generated.mode,
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
     });
   };

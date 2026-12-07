@@ -12,7 +12,7 @@ export interface AvatarProps {
   listenerLevel?: number;
   plainBackground?: boolean;
   gender?: "male" | "female";
-  size?: "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
   imageSrc?: string;
   providerConfig?: AvatarProviderConfig;
   /** Skip the internal name/subtitle caption — use when the caller already

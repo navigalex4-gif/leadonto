@@ -71,6 +71,7 @@ export function VoiceControlBar({
   thinkingLabel,
   speakingLabel,
   listeningLabel,
+  compact = false,
 }: {
   state: VoiceState;
   audioLevel: number;
@@ -82,6 +83,7 @@ export function VoiceControlBar({
   thinkingLabel?: string;
   speakingLabel?: string;
   listeningLabel?: string;
+  compact?: boolean;
 }) {
   const defaultStateCopy = VOICE_COPY[state];
   const primaryStatus =
@@ -117,7 +119,9 @@ export function VoiceControlBar({
 
   return (
     <div
-      className={`guru-voice-meter-panel min-w-0 w-full rounded-xl border px-2 py-1 transition-colors ${
+      className={`guru-voice-meter-panel min-w-0 w-full border transition-colors ${
+        compact ? "rounded-lg px-1.5 py-0.5" : "rounded-xl px-2 py-1"
+      } ${
         state === "listening"
           ? "border-green-300 bg-green-50"
           : state === "speaking"
@@ -127,44 +131,50 @@ export function VoiceControlBar({
               : "border-border bg-background"
       }`}
     >
-      <div className="guru-voice-meter-row grid w-full min-w-0 items-center gap-1.5">
+      <div className={`guru-voice-meter-row grid w-full min-w-0 items-center ${compact ? "gap-1" : "gap-1.5"}`}>
         <button
           type="button"
           data-mic-target="true"
           onClick={active ? onPauseResume : onToggleLive}
           aria-label={active ? `Live voice, ${copy.secondary}` : "Start live voice conversation"}
-          className={`relative flex h-14 w-14 min-w-[56px] min-h-[56px] shrink-0 items-center justify-center rounded-full text-white shadow-sm transition active:translate-y-0.5 ${
+          className={`relative flex shrink-0 items-center justify-center rounded-full text-white shadow-sm transition active:translate-y-0.5 ${
+            compact
+              ? "h-7 w-7 min-w-[28px] min-h-[28px] ring-2"
+              : "h-14 w-14 min-w-[56px] min-h-[56px] ring-4"
+          } ${
             state === "listening"
-              ? "bg-green-600 ring-4 ring-green-200"
+              ? (compact ? "bg-green-600 ring-green-200" : "bg-green-600 ring-green-200")
               : state === "speaking"
-                ? "bg-blue-600 ring-4 ring-blue-200 animate-pulse"
+                ? "bg-blue-600 ring-blue-200 animate-pulse"
                 : state === "thinking"
-                  ? "bg-amber-600 ring-4 ring-amber-200"
+                  ? "bg-amber-600 ring-amber-200"
                   : "bg-primary"
           }`}
         >
-          {state === "thinking" ? <Loader2 className="h-5 w-5 animate-spin" /> : <MicGlyph />}
+          {state === "thinking"
+            ? <Loader2 className={`${compact ? "h-3.5 w-3.5" : "h-5 w-5"} animate-spin`} />
+            : <MicGlyph compact={compact} />}
         </button>
 
         <div className="min-w-0 overflow-hidden">
-          <p className="truncate text-xs font-extrabold leading-tight text-slate-900">
+          <p className={`truncate font-extrabold text-slate-900 ${compact ? "text-[10px] leading-tight" : "text-xs leading-tight"}`}>
             {copy.primary}
             {copy.primary !== copy.secondary && (
-              <span className="ml-1.5 font-semibold text-slate-500">· {copy.secondary}</span>
+              <span className="ml-1 font-semibold text-slate-500">· {copy.secondary}</span>
             )}
           </p>
-          <p className="truncate text-[11px] text-slate-600" lang={nativeLanguage !== "English" ? undefined : "en"}>
+          <p className={`truncate text-slate-600 ${compact ? "text-[9px] leading-tight" : "text-[11px]"}`} lang={nativeLanguage !== "English" ? undefined : "en"}>
             {copy.hint}
           </p>
         </div>
 
         {showBars && (
-          <div className="guru-voice-wave flex h-6 w-[45px] shrink-0 items-center justify-center gap-0.5" role="meter" aria-label={state === "listening" ? "Microphone sound level" : "Voice activity"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={state === "listening" ? Math.round(Math.min(1, audioLevel) * 100) : 0}>
+          <div className={`guru-voice-wave flex shrink-0 items-center justify-center gap-0.5 ${compact ? "h-4 w-[30px]" : "h-6 w-[45px]"}`} role="meter" aria-label={state === "listening" ? "Microphone sound level" : "Voice activity"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={state === "listening" ? Math.round(Math.min(1, audioLevel) * 100) : 0}>
             {bars.map((h, i) => (
               <span
                 key={i}
-                className={`w-[3px] shrink-0 rounded-full transition-[height] duration-75 ${state === "listening" ? "bg-green-600" : state === "speaking" ? "bg-blue-600" : "bg-slate-300"}`}
-                style={{ height: `${3 + h * 21}px` }}
+                className={`shrink-0 rounded-full transition-[height] duration-75 ${compact ? "w-[2px]" : "w-[3px]"} ${state === "listening" ? "bg-green-600" : state === "speaking" ? "bg-blue-600" : "bg-slate-300"}`}
+                style={{ height: `${compact ? 2 + h * 11 : 3 + h * 21}px` }}
               />
             ))}
           </div>
@@ -174,7 +184,9 @@ export function VoiceControlBar({
           <button
             type="button"
             onClick={onToggleLive}
-            className="shrink-0 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            className={`shrink-0 rounded-full border border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 ${
+              compact ? "px-2 py-0.5 text-[10px] leading-tight" : "px-3 py-1.5 text-xs"
+            }`}
           >
             End
           </button>
@@ -189,9 +201,9 @@ export function VoiceControlBar({
   );
 }
 
-function MicGlyph() {
+function MicGlyph({ compact = false }: { compact?: boolean }) {
   return (
-    <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <svg viewBox="0 0 24 24" className={compact ? "h-3.5 w-3.5" : "h-6 w-6"} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z" />
       <path d="M5 11a7 7 0 0 0 14 0" />
       <path d="M12 18v3" />
@@ -311,6 +323,7 @@ export function TutorBubble({
   meaningHideLabel = "Hide meaning",
   meaningLoadingLabel = "Getting meaning…",
   fullWidth = false,
+  compact = false,
 }: {
   text: string;
   nativeLanguage: string;
@@ -328,11 +341,14 @@ export function TutorBubble({
   meaningHideLabel?: string;
   meaningLoadingLabel?: string;
   fullWidth?: boolean;
+  compact?: boolean;
 }) {
   const showMeaningLabel = meaningShowLabel ?? `Meaning in ${nativeLanguage}`;
   return (
     <div className={`min-w-0 w-full ${fullWidth ? "" : "sm:max-w-[94%]"}`}>
-      <div className="rounded-2xl border border-slate-200/80 bg-slate-50/90 px-4 py-3 text-base leading-relaxed font-medium text-slate-900 whitespace-pre-wrap break-words">
+      <div className={`rounded-xl border border-slate-200/80 bg-slate-50/90 font-medium text-slate-900 whitespace-pre-wrap break-words ${
+        compact ? "px-2.5 py-1.5 text-xs sm:text-sm leading-snug" : "px-3 py-2 text-sm sm:text-base leading-snug"
+      }`}>
         <WordPowerText
           text={text}
           onWordClick={onWordClick}
@@ -340,27 +356,28 @@ export function TutorBubble({
         />
       </div>
       {showNative && (
-        <div className="mt-2 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-3.5 py-2.5 text-xs sm:text-sm text-indigo-950">
+        <div className="mt-1 rounded-lg border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1.5 text-[11px] sm:text-xs text-indigo-950">
           <span className="font-bold text-indigo-800 mr-1.5">
             {nativeLanguage}:
           </span>
           {translating ? (
             <span className="inline-flex items-center gap-1.5 text-indigo-700">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3 w-3 animate-spin" />
               {meaningLoadingLabel}
             </span>
           ) : translatedText ? (
-            <span className="leading-relaxed">{translatedText}</span>
+            <span className="leading-snug">{translatedText}</span>
           ) : (
             <span className="text-indigo-700">Tap Listen above to hear each word clearly.</span>
           )}
         </div>
       )}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <MiniAction icon={<Volume2 className="h-3.5 w-3.5 text-orange-600" />} label={listenLabel} onClick={onPlay} />
-        <MiniAction icon={<Play className="h-3.5 w-3.5 text-slate-600" />} label={slowLabel} onClick={onSlow} />
+      <div className={`${compact ? "mt-1" : "mt-1.5"} flex flex-wrap items-center gap-1`}>
+        <MiniAction compact={compact} icon={<Volume2 className="h-3 w-3 text-orange-600" />} label={listenLabel} onClick={onPlay} />
+        <MiniAction compact={compact} icon={<Play className="h-3 w-3 text-slate-600" />} label={slowLabel} onClick={onSlow} />
         <MiniAction
-          icon={<ArrowRight className="h-3.5 w-3.5" />}
+          compact={compact}
+          icon={<ArrowRight className="h-3 w-3" />}
           label={showNative ? meaningHideLabel : showMeaningLabel}
           onClick={onToggleNative}
           active={showNative}
@@ -375,18 +392,22 @@ function MiniAction({
   label,
   onClick,
   active,
+  compact = false,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
   active?: boolean;
+  compact?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors active:scale-95 ${
+      className={`inline-flex items-center gap-1 rounded-full border font-semibold transition-colors active:scale-95 ${
+        compact ? "min-h-6 px-2 py-0.5 text-[10px]" : "min-h-7 px-2.5 py-1 text-[11px]"
+      } ${
         active ? "border-secondary bg-secondary text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-muted"
       }`}
     >

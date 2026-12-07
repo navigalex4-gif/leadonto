@@ -890,7 +890,11 @@ function playChunkChain(
       const hit = await inFlight;
       if (hit) return hit;
     }
-    const canStreamPcm = getPlayableAudioCtx()?.state === "running";
+    const playableCtx = getPlayableAudioCtx();
+    if (playableCtx?.state === "suspended") {
+      await playableCtx.resume().catch(() => {});
+    }
+    const canStreamPcm = playableCtx?.state === "running";
     const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
       const providerError = ctrl.signal.aborted
