@@ -2,8 +2,8 @@ import { Helmet } from "react-helmet-async";
 import { useLocation } from "wouter";
 
 const DEFAULT = {
-  title: "Lead Onto — Speak with Confidence. Prepare for the Role You Want.",
-  description: "Speak with confidence, practise real conversations, and prepare for the role you want with Lead Onto's AI-powered English and interview coaching.",
+  title: "Lead Onto — AI Spoken English & Mock Interview Practice in Hindi, Tamil, Telugu | 15 Min Free",
+  description: "Practise spoken English and job interviews with an AI coach who helps in your mother tongue when you get stuck. 12+ Indian languages. 15 minutes free — no signup, no card.",
   ogImage: "https://leadonto.com/opengraph.jpg",
 };
 

@@ -236,7 +236,7 @@ export default function Home() {
     `IN हिंदी · தமிழ் · తెలుగు · বাংলা · मराठी + ${INDIAN_LANGUAGES.length - 5} MORE`,
   );
   
-  const heroTitle = "Know the words but freeze when speaking? Find your flow in 10 seconds.";
+  const heroTitle = "AI Spoken English & Mock Interview Practice. Find your flow in 10 seconds.";
 
   const configuredSubtitle = useContent(
     "home.hero.subheadline",
@@ -352,7 +352,7 @@ export default function Home() {
               </h2>
             </div>
             <div className="grid gap-3 sm:grid-cols-3 relative">
-              <Link href="/english-guru/app" className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-orange-300 hover:shadow-md">
+              <Link href={withAcquisition("/english-guru/app")} className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-orange-300 hover:shadow-md">
                 <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-100 text-orange-700 mb-3"><Mic2 className="h-6 w-6" /></div>
                 <h3 className="text-lg font-extrabold text-secondary">English Guru</h3>
                 <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
@@ -362,7 +362,7 @@ export default function Home() {
                   Start speaking free <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </Link>
-              <Link href="/interview-ace" className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-blue-300 hover:shadow-md">
+              <Link href={withAcquisition("/interview-ace")} className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-blue-300 hover:shadow-md">
                 <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-100 text-blue-700 mb-3"><MessageCircle className="h-6 w-6" /></div>
                 <h3 className="text-lg font-extrabold text-secondary">Interview Ace</h3>
                 <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
@@ -372,7 +372,7 @@ export default function Home() {
                   Try Interview Ace <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </Link>
-              <Link href="/rozgar-samachar" className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-emerald-300 hover:shadow-md">
+              <Link href={withAcquisition("/rozgar-samachar")} className="group rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-xs transition-all hover:-translate-y-1 hover:border-emerald-300 hover:shadow-md">
                 <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700 mb-3"><Newspaper className="h-6 w-6" /></div>
                 <h3 className="text-lg font-extrabold text-secondary">Rozgar Samachar</h3>
                 <p className="mt-2 text-sm text-muted-foreground leading-relaxed">

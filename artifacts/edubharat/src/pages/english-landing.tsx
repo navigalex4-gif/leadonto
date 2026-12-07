@@ -12,7 +12,7 @@ import {
 import { PageMeta } from "@/components/page-meta";
 import { TUTORS } from "@/lib/tutors";
 import { INDIAN_LANGUAGES } from "@/lib/constants";
-import { track, trackFunnel } from "@/lib/analytics";
+import { track, trackFunnel, withAcquisition } from "@/lib/analytics";
 
 const FEATURED_TUTORS = TUTORS.slice(0, 4);
 
@@ -27,7 +27,7 @@ function StartLink({
 }) {
   return (
     <Link
-      href={href}
+      href={withAcquisition(href)}
       onClick={() => {
         track("english_guru_cta_clicked", { placement: "landing" });
         trackFunnel("cta_clicked", { cta: "start_english_guru", placement: "english_guru_landing" });
@@ -50,7 +50,7 @@ function QuietLink({
 }) {
   return (
     <Link
-      href={href}
+      href={withAcquisition(href)}
       className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 text-sm font-bold text-secondary transition-colors hover:border-secondary/30 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${className}`}
     >
       {children}
@@ -61,7 +61,7 @@ function QuietLink({
 function TeacherCard({ tutor }: { tutor: (typeof FEATURED_TUTORS)[number] }) {
   return (
     <Link
-      href="/english-guru/app"
+      href={withAcquisition("/english-guru/app")}
       className="group rounded-2xl border border-border bg-white p-4 transition-all hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
       aria-label={`Practise with ${tutor.name}`}
     >
@@ -99,8 +99,8 @@ export default function EnglishLanding() {
   return (
     <div className="english-landing-shell min-w-0 overflow-hidden">
       <PageMeta
-        title="English Guru — Speak with Confidence"
-        description="Practise spoken English with an AI coach that helps in Hindi, Tamil, Telugu, Bengali and other Indian languages when you get stuck."
+        title="AI Spoken English Practice in Your Mother Tongue — English Guru"
+        description="Practise spoken English online with an AI English coach who helps in Hindi, Tamil, Telugu, Bengali and 12+ Indian languages. 15 minutes free — no signup, no card."
         canonicalUrl="https://leadonto.com/english-guru"
       />
 
@@ -222,7 +222,7 @@ export default function EnglishLanding() {
               <h2 id="teachers-title" className="text-2xl font-extrabold leading-tight tracking-tight text-secondary sm:text-3xl">Choose the voice that suits you.</h2>
               <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">Every coach has a clear specialty and an Indian English voice. Switch anytime as your goals change.</p>
             </div>
-            <Link href="/english-guru/app" className="text-sm font-extrabold text-orange-700 hover:text-orange-800">See all coaches <ArrowRight className="ml-1 inline h-4 w-4" /></Link>
+            <Link href={withAcquisition("/english-guru/app")} className="text-sm font-extrabold text-orange-700 hover:text-orange-800">See all coaches <ArrowRight className="ml-1 inline h-4 w-4" /></Link>
           </div>
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {FEATURED_TUTORS.map((tutor) => <TeacherCard key={tutor.id} tutor={tutor} />)}

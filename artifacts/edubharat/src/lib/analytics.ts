@@ -6,6 +6,7 @@ const FIRST_VALUE_KEY = "leadonto_first_value_received";
 const ACQUISITION_FIELDS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "gad_source", "gad_campaignid"] as const;
 const GOOGLE_ADS_PURCHASE_SEND_TO = "AW-18381164231/a-wwCM-S0-YcEMed6bxE";
 const GOOGLE_ADS_SIGNUP_SEND_TO = import.meta.env.VITE_GOOGLE_ADS_SIGNUP_SEND_TO?.trim() || "AW-18381164231/JnOpCPzSsMMdEMed6bxE";
+const GOOGLE_ADS_SESSION_SEND_TO = import.meta.env.VITE_GOOGLE_ADS_SESSION_SEND_TO?.trim() ?? "";
 const META_PIXEL_ID = import.meta.env.VITE_META_PIXEL_ID?.trim() ?? "";
 type MetaPixelFunction = ((...args: unknown[]) => void) & { queue?: unknown[] };
 declare global { interface Window { gtag?: (...args: unknown[]) => void; fbq?: MetaPixelFunction; _fbq?: unknown; } }
@@ -42,7 +43,17 @@ export function trackGoogleAdsSignup(method: string): boolean {
   }
   return sent;
 }
-export function trackFunnel(event: FunnelEvent, properties?: Record<string, unknown>) { sendEvent(`funnel_${event}`, properties); trackMeta(`Funnel_${event}`, properties); }
+const GTAG_FUNNEL_EVENTS = new Set<FunnelEvent>(["cta_clicked", "first_session_started", "first_value_received", "payment_page_viewed", "payment_started", "signup_started"]);
+export function trackFunnel(event: FunnelEvent, properties?: Record<string, unknown>) {
+  sendEvent(`funnel_${event}`, properties);
+  trackMeta(`Funnel_${event}`, properties);
+  if (typeof window.gtag === "function" && GTAG_FUNNEL_EVENTS.has(event)) {
+    window.gtag("event", event, { ...(properties ?? {}), send_to: "AW-18381164231" });
+    if (event === "first_session_started" && GOOGLE_ADS_SESSION_SEND_TO) {
+      window.gtag("event", "conversion", { send_to: GOOGLE_ADS_SESSION_SEND_TO, ...(properties ?? {}) });
+    }
+  }
+}
 export function trackFirstValue(feature: string, properties?: Record<string, unknown>): boolean { try { if (localStorage.getItem(FIRST_VALUE_KEY)) return false; localStorage.setItem(FIRST_VALUE_KEY, feature); } catch { /* continue */ } trackFunnel("first_value_received", { feature, ...properties }); return true; }
 function sendEvent(event: string, properties?: Record<string, unknown>) { const path = window.location.pathname + window.location.search; const payload = { anonymousId: getAnonId(), event, path, properties: { ...(properties ?? {}), acquisition: getAcquisitionContext() } }; const body = JSON.stringify(payload); const blob = new Blob([body], { type: "application/json" }); const sent = navigator.sendBeacon?.(`${ANALYTICS_BASE}/events`, blob); if (!sent) fetch(`${ANALYTICS_BASE}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => { /* ignore */ }); }
 export function trackPageView(path?: string) { sendEvent("page_view", { path: path ?? window.location.pathname }); }
