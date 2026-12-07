@@ -1,14 +1,15 @@
 import { Router } from "express";
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-auto-latest-named-voices-v7";
+const TTS_BUILD = "edge-indian-neural-warm-v8";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -126,25 +127,25 @@ const CHARACTER_VOICE: Record<string, string> = {
   aryan: "Algieba",
 };
 
-const EDGE_PERSONA_CONFIG: Record<string, { enVoice: string; hiVoice: string; pitch: string; rate: string }> = {
-  priya:       { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+0Hz", rate: "+2%" },
-  maya:        { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "-2Hz", rate: "+0%" },
-  neha:        { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+3Hz", rate: "+3%" },
-  ananya:      { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+5Hz", rate: "+2%" },
-  priya_coach: { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "+2Hz", rate: "+0%" },
-  meera_coach: { enVoice: "en-IN-NeerjaNeural",  hiVoice: "hi-IN-SwaraNeural",  pitch: "-3Hz", rate: "+0%" },
-  rohit:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+0Hz", rate: "+2%" },
-  arjun:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-2Hz", rate: "+2%" },
-  rahul:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+2Hz", rate: "+0%" },
-  raj:         { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-5Hz", rate: "+0%" },
-  vikram:      { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-3Hz", rate: "+2%" },
-  kabir:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "-1Hz", rate: "+2%" },
-  sanjay:      { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+3Hz", rate: "+0%" },
-  aryan:       { enVoice: "en-IN-PrabhatNeural", hiVoice: "hi-IN-MadhurNeural", pitch: "+4Hz", rate: "+2%" },
+const EDGE_PERSONA_CONFIG: Record<string, { enVoice: string; hiVoice: string }> = {
+  priya:       { enVoice: "en-IN-NeerjaExpressiveNeural", hiVoice: "hi-IN-SwaraNeural" },
+  priya_coach: { enVoice: "en-IN-NeerjaNeural",           hiVoice: "hi-IN-SwaraNeural" },
+  maya:        { enVoice: "hi-IN-SwaraNeural",            hiVoice: "hi-IN-SwaraNeural" },
+  neha:        { enVoice: "bn-IN-TanishaaNeural",         hiVoice: "hi-IN-SwaraNeural" },
+  ananya:      { enVoice: "mr-IN-AarohiNeural",           hiVoice: "hi-IN-SwaraNeural" },
+  meera_coach: { enVoice: "ta-IN-PallaviNeural",          hiVoice: "hi-IN-SwaraNeural" },
+  rohit:       { enVoice: "en-IN-PrabhatNeural",          hiVoice: "hi-IN-MadhurNeural" },
+  raj:         { enVoice: "hi-IN-MadhurNeural",           hiVoice: "hi-IN-MadhurNeural" },
+  arjun:       { enVoice: "te-IN-MohanNeural",            hiVoice: "hi-IN-MadhurNeural" },
+  rahul:       { enVoice: "kn-IN-GaganNeural",            hiVoice: "hi-IN-MadhurNeural" },
+  vikram:      { enVoice: "mr-IN-ManoharNeural",          hiVoice: "hi-IN-MadhurNeural" },
+  kabir:       { enVoice: "ml-IN-MidhunNeural",           hiVoice: "hi-IN-MadhurNeural" },
+  sanjay:      { enVoice: "gu-IN-NiranjanNeural",         hiVoice: "hi-IN-MadhurNeural" },
+  aryan:       { enVoice: "ta-IN-ValluvarNeural",         hiVoice: "hi-IN-MadhurNeural" },
 };
 
 const EDGE_VOICES: Record<string, { female: string; male: string }> = {
-  English:   { female: "en-IN-NeerjaNeural",   male: "en-IN-PrabhatNeural" },
+  English:   { female: "en-IN-NeerjaExpressiveNeural", male: "en-IN-PrabhatNeural" },
   Hindi:     { female: "hi-IN-SwaraNeural",    male: "hi-IN-MadhurNeural" },
   Bengali:   { female: "bn-IN-TanishaaNeural", male: "bn-IN-BashkarNeural" },
   Bangla:    { female: "bn-IN-TanishaaNeural", male: "bn-IN-BashkarNeural" },
@@ -157,7 +158,7 @@ const EDGE_VOICES: Record<string, { female: string; male: string }> = {
   Punjabi:   { female: "pa-IN-VaaniNeural",    male: "pa-IN-OjasNeural" },
   Odia:      { female: "or-IN-SubhasiniNeural",male: "or-IN-SukantNeural" },
   Assamese:  { female: "as-IN-YashicaNeural",  male: "as-IN-PriyomNeural" },
-  Urdu:      { female: "ur-PK-UzmaNeural",     male: "ur-PK-AsadNeural" },
+  Urdu:      { female: "ur-IN-GulNeural",      male: "ur-IN-SalmanNeural" },
 };
 
 function cleanForTTS(text: string): string {
@@ -502,47 +503,194 @@ function detectScriptLanguage(text: string): string | null {
   return null;
 }
 
-async function generateEdge(
-  text: string,
-  language: string,
-  gender: "male" | "female",
-  character: string,
-): Promise<{ audio: Buffer; voice: string }> {
-  const scriptLang = detectScriptLanguage(text);
-  const persona = EDGE_PERSONA_CONFIG[character];
-  const langVoices = EDGE_VOICES[scriptLang ?? language] ?? EDGE_VOICES["English"]!;
+const EDGE_WORKER_PY = `
+import asyncio, base64, json, sys, edge_tts
 
-  let voice: string;
-  if (scriptLang) {
-    if (scriptLang === "Hindi") {
-      voice = EDGE_VOICES[language === "Marathi" ? "Marathi" : "Hindi"]![gender];
-    } else {
-      voice = langVoices[gender];
-    }
-  } else {
-    // Latin / English text must use an Indian-English neural voice even when the
-    // learner's UI helper language is Hindi/Tamil/Telugu.
-    voice = persona ? persona.enVoice : (gender === "male" ? "en-IN-PrabhatNeural" : "en-IN-NeerjaNeural");
+async def handle(line):
+    req_id = None
+    try:
+        req = json.loads(line)
+        req_id = req.get("id")
+        if req.get("warmup"):
+            out = {"id": req_id, "ok": True, "b64": ""}
+        else:
+            comm = edge_tts.Communicate(req["text"], req["voice"])
+            chunks = []
+            async for msg in comm.stream():
+                if msg["type"] == "audio":
+                    chunks.append(msg["data"])
+            audio = b"".join(chunks)
+            out = {"id": req_id, "ok": len(audio) >= 100, "b64": base64.b64encode(audio).decode("ascii")}
+    except Exception as exc:
+        out = {"id": req_id, "ok": False, "error": str(exc)}
+    sys.stdout.write(json.dumps(out) + "\\n")
+    sys.stdout.flush()
+
+async def main():
+    loop = asyncio.get_running_loop()
+    tasks = set()
+    while True:
+        line = await loop.run_in_executor(None, sys.stdin.readline)
+        if not line:
+            break
+        task = asyncio.create_task(handle(line))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+    if tasks:
+        await asyncio.gather(*tasks)
+
+asyncio.run(main())
+`.trim();
+
+type PendingEdgeRequest = {
+  resolve: (audio: Buffer) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+let edgeWorkerProc: ChildProcessWithoutNullStreams | null = null;
+let edgeWorkerReqSeq = 0;
+const pendingEdgeRequests = new Map<number, PendingEdgeRequest>();
+const IN_FLIGHT_TTS = new Map<string, Promise<{ audio: Buffer; contentType: string; provider: string; voiceLabel: string }>>();
+
+function resetEdgeWorker(reason: string): void {
+  const proc = edgeWorkerProc;
+  edgeWorkerProc = null;
+  for (const [id, entry] of pendingEdgeRequests) {
+    clearTimeout(entry.timer);
+    pendingEdgeRequests.delete(id);
+    entry.reject(new Error(reason));
   }
+  if (proc && !proc.killed) {
+    try { proc.kill(); } catch { /* ignore */ }
+  }
+}
 
-  const pitch = persona?.pitch ?? (gender === "male" ? "-2Hz" : "+0Hz");
-  const rate = persona?.rate ?? "+2%";
+function getEdgeWorker(): ChildProcessWithoutNullStreams {
+  if (edgeWorkerProc && edgeWorkerProc.exitCode === null && !edgeWorkerProc.killed && edgeWorkerProc.stdin.writable) {
+    return edgeWorkerProc;
+  }
+  const python = process.env["EDGE_TTS_PYTHON"] || "python3";
+  const proc = spawn(python, ["-u", "-c", EDGE_WORKER_PY], { stdio: ["pipe", "pipe", "pipe"] });
+  edgeWorkerProc = proc;
 
+  const rl = readline.createInterface({ input: proc.stdout });
+  rl.on("line", (line) => {
+    try {
+      const msg = JSON.parse(line) as { id?: number; ok?: boolean; b64?: string; error?: string };
+      const pending = typeof msg.id === "number" ? pendingEdgeRequests.get(msg.id) : undefined;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingEdgeRequests.delete(msg.id!);
+      if (!msg.ok) {
+        pending.reject(new Error(msg.error || "Edge TTS worker returned empty audio"));
+        return;
+      }
+      pending.resolve(msg.b64 ? Buffer.from(msg.b64, "base64") : Buffer.alloc(0));
+    } catch {
+      // Ignore non-JSON worker diagnostic output
+    }
+  });
+
+  proc.on("error", (err) => {
+    if (edgeWorkerProc === proc) resetEdgeWorker(`Edge TTS worker error: ${err.message}`);
+  });
+  proc.on("exit", (code) => {
+    rl.close();
+    if (edgeWorkerProc === proc) resetEdgeWorker(`Edge TTS worker exited (${code ?? "signal"})`);
+  });
+  return proc;
+}
+
+function runEdgeWorkerRequest(payload: Record<string, unknown>, timeoutMs = 9_500): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+      proc = getEdgeWorker();
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    const id = ++edgeWorkerReqSeq;
+    const timer = setTimeout(() => {
+      pendingEdgeRequests.delete(id);
+      reject(new Error("Edge TTS worker timed out"));
+    }, timeoutMs);
+    pendingEdgeRequests.set(id, { resolve, reject, timer });
+    proc.stdin.write(`${JSON.stringify({ id, ...payload })}\n`, (writeErr) => {
+      if (writeErr) {
+        clearTimeout(timer);
+        pendingEdgeRequests.delete(id);
+        reject(writeErr);
+      }
+    });
+  });
+}
+
+/** Pre-warm the persistent Python Edge TTS worker so the first user turn avoids cold Python startup lag. */
+export async function warmEdgeTtsWorker(): Promise<void> {
+  try {
+    await runEdgeWorkerRequest({ warmup: true }, 8_000);
+  } catch {
+    // Non-fatal; worker will respawn cleanly on demand
+  }
+}
+
+async function generateEdgeCli(text: string, voice: string): Promise<Buffer> {
   const directory = await mkdtemp(path.join(tmpdir(), "leadonto-tts-"));
   const output = path.join(directory, "speech.mp3");
   const python = process.env["EDGE_TTS_PYTHON"] || "python3";
   try {
     await execFileAsync(
       python,
-      ["-m", "edge_tts", `--voice=${voice}`, `--pitch=${pitch}`, `--rate=${rate}`, "--text", text, `--write-media=${output}`],
+      ["-m", "edge_tts", `--voice=${voice}`, "--text", text, `--write-media=${output}`],
       { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 },
     );
     const audio = await readFile(output);
     if (audio.length < 100) throw new Error("Edge TTS returned empty audio");
-    return { audio, voice: `${voice}(${character || gender},pitch=${pitch},rate=${rate})` };
+    return audio;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+function resolveEdgeVoice(
+  text: string,
+  language: string,
+  gender: "male" | "female",
+  character: string,
+): { voice: string; voiceLabel: string } {
+  const scriptLang = detectScriptLanguage(text);
+  const persona = EDGE_PERSONA_CONFIG[character];
+  const langVoices = EDGE_VOICES[scriptLang ?? language] ?? EDGE_VOICES["English"]!;
+
+  let voice: string;
+  if (scriptLang) {
+    voice = scriptLang === "Hindi"
+      ? EDGE_VOICES[language === "Marathi" ? "Marathi" : "Hindi"]![gender]
+      : langVoices[gender];
+  } else {
+    // All English turns use each coach's unique Indian Neural voice.
+    voice = persona ? persona.enVoice : (gender === "male" ? "en-IN-PrabhatNeural" : "en-IN-NeerjaExpressiveNeural");
+  }
+  return { voice, voiceLabel: `${voice}(${character || gender})` };
+}
+
+async function generateEdge(
+  text: string,
+  language: string,
+  gender: "male" | "female",
+  character: string,
+): Promise<{ audio: Buffer; voice: string }> {
+  const { voice, voiceLabel } = resolveEdgeVoice(text, language, gender, character);
+  let audio: Buffer;
+  try {
+    audio = await runEdgeWorkerRequest({ text, voice }, 9_500);
+    if (audio.length < 100) throw new Error("Edge TTS worker returned insufficient audio");
+  } catch {
+    audio = await generateEdgeCli(text, voice);
+  }
+  return { audio, voice: voiceLabel };
 }
 
 function sendAudio(res: any, audio: Buffer, contentType: string, provider: string, voiceLabel: string, extraHeaders?: Record<string, string>) {
@@ -590,11 +738,14 @@ router.post("/tts", async (req, res) => {
     if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
   }
   const lockedSession = sessionKey ? tutorSessions.get(sessionKey) : undefined;
-  const preferEdge = !lockedTutorVoice && req.query.provider === "edge";
+  const preferEdge = req.query.provider !== "gemini";
   const wantStream = req.query.stream === "1" && !preferEdge;
+  const resolvedEdge = preferEdge ? resolveEdgeVoice(cleaned, language, voiceGender, character) : null;
   const modelScope = lockedSession?.model ?? preferredGlobalRoute?.model ?? "default";
   const modeScope = lockedSession?.mode ?? preferredGlobalRoute?.mode ?? "default";
-  const cacheKey = `${preferEdge ? "edge" : `gemini:${modelScope}:${modeScope}`}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+  const cacheKey = preferEdge
+    ? `edge:${resolvedEdge!.voiceLabel}:${cleaned}`
+    : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel, {
@@ -608,7 +759,7 @@ router.post("/tts", async (req, res) => {
 
   const saveCache = (audio: Buffer, contentType: string, provider: string, voiceLabel: string, keyOverride?: string) => {
     const key = keyOverride ?? cacheKey;
-    if (AUDIO_CACHE.size > 600) {
+    if (AUDIO_CACHE.size > 800) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
       if (oldestKey) AUDIO_CACHE.delete(oldestKey);
     }
@@ -616,9 +767,21 @@ router.post("/tts", async (req, res) => {
   };
 
   const tryEdge = async () => {
-    const generated = await generateEdge(cleaned, language, voiceGender, character);
-    saveCache(generated.audio, "audio/mpeg", "edge", generated.voice);
-    sendAudio(res, generated.audio, "audio/mpeg", "edge", generated.voice, {
+    let pending = IN_FLIGHT_TTS.get(cacheKey);
+    if (!pending) {
+      pending = generateEdge(cleaned, language, voiceGender, character)
+        .then((generated) => {
+          const item = { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice };
+          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel);
+          return item;
+        })
+        .finally(() => {
+          IN_FLIGHT_TTS.delete(cacheKey);
+        });
+      IN_FLIGHT_TTS.set(cacheKey, pending);
+    }
+    const result = await pending;
+    sendAudio(res, result.audio, result.contentType, result.provider, result.voiceLabel, {
       "X-TTS-Cache": "MISS",
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
     });
@@ -721,12 +884,9 @@ router.post("/tts", async (req, res) => {
     } catch (e) {
       failures.push(e instanceof Error ? e.message : String(e));
     }
-    // 1. PRIMARY: LATEST GEMINI TTS (session-locked model & transport mode)
+    // Fallback to Gemini TTS then Edge
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    // Switching to Edge would change a named tutor's voice; keep the text reply instead.
-    if (!lockedTutorVoice) {
-      try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    }
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   }
 
   res.status(503).json({ error: "All TTS providers failed", details: ["Speech temporarily unavailable; no alternative tutor voice was used."] });

@@ -464,6 +464,28 @@ function looksLikeGenericNativeAcknowledgement(text: string): boolean {
     );
 }
 
+function isUnclearLearnerInput(text: string): boolean {
+  const cleaned = text.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  if (!cleaned) return true;
+  if (/^(?:u+h+|u+m+|h+m+|e+r+|a+h+|h+u+h+|o+h+|inaudible|noise|pardon|sorry|what|huh)(?:\s+(?:u+h+|u+m+|h+m+|e+r+|a+h+|pardon|sorry|what|huh))*$/iu.test(cleaned)) {
+    return true;
+  }
+  const words = cleaned.split(" ").filter(Boolean);
+  if (words.length >= 2 && words.every((w) => w.length <= 2 && !/^(?:hi|no|ok|go|do|so|me|my|we|am|is|it|in|on|at|to|of|he|up)$/i.test(w))) {
+    return true;
+  }
+  if (words.length === 1 && !/^(?:hi|hey|yes|no|ok|okay|bye|fine|good|great|sure|yeah|yep|nope|thanks|thank|mohan|\d+)$/i.test(words[0]!) && words[0]!.length <= 2) {
+    return true;
+  }
+  return false;
+}
+
+function wasPreviousTurnClarification(history: { role: "user" | "ai"; text: string }[]): boolean {
+  const lastAi = [...history].reverse().find((m) => m.role === "ai")?.text ?? "";
+  if (!lastAi) return false;
+  return /\b(?:didn'?t|couldn'?t|did not|could not)\s+(?:quite\s+)?(?:catch|hear|understand)\b|\b(?:say|repeat)\s+(?:that|it)\s+(?:again|once more)\b|\b(?:unclear|clarify|come again|pardon|mean by)\b|एक बार फिर|दोबारा बता|समझ नहीं|फिर से (?:बता|कह)/i.test(lastAi);
+}
+
 const INDIC_SCRIPT_CHARACTER = /[\u0900-\u0D7F\u0600-\u06FF]/u;
 
 const NATIVE_SCRIPT_RANGES: Record<string, RegExp> = {
@@ -948,7 +970,14 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   // Keep the legacy label for the hook's start-message contract; the server
   // intentionally ignores it for the live multilingual path.
   const recognitionLang = "English";
-  const speech = useSpeechRecognition(recognitionLang, { realtime: true, silenceMs: 350, helperLanguage: uiLang });
+  const unclearTurnCountRef = useRef(0);
+  const handleUnclearSpeechRef = useRef<(() => void) | null>(null);
+  const speech = useSpeechRecognition(recognitionLang, {
+    realtime: true,
+    silenceMs: 350,
+    helperLanguage: uiLang,
+    onUnclearSpeech: () => handleUnclearSpeechRef.current?.(),
+  });
   /**
    * speechRef — always-current speech handle so handleConvPhrase doesn't need
    * `speech` in its deps (speech changes every render because it's an object
@@ -1629,6 +1658,23 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const responseHelperLanguage = nativeInputLanguage ?? uiLang;
         const isEnglishNative = responseHelperLanguage === "English";
         const nativeInputDetected = Boolean(nativeInputLanguage);
+        const inputLooksUnclear = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && isUnclearLearnerInput(userMsg);
+        const prevWasClarification = wasPreviousTurnClarification(convHistoryRef.current);
+        let unclearInstruction = "";
+        if (!isSilenceProbe && !translationRequested && !isDirectLanguageRequest) {
+          if (inputLooksUnclear && (unclearTurnCountRef.current >= 1 || prevWasClarification)) {
+            unclearTurnCountRef.current = 0;
+            unclearInstruction = `\n[CLARITY RULE — STILL UNCLEAR ON 2ND ATTEMPT, MOVE ON NOW: The learner's reply is still not clear after a clarification attempt. Do NOT ask them to repeat or clarify again. Warmly say "No problem at all — let's move on!"${isEnglishNative ? "" : ` (or naturally in ${responseHelperLanguage})`} and ask one fresh, easy question.]\n`;
+          } else if (inputLooksUnclear) {
+            unclearTurnCountRef.current = 1;
+            unclearInstruction = `\n[CLARITY RULE — 1ST UNCLEAR ATTEMPT: The learner's message seems unclear or incomplete ("${userMsg}"). Politely ask ONCE in one short sentence to repeat or clarify what they meant. Do not guess their intended words.]\n`;
+          } else if (prevWasClarification && unclearTurnCountRef.current >= 1) {
+            unclearTurnCountRef.current = 0;
+            unclearInstruction = `\n[CLARITY RULE — 2ND ATTEMPT FOLLOW-UP: You already asked to clarify on your previous turn. If their message still is not clear, do NOT ask to clarify again — warmly say no problem and move on immediately to a fresh topic or question. Only reply normally if their meaning is now clear.]\n`;
+          } else {
+            unclearTurnCountRef.current = 0;
+          }
+        }
         const languageGuidance = isEnglishNative
            ? `The learner's selected Helper Language is English. Respond strictly in clear, simple, natural English using Latin letters only. NEVER switch to Hindi, Telugu, Tamil, or any other Indian language or non-Latin script. Start with the substance of your reply rather than a repeated acknowledgement or filler. Use ordinary everyday language and natural contractions. Never force slang, motivational phrases, or artificial enthusiasm.`
            : nativeInputDetected
@@ -1700,7 +1746,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           let firstSentenceDonePlaying = false;
 
           response = await stream(
-           `${recentHistory}${translationInstruction}${silenceInstruction}${
+           `${recentHistory}${translationInstruction}${silenceInstruction}${unclearInstruction}${
              levelCheckQuestionIdx
                ? `\n[LEVEL CHECK STEP ${levelCheckQuestionIdx}/3]: ${
                    levelCheckQuestionIdx < 3
@@ -1717,7 +1763,7 @@ Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
-- Preserve the meaning of the learner’s words. Correct at most one point per turn. If the transcript is unclear, clarify what they meant. Do not infer pronunciation from text.
+- Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
 ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n")}
 - Adapt to the student's level (${level}):
@@ -1738,7 +1784,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               || turnGeneration !== liveTurnGenerationRef.current
               || (liveChatRef.current && livePausedRef.current)
             ) return;
-            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{8,}?[.!?।！？])(?:\s|$)/);
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{45,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
             if (!rawFirst) return;
@@ -2003,13 +2049,22 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             }
             if (tail.length >= 2) {
               earlyState.markTailPlanned();
+              const tailNativeLanguage = replyUsesNativeLanguage ? replyNativeLanguage : undefined;
+              const tailForceNative = nativeInputDetected || translationRequested || isDirectLanguageRequest;
+              prefetchTtsAudio(tail, "English", {
+                voiceGender: tutor.voiceGender,
+                voiceStyle: tutor.voiceStyle,
+                rate: ENGLISH_GURU_SPEECH_RATE,
+                nativeLanguage: tailNativeLanguage,
+                forceNativeLanguage: tailForceNative,
+              });
               speakRef.current(tail, "English", releaseTurn, {
                 queueSpeech: true,
                 voiceGender: tutor.voiceGender,
                 voiceStyle: tutor.voiceStyle,
                 rate: ENGLISH_GURU_SPEECH_RATE,
-                nativeLanguage: replyUsesNativeLanguage ? replyNativeLanguage : undefined,
-                forceNativeLanguage: nativeInputDetected || translationRequested || isDirectLanguageRequest,
+                nativeLanguage: tailNativeLanguage,
+                forceNativeLanguage: tailForceNative,
               });
             } else if (earlyState.firstSentenceDonePlaying()) {
               releaseTurn();
@@ -2056,6 +2111,62 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }, [stream, resetAI, track, isStreaming, profile.name, tutor.teachingStyle, uiLang, level, teacherShort, practiceStyle, levelCheckQuestionIdx]);
 
   useEffect(() => { handleConvPhraseRef.current = handleConvPhrase; }, [handleConvPhrase]);
+
+  useEffect(() => {
+    handleUnclearSpeechRef.current = () => {
+      if (aiBusyRef.current || (!liveChatRef.current && ttsSpeakingRef.current) || livePausedRef.current) return;
+      if (liveChatRef.current) {
+        speechRef.current.pause();
+      } else {
+        speechRef.current.stop();
+      }
+      aiBusyRef.current = true;
+      const gen = liveTurnGenerationRef.current;
+      let reply: string;
+      if (unclearTurnCountRef.current === 0) {
+        unclearTurnCountRef.current = 1;
+        reply = "Sorry, I didn't catch that clearly. Could you say it once more?";
+      } else {
+        unclearTurnCountRef.current = 0;
+        const moveOnPrompts = [
+          "No problem at all — let's move on. What did you enjoy doing today?",
+          "No worries, let's try another question. What is your favourite hobby?",
+          "That's completely fine — let's move on. Tell me a little about your daily routine.",
+        ];
+        const askedSet = new Set(askedQuestionsRef.current.map((q) => q.toLowerCase()));
+        reply = moveOnPrompts.find((p) => !askedSet.has(p.toLowerCase())) ?? moveOnPrompts[0]!;
+        askedQuestionsRef.current.push(reply);
+      }
+
+      setConvHistory((h) => [...h, { role: "ai", text: reply }]);
+      lastAiSpeechRef.current = reply;
+      setConvFlowState("ai-speaking");
+
+      let done = false;
+      const release = () => {
+        if (done || gen !== liveTurnGenerationRef.current || (liveChatRef.current && livePausedRef.current)) return;
+        done = true;
+        if (speakSafetyTimerRef.current) { clearTimeout(speakSafetyTimerRef.current); speakSafetyTimerRef.current = null; }
+        aiBusyRef.current = false;
+        lastAiSpeechEndRef.current = Date.now();
+        if (liveChatRef.current) {
+          speechRef.current.suppressUntil(Date.now() + 450);
+          speechRef.current.blockFor(0);
+          speechRef.current.startContinuous((p) => handleConvPhraseRef.current?.(p));
+          setConvFlowState("user-speaking");
+        } else {
+          setConvFlowState("idle");
+        }
+      };
+
+      speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 20_000);
+      void speakRef.current(reply, "English", release, {
+        voiceGender: tutor.voiceGender,
+        voiceStyle: tutor.voiceStyle,
+        rate: ENGLISH_GURU_SPEECH_RATE,
+      });
+    };
+  }, [synth, tutor.voiceGender, tutor.voiceStyle]);
 
   // Continuity watchdog: browsers occasionally kill the SpeechRecognition loop
   // (transient errors, tab backgrounding, OS mic hiccups), which would make the
@@ -2307,6 +2418,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }, [liveChat, user, toast]);
 
   const handleConvSend = useCallback(async (override?: string) => {
+    unlockAudio();
     const userMsg = (override ?? convInput).trim();
     if (!userMsg) return;
     if (handleConvPhrase(userMsg, true) && !override) setConvInput("");
@@ -2395,6 +2507,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
 
   const handlePickScenario = useCallback((scenario: Scenario) => {
     unlockAudio();
+    unclearTurnCountRef.current = 0;
     scenarioRef.current = scenario;
     setActiveScenarioId(scenario.id);
     setLevelCheckQuestionIdx(null);
@@ -3012,8 +3125,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             meaningHideLabel={copy.meaningBtnHide}
                             meaningLoadingLabel={copy.meaningLoading}
                             onToggleNative={() => void handleToggleMessageTranslation(latestIdx, cleanLatestText)}
-                            onPlay={() => speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                            onSlow={() => speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                            onPlay={() => { unlockAudio(); speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 }); }}
+                            onSlow={() => { unlockAudio(); speakRef.current(cleanLatestText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 }); }}
                             onWordClick={openWordCard}
                             learnedWords={gam.wordsLearned}
                           />
@@ -3107,8 +3220,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               meaningHideLabel={copy.meaningBtnHide}
                               meaningLoadingLabel={copy.meaningLoading}
                               onToggleNative={() => void handleToggleMessageTranslation(idx, cleanText)}
-                              onPlay={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 })}
-                              onSlow={() => speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 })}
+                              onPlay={() => { unlockAudio(); speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 1 }); }}
+                              onSlow={() => { unlockAudio(); speakRef.current(cleanText, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.75 }); }}
                               onWordClick={openWordCard}
                               learnedWords={gam.wordsLearned}
                             />
@@ -3160,6 +3273,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         lastSubstantiveTutorQuestionRef.current = "";
                         lastLanguageTaskRef.current = null;
                         explicitQuestionReferentRef.current = null;
+                        unclearTurnCountRef.current = 0;
                         void endLiveBlock(liveIdRef.current ?? undefined);
                         liveIdRef.current = null;
                         setLiveChat(false);
@@ -3450,7 +3564,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         <WordPowerPopup
           entry={wordPopup}
           learned={gam.wordsLearned.includes(wordPopup.word)}
-          onHear={(text) => speakRef.current(text, "English")}
+          onHear={(text) => { unlockAudio(); speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.95 }); }}
           onPractice={(entry) => {
             setWordPopup(null);
             setConvInput(`I want to use "${entry.word}" in a sentence.`);

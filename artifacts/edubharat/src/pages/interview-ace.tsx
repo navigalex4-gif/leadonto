@@ -977,7 +977,13 @@ function InterviewAceContent() {
   const { save } = useHistory();
   const { text: streamText, isStreaming, stream, reset: resetStream } = useGeminiStream();
   const synth = useGoogleTTS();
-  const speech = useSpeechRecognition("English", { realtime: true, silenceMs: 420, helperLanguage: "English" });
+  const handleUnclearSpeechRef = useRef<(() => void) | null>(null);
+  const speech = useSpeechRecognition("English", {
+    realtime: true,
+    silenceMs: 420,
+    helperLanguage: "English",
+    onUnclearSpeech: () => handleUnclearSpeechRef.current?.(),
+  });
   // Tracks whether the coach is currently speaking (TTS active). The auto-listen
   // effect checks this so it never restarts the mic while the coach is mid-speech,
   // fixing the "stops after 1 question" bug caused by the effect firing eagerly
@@ -1887,17 +1893,18 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const wordCount = recordedAnswer.split(/\s+/).filter(Boolean).length;
     const lowerAnswer = recordedAnswer.toLowerCase();
     const saysDontKnow = /\b(i (?:really |just )?(?:don'?t|do not) know|not sure|no idea|can'?t (?:recall|remember|answer)|don'?t (?:recall|remember)|i'?m not sure|no clue|not aware|please skip|skip this|next question|let'?s move on|move to the next)\b/.test(lowerAnswer);
+    const strippedNoise = recordedAnswer.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    const looksLikeFillerOnly = /^(?:u+h+|u+m+|h+m+|e+r+|a+h+|h+u+h+|o+h+|inaudible|noise|pardon|sorry|what)(?:\s+(?:u+h+|u+m+|h+m+|e+r+|a+h+|sorry|what))*$/i.test(strippedNoise);
+    const isUnclearAnswer = !saysDontKnow && (looksLikeFillerOnly || wordCount < 6);
     const isWeakAnswer = saysDontKnow || wordCount < 8;
 
     // DIVERSIFIED rotation: each question targets a DIFFERENT competency area so
-    // the interview never becomes a chain of near-identical questions. We advance
-    // one beat per answered question. 2-attempt rule: a weak answer re-probes the
-    // SAME area ONCE (a gentle rephrase/hint); if it is still weak we move on to a
-    // fresh area instead of dwelling. Refs are committed only after a valid
-    // question is produced (below), so an aborted/errored turn never skips.
-    const willRetry = false;
+    // the interview never becomes a chain of near-identical questions.
+    // 2-attempt clarity rule: an unclear/garbled answer clarifies ONCE on the SAME
+    // competency; if still unclear on attempt 2 (or candidate skips), move cleanly on.
+    const willRetry = isUnclearAnswer && retryRef.current === 0;
     const nextRetry = willRetry ? retryRef.current + 1 : 0;
-    const targetBeatIdx = beatIdxRef.current + 1;
+    const targetBeatIdx = willRetry ? beatIdxRef.current : beatIdxRef.current + 1;
     const area = areaForBeat(targetBeatIdx, {
       durationMin: duration,
       experience,
@@ -1922,9 +1929,9 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
 
     let directive: string;
     if (willRetry) {
-      directive = `${firstName} struggled with that question${saysDontKnow ? " (they said they don't know)" : ` (only ${wordCount} words)`}. Give them ONE more chance on the SAME area, but use a genuinely different question and simpler wording. Do not repeat the earlier wording. Keep it warm and encouraging — this is still about "${area.label}".`;
+      directive = `${firstName}'s reply sounded unclear or incomplete${looksLikeFillerOnly ? "" : ` (${wordCount} words)`}. Politely ask them ONCE in one warm, short sentence to repeat or clarify what they meant, keeping the focus on "${area.label}".`;
     } else if (isWeakAnswer) {
-      directive = `${firstName} could not answer that clearly — do NOT dwell on it or ask it again. Acknowledge briefly and kindly (something like "No problem, let's move on."), then ask a fresh question on a NEW area. New area — ${area.label}. Focus on: ${areaFocus}.`;
+      directive = `${firstName} could not answer clearly or asked to move on — do NOT ask them to repeat again. Acknowledge warmly ("No problem, let's move on."), then ask a fresh question on a NEW area: ${area.label}. Focus on: ${areaFocus}.`;
     } else if (area.kind === "warmup") {
       directive = `Keep the conversation warm and focused on the role. Briefly react to one real detail in ${firstName}'s answer, then ask one fresh question about: ${areaFocus}. Make the bridge sound natural, not like a section change.`;
     } else {
@@ -1971,6 +1978,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
             targetCompetency: area.key,
             variationSeed: questionVariationRef.current,
             isOpening: false,
+            unclearRetryCount: retryRef.current,
           },
           () => {},
           1_200,
@@ -1988,23 +1996,27 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
 
     if (!response.trim()) {
       resetStream();
-      const v2Entry = selectQuestionFromBankV2(
-        {
-          role: questionRole,
-          roleLabel: interviewRoleLabel,
-          level: experience,
-          domain: questionRole,
-          companyType,
-          difficulty,
-          round,
-          language: helperLanguage,
-          competency: area.key,
-        },
-        askedQuestions,
-        `${questionVariationRef.current}:${askedQuestions.length}`,
-      );
-      const prepared = preparedQuestions.current[area.key];
-      response = `Next: ${prepared && !isRepeatedInterviewQuestion(prepared, askedQuestions) ? prepared : v2Entry.question}`;
+      if (willRetry) {
+        response = `Next: Sorry ${firstName === "there" ? "" : firstName}, I didn't catch that clearly — could you repeat your answer briefly?`.replace(/\s+,/, ",");
+      } else {
+        const v2Entry = selectQuestionFromBankV2(
+          {
+            role: questionRole,
+            roleLabel: interviewRoleLabel,
+            level: experience,
+            domain: questionRole,
+            companyType,
+            difficulty,
+            round,
+            language: helperLanguage,
+            competency: area.key,
+          },
+          askedQuestions,
+          `${questionVariationRef.current}:${askedQuestions.length}`,
+        );
+        const prepared = preparedQuestions.current[area.key];
+        response = `Next: ${prepared && !isRepeatedInterviewQuestion(prepared, askedQuestions) ? prepared : v2Entry.question}`;
+      }
     }
 
     if (
@@ -2102,8 +2114,51 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
    * the auto-listen effect re-run every second and its cleanup clears the 800ms
    * auto-submit timer before it can fire — the user's answer is never submitted.
    */
-  const submitCurrentAnswerRef = useRef<typeof submitCurrentAnswer>(submitCurrentAnswer);
+    const submitCurrentAnswerRef = useRef<typeof submitCurrentAnswer>(submitCurrentAnswer);
   useEffect(() => { submitCurrentAnswerRef.current = submitCurrentAnswer; }, [submitCurrentAnswer]);
+
+  useEffect(() => {
+    handleUnclearSpeechRef.current = () => {
+      if (endingRef.current || turnInFlightRef.current || phaseRef.current !== "interview") return;
+      speech.pause();
+      setIsRecording(false);
+      clearAutoSubmitTimer();
+      setAnswer("");
+      answerRef.current = "";
+      if (retryRef.current === 0) {
+        retryRef.current = 1;
+        setCoachSpeaking(true);
+        speakCoach("Sorry, I couldn't hear that clearly — could you repeat your answer?", {
+          voiceGender: coach.gender,
+          voiceStyle: coach.voiceStyle,
+        });
+        return;
+      }
+      retryRef.current = 0;
+      const asked = questionsRef.current.map((q) => q.question);
+      const nextBeat = beatIdxRef.current + 1;
+      const nextArea = areaForBeat(nextBeat, {
+        durationMin: duration,
+        experience,
+        type: typeMeta.value,
+        roleLabel: interviewRoleLabel,
+      });
+      const nextQ = nextUnusedInterviewQuestion(
+        asked,
+        nextArea.key,
+        interviewRoleLabel,
+        questionRole,
+        experience,
+        questionVariationRef.current,
+      );
+      const movePrompt = `No problem at all — let's move on. ${nextQ}`;
+      beatIdxRef.current = nextBeat;
+      setQuestions((prev) => [...prev, { question: nextQ }]);
+      setCurrentIdx((prev) => prev + 1);
+      setCoachSpeaking(true);
+      speakCoach(movePrompt, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle });
+    };
+  }, [clearAutoSubmitTimer, coach.gender, coach.voiceStyle, duration, experience, interviewRoleLabel, questionRole, speakCoach, speech, typeMeta.value]);
 
   const submitAnswer = useCallback(() => {
     const spoken = answerRef.current.trim() || answer.trim() || speech.interimTranscript.trim();

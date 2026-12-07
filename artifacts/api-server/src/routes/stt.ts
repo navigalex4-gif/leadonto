@@ -182,30 +182,43 @@ async function transcribeWithGemini(
   ].join(" ");
 
   const runWithClient = async (ai: GoogleGenAI) => {
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [{
-        role: "user",
-        parts: [
-          { text: prompt },
-          {
-            inlineData: {
-              mimeType: audioMimeType,
-              data: buffer.toString("base64"),
-            },
+    const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"];
+    let lastErr: unknown;
+    for (const model of models) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{
+            role: "user",
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: audioMimeType,
+                  data: buffer.toString("base64"),
+                },
+              },
+            ],
+          }],
+          config: {
+            maxOutputTokens: 1024,
+            temperature: 0,
           },
-        ],
-      }],
-      config: {
-        maxOutputTokens: 1024,
-        temperature: 0,
-      },
-    });
-    return (response.text ?? "")
-      .trim()
-      .replace(/^```(?:text)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
+        });
+        return (response.text ?? "")
+          .trim()
+          .replace(/^```(?:text)?\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+      } catch (err) {
+        lastErr = err;
+        const status = (err as { status?: number })?.status;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (status === 404 || /NOT_FOUND|no longer available/i.test(msg)) continue;
+        throw err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Gemini transcription unavailable"));
   };
 
   try {

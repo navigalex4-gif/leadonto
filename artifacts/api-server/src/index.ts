@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { backfillSignupGrants } from "./lib/credits";
 import { createServer } from "node:http";
 import { attachDeepgramLive } from "./lib/deepgram-live";
+import { warmEdgeTtsWorker } from "./routes/tts";
 
 const rawPort = process.env["PORT"];
 
@@ -31,4 +32,5 @@ server.listen(port, () => {
 
   // Background init — must never crash or delay the server.
   void backfillSignupGrants();
+  void warmEdgeTtsWorker();
 });

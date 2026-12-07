@@ -36,6 +36,7 @@ type SpeechRecognitionOptions = {
   silenceMs?: number;
   realtime?: boolean;
   helperLanguage?: string;
+  onUnclearSpeech?: () => void;
 };
 
 function getMimeType(): string {
@@ -115,6 +116,8 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
 
   const shouldContinueRef = useRef(false);
   const onPhraseRef = useRef<((text: string) => void) | null>(null);
+  const onUnclearSpeechRef = useRef(options?.onUnclearSpeech);
+  useEffect(() => { onUnclearSpeechRef.current = options?.onUnclearSpeech; }, [options?.onUnclearSpeech]);
   const blockedUntilRef = useRef(0);
   const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const warmupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -310,6 +313,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     transcribingRef.current = true;
     setStatus("processing");
     setInterimTranscript("");
+    let notifyUnclear = false;
     try {
       const form = new FormData();
       form.append("audio", blob, `utterance.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
@@ -337,24 +341,24 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       }
     } catch (err) {
       if (generation === generationRef.current && shouldContinueRef.current) {
-        // Keep the silent MediaRecorder/server path after a provider hiccup.
-        // Native Web Speech fallback is intentionally disabled because Android
-        // Chrome emits an external start/stop earcon and can suspend competing
-        // recognition sessions.
-        serverSttFailureCountRef.current += 1;
-        if (serverSttFailureCountRef.current >= 2) {
-          // Do not fall back to Web Speech Recognition here. Android Chrome
-          // plays a system start/stop earcon for it, and competing recognition
-          // sessions can make the three voice products appear frozen. The
-          // silent MediaRecorder remains active and will retry the next turn.
-          setError("We couldn't hear a clear answer. Please try again or type your answer.");
+        if (onUnclearSpeechRef.current && blob.size >= 4000 && !(err instanceof DOMException && err.name === "AbortError")) {
           serverSttFailureCountRef.current = 0;
+          notifyUnclear = true;
+        } else {
+          // Keep the silent MediaRecorder/server path after a provider hiccup.
+          serverSttFailureCountRef.current += 1;
+          if (serverSttFailureCountRef.current >= 2) {
+            setError("We couldn't hear a clear answer. Please try again or type your answer.");
+            serverSttFailureCountRef.current = 0;
+          }
         }
       }
     } finally {
       transcribingRef.current = false;
       liveFinalizingRef.current = false;
-      if (generation === generationRef.current && shouldContinueRef.current) {
+      if (notifyUnclear && generation === generationRef.current && shouldContinueRef.current) {
+        onUnclearSpeechRef.current?.();
+      } else if (generation === generationRef.current && shouldContinueRef.current && Date.now() >= blockedUntilRef.current) {
         setStatus("listening");
         retryCaptureRef.current?.();
       }

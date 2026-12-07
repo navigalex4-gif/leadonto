@@ -322,8 +322,9 @@ async function computeEnvelope(blob: Blob): Promise<Envelope | null> {
 function splitSentenceChunks(text: string): string[] {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return [];
-  // Split at sentence endings (. ! ? ।) so the first sentence starts playing in ~0.7s
-  // while remaining sentences prefetch in parallel.
+  // Keep short replies (<= 180 chars) as a single natural utterance so the tutor
+  // speaks both greeting sentences smoothly with zero inter-sentence pause.
+  if (clean.length <= 180) return [clean];
   const rawParts = clean
     .split(/(?<=[.!?।])\s+(?=\S)/)
     .map((p) => p.trim())
@@ -455,12 +456,49 @@ const BROWSER_LANGUAGE_CODES: Record<string, string> = {
   Urdu: "ur-IN",
 };
 
+const TUTOR_EDGE_VOICES: Record<string, string> = {
+  priya: "en-IN-NeerjaExpressiveNeural",
+  priya_coach: "en-IN-NeerjaNeural",
+  maya: "hi-IN-SwaraNeural",
+  neha: "bn-IN-TanishaaNeural",
+  ananya: "mr-IN-AarohiNeural",
+  meera_coach: "ta-IN-PallaviNeural",
+  rohit: "en-IN-PrabhatNeural",
+  raj: "hi-IN-MadhurNeural",
+  arjun: "te-IN-MohanNeural",
+  rahul: "kn-IN-GaganNeural",
+  vikram: "mr-IN-ManoharNeural",
+  kabir: "ml-IN-MidhunNeural",
+  sanjay: "gu-IN-NiranjanNeural",
+  aryan: "ta-IN-ValluvarNeural",
+};
+const TUTOR_RATE_OFFSETS: Record<string, number> = {
+  priya: 1.0, priya_coach: 1.0, maya: 0.98, neha: 1.0, ananya: 1.03, meera_coach: 1.01,
+  rohit: 1.01, raj: 0.98, arjun: 1.0, rahul: 0.99, vikram: 1.02, kabir: 0.99, sanjay: 1.0, aryan: 1.01,
+};
 const TUTOR_GEMINI_VOICES: Record<string, string> = {
   priya: "Kore", rohit: "Puck", maya: "Aoede", arjun: "Charon", neha: "Leda", rahul: "Orus",
   ananya: "Zephyr", priya_coach: "Callirrhoe", meera_coach: "Despina", raj: "Fenrir",
   vikram: "Enceladus", kabir: "Iapetus", sanjay: "Umbriel", aryan: "Algieba",
 };
-const LOCKED_TUTOR_VOICES = new Set(Object.keys(TUTOR_GEMINI_VOICES));
+const LOCKED_TUTOR_VOICES = new Set(Object.keys(TUTOR_EDGE_VOICES));
+
+function isAllowedLockedVoice(
+  tutorKey: string,
+  provider: string | null,
+  selectedVoice: string | null,
+): boolean {
+  if (!LOCKED_TUTOR_VOICES.has(tutorKey) || !selectedVoice) return true;
+  if (provider === "edge") {
+    const expectedEdge = TUTOR_EDGE_VOICES[tutorKey];
+    return Boolean(expectedEdge && selectedVoice.startsWith(`${expectedEdge}(`))
+      || /^[a-z]{2}-IN-[A-Za-z]+Neural\(/.test(selectedVoice);
+  }
+  if (provider === "gemini") {
+    return selectedVoice.endsWith(`:${TUTOR_GEMINI_VOICES[tutorKey]}(${tutorKey})`);
+  }
+  return false;
+}
 
 function chooseBrowserVoice(language: string, gender: "male" | "female"): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
@@ -578,7 +616,7 @@ function runNextQueuedSpeech(): void {
  * superseded this utterance. A chunk that fails to fetch/synthesise is
  * skipped (not fatal) so one bad sentence doesn't silence the whole reply.
  */
-const _prefetchedChunks = new Map<string, Promise<Blob | null>>();
+// Track chunk blobs uniformly via _audioBlobCache and _audioBlobInFlight.
 
 function fetchChunkBlob(
   chunk: SpeechChunk,
@@ -604,24 +642,22 @@ function fetchChunkBlob(
   });
 }
 
-/**
- * Warm both the server RAM cache and the local client Blob cache for an upcoming
- * greeting or static phrase so playback begins instantaneously when triggered.
- */
-export function prefetchTtsAudio(
-  text: string,
-  language = "English",
-  options: GoogleSpeakOptions = {},
-): void {
-  if (typeof window === "undefined" || !text.trim()) return;
+function prefetchChunkToCache(
+  chunk: SpeechChunk,
+  gender: "male" | "female",
+  options: GoogleSpeakOptions,
+): Promise<Blob | null> {
   const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
-  const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
-  const gender: "male" | "female" =
-    MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
-  const cacheKey = getBlobCacheKey(text, language, gender, styleKey || undefined);
-  if (_audioBlobCache.has(cacheKey) || _audioBlobInFlight.has(cacheKey)) return;
+  const cacheKey = getBlobCacheKey(chunk.text, chunk.language, gender, styleKey || undefined);
+  const existing = _audioBlobCache.get(cacheKey);
+  if (existing) return Promise.resolve(existing);
+  const inFlight = _audioBlobInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
 
-  const p = fetchChunkBlob({ text: text.trim(), language }, gender, { ...options, voiceStyle: styleKey || undefined })
+  const p = fetchChunkBlob({ text: chunk.text.trim(), language: chunk.language }, gender, {
+    ...options,
+    voiceStyle: styleKey || undefined,
+  })
     .then(async (res) => {
       if (!res.ok) return null;
       const blob = await res.blob();
@@ -638,6 +674,24 @@ export function prefetchTtsAudio(
       _audioBlobInFlight.delete(cacheKey);
     });
   _audioBlobInFlight.set(cacheKey, p);
+  return p;
+}
+
+/**
+ * Warm both the server RAM cache and the local client Blob cache for an upcoming
+ * greeting or static phrase so playback begins instantaneously when triggered.
+ */
+export function prefetchTtsAudio(
+  text: string,
+  language = "English",
+  options: GoogleSpeakOptions = {},
+): void {
+  if (typeof window === "undefined" || !text.trim()) return;
+  const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
+  const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
+  const gender: "male" | "female" =
+    MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
+  void prefetchChunkToCache({ text: text.trim(), language }, gender, options);
 }
 
 async function playPcmStreamResponse(
@@ -650,8 +704,11 @@ async function playPcmStreamResponse(
   onFailure: () => void,
 ): Promise<void> {
   const ctx = getPlayableAudioCtx();
+  if (ctx && ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
   const reader = res.body?.getReader();
-  if (!ctx || !reader) {
+  if (!ctx || ctx.state !== "running" || !reader) {
     onFailure();
     return;
   }
@@ -775,27 +832,11 @@ async function playPcmStreamResponse(
 function prefetchNextChunk(
   chunks: SpeechChunk[],
   nextIndex: number,
-  myGen: number,
   gender: "male" | "female",
   options: GoogleSpeakOptions,
 ) {
   if (nextIndex >= chunks.length) return;
-  const nextChunk = chunks[nextIndex]!;
-  const key = `${myGen}:${nextIndex}:${nextChunk.text}`;
-  if (_prefetchedChunks.has(key)) return;
-  const p = fetchChunkBlob(nextChunk, gender, options)
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const blob = await res.blob();
-      return blob.type.startsWith("audio/") && blob.size >= 512 ? blob : null;
-    })
-    .catch(() => null);
-  _prefetchedChunks.set(key, p);
-  // Keep prefetch cache bounded
-  if (_prefetchedChunks.size > 16) {
-    const oldest = _prefetchedChunks.keys().next().value;
-    if (oldest) _prefetchedChunks.delete(oldest);
-  }
+  void prefetchChunkToCache(chunks[nextIndex]!, gender, options);
 }
 
 function playChunkChain(
@@ -837,11 +878,8 @@ function playChunkChain(
   };
 
   // Start prefetching chunk+1 immediately so sentence transitions have ~0ms gap
-  prefetchNextChunk(chunks, index + 1, myGen, gender, options);
+  prefetchNextChunk(chunks, index + 1, gender, options);
 
-  const prefetchKey = `${myGen}:${index}:${chunkText}`;
-  const prefetched = _prefetchedChunks.get(prefetchKey);
-  if (prefetched) _prefetchedChunks.delete(prefetchKey);
   const blobCacheKey = getBlobCacheKey(chunkText, language, gender, options.voiceStyle);
 
   const loadAudioBlob = async (): Promise<Blob | "pcm-handled" | null> => {
@@ -852,11 +890,7 @@ function playChunkChain(
       const hit = await inFlight;
       if (hit) return hit;
     }
-    if (prefetched) {
-      const hit = await prefetched;
-      if (hit) return hit;
-    }
-    const canStreamPcm = Boolean(getPlayableAudioCtx());
+    const canStreamPcm = getPlayableAudioCtx()?.state === "running";
     const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
       const providerError = ctrl.signal.aborted
@@ -880,10 +914,8 @@ function playChunkChain(
     }
     const selectedVoice = res.headers.get("X-TTS-Voice") ?? res.headers.get("X-TTS-Model");
     const tutorKey = (options.voiceStyle ?? "").trim().toLowerCase();
-    if (LOCKED_TUTOR_VOICES.has(tutorKey) &&
-        (res.headers.get("X-TTS-Provider") !== "gemini" ||
-          !selectedVoice?.endsWith(`:${TUTOR_GEMINI_VOICES[tutorKey]}(${tutorKey})`))) {
-      console.error("[TTS] Rejected mismatched tutor voice");
+    if (!isAllowedLockedVoice(tutorKey, res.headers.get("X-TTS-Provider"), selectedVoice)) {
+      console.error("[TTS] Rejected mismatched tutor voice", { tutorKey, selectedVoice });
       useFallbackThenNext();
       return null;
     }
@@ -948,7 +980,10 @@ function playChunkChain(
       // an even slower cap, but should not make teachers/interviewers sound
       // rushed unless they explicitly opt into it.
       // Keep generated Gemini audio at a natural, brisk conversational speed.
-      const rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
+      const tutorStyleKey = (options.voiceStyle ?? "").trim().toLowerCase();
+      const baseRate = options.rate ?? 1.0;
+      const personaRate = baseRate >= 0.9 ? baseRate * (TUTOR_RATE_OFFSETS[tutorStyleKey] ?? 1.0) : baseRate;
+      const rate = Math.max(0.75, Math.min(personaRate, 1.15));
       audio.playbackRate = rate;
 
       // Decode alongside playback so visual preparation never delays the voice.
@@ -1110,6 +1145,7 @@ export function useGoogleTTS() {
         return;
       }
 
+      const wasActive = _queueActive || _speechQueue.length > 0;
       _speechQueue.push({
         chunks,
         gender,
@@ -1122,6 +1158,9 @@ export function useGoogleTTS() {
           onEnd?.();
         },
       });
+      if (wasActive && chunks[0]) {
+        void prefetchChunkToCache(chunks[0], gender, options);
+      }
       runNextQueuedSpeech();
     },
     [],

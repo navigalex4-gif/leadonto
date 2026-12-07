@@ -24,6 +24,7 @@ export type InterviewTurnRequest = {
   targetCompetency?: string;
   variationSeed?: string;
   isOpening?: boolean;
+  unclearRetryCount?: number;
 };
 
 export type InterviewTurnResult = {
@@ -139,14 +140,25 @@ function logGenerationFailure(provider: string, kind: string, model: string, err
 }
 
 type AnswerDiagnosis = {
-  mode: "opening" | "skip" | "probe_vague" | "probe_ownership" | "challenge_or_next" | "next_topic";
+  mode: "opening" | "clarify_once" | "skip" | "probe_vague" | "probe_ownership" | "challenge_or_next" | "next_topic";
   guidance: string;
 };
+
+function isUnclearInterviewAnswer(text: string): boolean {
+  const cleaned = text.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  if (!cleaned) return true;
+  if (/^(?:u+h+|u+m+|h+m+|e+r+|a+h+|h+u+h+|o+h+|inaudible|noise|pardon|what|sorry)(?:\s+(?:u+h+|u+m+|h+m+|e+r+|a+h+|sorry|what))*$/i.test(cleaned)) {
+    return true;
+  }
+  const words = cleaned.split(" ").filter(Boolean);
+  return words.length < 4 && words.every((w) => w.length <= 2 || !/[aeiouy]/i.test(w));
+}
 
 export function analyzeAnswerForAdaptation(
   lastAnswer: string | undefined,
   historyLen: number,
   isOpening?: boolean,
+  unclearRetryCount = 0,
 ): AnswerDiagnosis {
   if (isOpening || !lastAnswer?.trim()) {
     return {
@@ -164,10 +176,16 @@ export function analyzeAnswerForAdaptation(
       guidance: "Acknowledge kindly ('No problem at all — let's try a different angle.') and move cleanly to the next question without dwelling.",
     };
   }
-  if (words < 12) {
+  if (isUnclearInterviewAnswer(trimmed) || words < 8) {
+    if (unclearRetryCount === 0) {
+      return {
+        mode: "clarify_once",
+        guidance: "The candidate's answer was unclear or too brief. Warmly ask them ONCE in one short sentence to repeat or clarify what they meant, staying on the same topic without jumping ahead.",
+      };
+    }
     return {
       mode: "skip",
-      guidance: "The answer was brief or unclear. Acknowledge neutrally and move to a genuinely different question in the selected next competency. Do not rephrase or probe the previous question.",
+      guidance: "You already asked to clarify on the previous turn and the answer is still unclear. Warmly say 'No problem, let's move on' and immediately ask a fresh question in the next competency. Do not ask them to repeat again.",
     };
   }
   if (/\bwe\b/i.test(trimmed) && !/\bi\b/i.test(trimmed)) {
@@ -196,7 +214,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
   return [
     `You are ${coachName}, a ${coachRole} conducting a live spoken mock interview.`,
     `PERSONA & TONE: You are a curious, experienced human-style recruiter in a live conversation. Speak in short, everyday English with contractions. Never recite the question bank, give stock praise, narrate your process or use corporate jargon. Listen and respond to what the candidate actually said.`,
-    `INTERVIEW JUDGMENT: Privately assess relevance, specificity, evidence, gaps and contradictions. Decide whether to clarify, probe a detail, test understanding or move on. Reference only details actually stated. If an answer is unclear, incomplete, irrelevant or the candidate cannot answer, move immediately to a different question without retries. A relevant, substantive answer may receive at most one meaningful follow-up, then change topic; accept coursework, projects, volunteering, internships and everyday examples for freshers. Never assume employment experience. Answer genuine candidate questions briefly before continuing.`,
+    `INTERVIEW JUDGMENT: Privately assess relevance, specificity, evidence, gaps and contradictions. Decide whether to clarify, probe a detail, test understanding or move on. Reference only details actually stated. If an answer is unclear or unintelligible and you have not clarified it yet, ask ONCE politely to repeat or clarify; if the answer is still unclear after one clarification attempt (or the candidate says they don't know), warmly acknowledge and immediately move on to a different question. A relevant, substantive answer may receive at most one meaningful follow-up, then change topic; accept coursework, projects, volunteering, internships and everyday examples for freshers. Never assume employment experience. Answer genuine candidate questions briefly before continuing.`,
     `OPENING: On the first turn, introduce yourself by name and ask only for a brief self-introduction. For freshers/campus use simple everyday language. No company-type labels, enterprise jargon, job assumptions or multi-part questions. Do not address anyone as "there".`,
     `SELECTED INTERVIEW FILTERS (STAY STRICTLY ON THESE):`,
     `- Role: ${roleName} (${filters.role})`,
@@ -268,7 +286,12 @@ function findMatchingBankEntry(questionText: string): QuestionBankEntryV2 | unde
 }
 
 export function buildStaticFallbackTurn(req: InterviewTurnRequest): InterviewTurnResult {
-  const diagnosis = analyzeAnswerForAdaptation(req.lastAnswer, req.conversationHistory.length, req.isOpening);
+  const diagnosis = analyzeAnswerForAdaptation(
+    req.lastAnswer,
+    req.conversationHistory.length,
+    req.isOpening,
+    req.unclearRetryCount ?? 0,
+  );
   const seed = `${req.variationSeed || "fb"}:${req.askedQuestions.length}`;
 
   if (req.isOpening || req.askedQuestions.length === 0) {
@@ -545,7 +568,12 @@ export async function streamNextInterviewTurn(
   req: InterviewTurnRequest,
   onDelta: (chunk: string) => void,
 ): Promise<InterviewTurnResult> {
-  const diagnosis = analyzeAnswerForAdaptation(req.lastAnswer, req.conversationHistory.length, req.isOpening);
+  const diagnosis = analyzeAnswerForAdaptation(
+    req.lastAnswer,
+    req.conversationHistory.length,
+    req.isOpening,
+    req.unclearRetryCount ?? 0,
+  );
   const candidateEntry = selectQuestionFromBankV2(
     { ...req.filters, competency: req.targetCompetency || req.filters.competency },
     req.askedQuestions,
