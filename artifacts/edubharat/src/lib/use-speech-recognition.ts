@@ -26,11 +26,10 @@ const MAX_VAD_THRESHOLD = 0.05;
 const WARMUP_MS = 20;
 const PRE_ROLL_CHUNKS = 15;
 const RECORDER_TIMESLICE_MS = 120;
-// A preview makes a second STT request while the candidate is still speaking.
-// That competes with final answer transcription and can exhaust or delay the
-// providers without ever advancing the interview. Final transcription is the
-// authoritative result, so keep preview off until it can be local/on-device.
-const ENABLE_SERVER_PREVIEW = false;
+// Provisional preview runs only if the live streaming WebSocket has not
+// already emitted interim captions during this utterance, so users always see
+// live spoken words typed into the answer box without delaying final STT.
+const ENABLE_SERVER_PREVIEW = true;
 
 type SpeechRecognitionOptions = {
   silenceMs?: number;
@@ -601,14 +600,14 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
           setStatus("listening");
         } else if (recorder && recorder.state === "recording" && utteranceActiveRef.current) {
           if (rms >= threshold) lastVoiceRef.current = now;
-          if (!realtime && (
+          if (
             ENABLE_SERVER_PREVIEW
-            &&
-            now - utteranceStartedRef.current >= 900
-            && now - lastPreviewAtRef.current >= 1_300
-            && utteranceChunksRef.current.length >= 4
+            && !liveInterimReportedRef.current
+            && now - utteranceStartedRef.current >= 650
+            && now - lastPreviewAtRef.current >= 900
+            && utteranceChunksRef.current.length >= 3
             && !previewInFlightRef.current
-          )) {
+          ) {
             lastPreviewAtRef.current = now;
             void requestPreview(
               new Blob([...utteranceChunksRef.current], { type: recorder.mimeType || "audio/webm" }),

@@ -246,7 +246,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
     `2. Plain spoken dialogue ONLY: NO bullet lists, NO numbered lists, NO markdown, NO stage directions. Never say category, round, experience, competency or filter labels aloud (including Freshers / Campus or translated labels). Use complete, everyday sentences a recruiter would actually speak. For campus candidates, use studies, interests, internships, projects or realistic simple situations, not corporate jargon.`,
     `3. NEVER reveal the ideal answer, scorecard rubric, or expected themes (${candidateEntry.expectedThemes.join(", ")}) to the candidate.`,
     `4. NEVER repeat or closely paraphrase any already-asked question.`,
-    `5. Respect the evidence boundary: never assume the candidate worked in a company or industry they didn't mention.`,
+    `5. Respect the evidence boundary: never assume the candidate worked on a team, pricing decision, client account, project, or company they did not explicitly mention in their own answers. For Freshers, keep questions anchored in college studies, everyday customer scenarios, or simple hypothetical situations ("How would you handle...").`,
   ].join("\n");
 }
 
@@ -672,6 +672,30 @@ const ASK_QA_RESPONSE_SCHEMA = {
   required: ["directAnswer", "whyTheyAsk", "keyPoints", "mistakesToAvoid", "followUpQuestion", "languageTip"],
 };
 
+const QA_CACHE_MAX = 200;
+const QA_CACHE_TTL_MS = 15 * 60 * 1000;
+const qaAnswerCache = new Map<string, { value: AskQuestionAnswer; expiresAt: number }>();
+
+function getQaCached(key: string): AskQuestionAnswer | null {
+  const hit = qaAnswerCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    qaAnswerCache.delete(key);
+    return null;
+  }
+  qaAnswerCache.delete(key);
+  qaAnswerCache.set(key, hit);
+  return hit.value;
+}
+
+function setQaCached(key: string, value: AskQuestionAnswer): void {
+  if (qaAnswerCache.size >= QA_CACHE_MAX) {
+    const oldest = qaAnswerCache.keys().next().value;
+    if (oldest !== undefined) qaAnswerCache.delete(oldest);
+  }
+  qaAnswerCache.set(key, { value, expiresAt: Date.now() + QA_CACHE_TTL_MS });
+}
+
 async function runQaProvider(
   provider: QuestionProvider,
   system: string,
@@ -679,7 +703,7 @@ async function runQaProvider(
   signal: AbortSignal,
 ): Promise<string> {
   if (provider === "gemini") {
-    const model = process.env["GEMINI_INTERVIEW_SET_MODEL"] || process.env["GEMINI_INTERVIEW_MODEL"] || "gemini-3.8-flash";
+    const model = process.env["GEMINI_QA_MODEL"] || "gemini-3.5-flash-lite";
     for (const apiKey of geminiKeys()) {
       signal.throwIfAborted();
       try {
@@ -692,8 +716,8 @@ async function runQaProvider(
             system_instruction: system,
             store: false,
             generation_config: {
-              max_output_tokens: 1800,
-              ...(/^gemini-3\.8-flash$/.test(model) ? { thinking_level: "low" } : {}),
+              max_output_tokens: 750,
+              ...(/^gemini-3\.(?:5|8)-flash/.test(model) ? { thinking_level: "minimal" } : {}),
             },
             response_format: { type: "text", mime_type: "application/json", schema: ASK_QA_RESPONSE_SCHEMA },
           }),
@@ -707,10 +731,55 @@ async function runQaProvider(
           .map(part => part.text ?? "").join("").trim();
         if (text) return text;
       } catch (err) {
+        if (signal.aborted) throw err;
         logGenerationFailure(provider, "set", model, err);
       }
     }
     throw new Error("Gemini QA unavailable");
+  }
+  if (provider === "groq") {
+    const model = process.env["GROQ_MODEL"] || "openai/gpt-oss-20b";
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqApiKey()}` },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+        max_tokens: 750,
+        temperature: 0.45,
+        ...(model.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
+        response_format: { type: "json_object" },
+      }),
+    });
+    if (!response.ok) throw Object.assign(new Error(`Groq QA HTTP ${response.status}`), { status: response.status });
+    const result = await response.json() as { choices?: { message?: { content?: string } }[] };
+    return result.choices?.[0]?.message?.content ?? "";
+  }
+  if (provider === "claude") {
+    const direct = process.env["ANTHROPIC_DIRECT_API_KEY"]?.trim();
+    const primary = process.env["ANTHROPIC_API_KEY"]?.trim();
+    const base = (process.env["ANTHROPIC_BASE_URL"]?.trim() || "https://api.anthropic.com").replace(/\/v1\/?$/, "").replace(/\/$/, "");
+    const connections = [
+      ...(primary ? [{ apiKey: primary, baseURL: base }] : []),
+      ...(direct && (direct !== primary || base !== "https://api.anthropic.com")
+        ? [{ apiKey: direct, baseURL: "https://api.anthropic.com" }] : []),
+    ];
+    for (const { apiKey, baseURL } of connections) {
+      signal.throwIfAborted();
+      const model = process.env["CLAUDE_QA_MODEL"] || "claude-haiku-4-5";
+      try {
+        const client = new Anthropic({ apiKey, baseURL, maxRetries: 0 });
+        const result = await client.messages.create({
+          model, system, max_tokens: 750, messages: [{ role: "user", content: prompt }],
+        }, { signal });
+        return result.content.map(part => part.type === "text" ? part.text : "").join("");
+      } catch (err) {
+        if (signal.aborted) throw err;
+        logGenerationFailure(provider, "set", model, err);
+      }
+    }
+    throw Object.assign(new Error("Claude QA unavailable"), { status: 503 });
   }
   return generateQuestions(provider, "set", system, prompt, signal);
 }
@@ -723,19 +792,19 @@ function normalizeQaJson(raw: string): Omit<AskQuestionAnswer, "provider"> | nul
     const whyTheyAsk = typeof parsed.whyTheyAsk === "string" ? parsed.whyTheyAsk.trim() : "";
     if (!directAnswer || !whyTheyAsk) return null;
     const keyPoints = Array.isArray(parsed.keyPoints)
-      ? parsed.keyPoints.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 5)
+      ? parsed.keyPoints.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 4)
       : [];
     const mistakesToAvoid = Array.isArray(parsed.mistakesToAvoid)
-      ? parsed.mistakesToAvoid.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 4)
+      ? parsed.mistakesToAvoid.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 3)
       : [];
     const followUpQuestion = typeof parsed.followUpQuestion === "string" ? parsed.followUpQuestion.trim() : "";
     const languageTip = typeof parsed.languageTip === "string" ? parsed.languageTip.trim() : "";
     return {
       directAnswer,
       whyTheyAsk,
-      keyPoints: keyPoints.length ? keyPoints : ["Open with the direct context, share one concrete action you took, and close with the measurable result."],
+      keyPoints: keyPoints.length ? keyPoints : ["Open directly with your core fit, share one real example, and connect to how you will contribute."],
       mistakesToAvoid: mistakesToAvoid.length ? mistakesToAvoid : ["Avoid vague generic adjectives without an example."],
-      followUpQuestion: followUpQuestion || "Can you share one specific example where you handled this under pressure?",
+      followUpQuestion: followUpQuestion || "Can you share one specific example of how you handled a similar challenge?",
       languageTip,
     };
   } catch {
@@ -747,66 +816,113 @@ export async function answerUserInterviewQuestion(
   input: AskQuestionInput,
   cancelled?: AbortSignal,
 ): Promise<AskQuestionAnswer> {
-  const roleLabel = input.roleLabel || naturalRolePhrase(input.role || "hr", input.role || "hr");
+  const rawRole = (input.role || "general_hr").toLowerCase();
+  const isGeneralRole =
+    rawRole === "general_hr" ||
+    rawRole === "hr" ||
+    rawRole === "self_intro" ||
+    rawRole === "communication" ||
+    rawRole === "freshers";
+  const roleLabel = isGeneralRole
+    ? "General / HR (all academic/career backgrounds — NOT specifically Computer Science or Coding)"
+    : (input.roleLabel || naturalRolePhrase(rawRole, rawRole));
   const level = input.level || "Fresher";
   const companyKey = (input.companyType || "mnc").toLowerCase();
   const companyDesc = COMPANY_STYLE_CONTEXT[companyKey] || companyKey;
   const language = input.language || "English";
 
+  const cacheKey = JSON.stringify({
+    q: input.question.trim().toLowerCase().replace(/\s+/g, " "),
+    r: rawRole,
+    l: level.toLowerCase(),
+    c: companyKey,
+    lang: language.toLowerCase(),
+  });
+  const cached = getQaCached(cacheKey);
+  if (cached) return cached;
+
+  const isTechContext =
+    rawRole === "software" ||
+    rawRole === "business_analyst" ||
+    companyKey === "it" ||
+    /\b(sql|python|java|javascript|react|api|coding|developer|software|git|bug)\b/i.test(input.question);
+
   const system = [
     "You are Lead Onto's senior Indian career & interview coach.",
-    "Answer the candidate's interview question with a natural, high-scoring, practical spoken answer tailored for Indian recruiters.",
-    "Match the selected job role, experience level, and company style (e.g., Banking/BFSI KYC & compliance, IT software engineering & projects, BPO empathy/CSAT, Startup ownership, Government ethics).",
-    "For Freshers, base examples on college projects, internships, hackathons, coursework, or campus responsibilities — never invent full-time job experience.",
-    "Return ONLY valid JSON matching the exact requested schema. Keep directAnswer clear, conversational, 60–110 words so it sounds natural spoken aloud in 40 seconds.",
+    "STRICT FILTER RELEVANCE RULES (NEVER BREAK):",
+    `1. Tailor ONLY to the selected Target Role ("${roleLabel}"), Company Style ("${companyDesc}"), and Experience Level ("${level}").`,
+    !isTechContext
+      ? "2. CRITICAL: Do NOT default to Computer Science, coding, Python, SQL, app development, fintech startups, or a software development team because the user selected a non-tech/general role! Keep the sample answer universally applicable using clean editable slots like [Your Degree/Background] and [One Project, Internship, or Responsibility]."
+      : "2. Stay strictly within the selected technical/analytical scope and Company Style.",
+    "3. NEVER invent fake entities or fake metrics such as 'XYZ University', 'ABC Corp', or made-up percentages ('improved by 20%'). Use clean editable placeholders like [Your College/Course] or natural everyday phrasing instead.",
+    "4. For Freshers, base examples on academics, college projects, volunteering, internships, or transferable skills — never assume prior full-time corporate employment.",
+    "5. Return ONLY valid JSON matching the requested schema. Keep directAnswer crisp, conversational, and natural (55–95 words) so it reads smoothly aloud in ~35 seconds.",
   ].join(" ");
 
   const prompt = [
     `Candidate's question: "${input.question.trim()}"`,
-    `Target Role: ${roleLabel}`,
-    `Experience Level: ${level}`,
-    `Company Style: ${companyDesc}`,
-    `Preferred Helper Language: ${language}`,
+    `Selected Target Role: ${roleLabel}`,
+    `Selected Company Style: ${companyDesc}`,
+    `Selected Experience Level: ${level}`,
+    `Helper Language: ${language}`,
     language !== "English"
-      ? `In "languageTip", write 1-2 short, practical coaching sentences in simple ${language} explaining how to deliver this answer confidently.`
-      : `In "languageTip", give 1 short spoken-delivery confidence tip in crisp English (e.g. pacing, eye contact, opening hook).`,
-    `Return JSON with keys: directAnswer (string), whyTheyAsk (string), keyPoints (array of 3-4 strings), mistakesToAvoid (array of 2-3 strings), followUpQuestion (string), languageTip (string).`,
+      ? `In "languageTip", write 1–2 practical sentences in simple ${language} on delivering this well.`
+      : `In "languageTip", give 1 short spoken-delivery confidence tip in English.`,
+    `Return ONLY JSON: { directAnswer, whyTheyAsk, keyPoints (3-4 concise items), mistakesToAvoid (2-3 concise items), followUpQuestion, languageTip }.`,
   ].join("\n");
 
   const configured = getConfiguredProviderOrder();
-  // Prefer Gemini / Claude reasoning first for rich Q&A answers, then Groq / Grok.
-  const qaOrder: QuestionProvider[] = [
-    ...(["gemini", "claude", "groq", "grok"] as const).filter((p) => configured.includes(p)),
+  const fastRaceOrder: QuestionProvider[] = [
+    ...(["groq", "gemini", "claude", "grok"] as const).filter((p) => configured.includes(p)),
   ];
 
-  for (const provider of qaOrder) {
-    if (cancelled?.aborted) break;
-    const timeout = AbortSignal.timeout(provider === "gemini" ? 18_000 : 14_000);
-    const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
+  if (fastRaceOrder.length > 0) {
+    const raceCtrl = new AbortController();
+    const timeout = AbortSignal.timeout(5_500);
+    const onAbort = () => raceCtrl.abort();
+    cancelled?.addEventListener("abort", onAbort, { once: true });
+    timeout.addEventListener("abort", onAbort, { once: true });
     try {
-      const raw = await runQaProvider(provider, system, prompt, signal);
-      const parsed = normalizeQaJson(raw);
-      if (parsed) return { ...parsed, provider };
-    } catch (err) {
-      pauseProvider(provider, err);
-      logGenerationFailure(provider, "set", "ask_question", err);
+      const winner = await Promise.any(
+        fastRaceOrder.slice(0, 3).map(async (provider) => {
+          try {
+            const raw = await runQaProvider(provider, system, prompt, raceCtrl.signal);
+            const parsed = normalizeQaJson(raw);
+            if (!parsed) throw new Error("Invalid QA JSON");
+            return { ...parsed, provider } as AskQuestionAnswer;
+          } catch (err) {
+            if (!raceCtrl.signal.aborted) {
+              pauseProvider(provider, err);
+            }
+            throw err;
+          }
+        }),
+      ).catch(() => null);
+
+      if (winner) {
+        setQaCached(cacheKey, winner);
+        return winner;
+      }
+    } finally {
+      raceCtrl.abort();
+      cancelled?.removeEventListener("abort", onAbort);
     }
   }
 
   return {
-    directAnswer: `For a ${level} ${roleLabel} role in a ${companyDesc.split("(")[0]!.trim()} setting, start directly with your relevant background or core concept, walk through one specific project or situation using the STAR method (Situation, Task, Action, Result), and finish with how that helps the team from day one.`,
-    whyTheyAsk: "Interviewers check clarity of thought, practical fit for the company environment, and whether you back claims with real examples.",
+    directAnswer: `For a ${level} ${isGeneralRole ? "candidate" : roleLabel} in a ${companyDesc.split("(")[0]!.trim()} environment, keep your answer crisp: "I completed [Your Degree/Course] where I built strong foundations in communication and teamwork. During [Your Project or Internship], I took responsibility for delivering work on time and solving practical issues, and I'm excited to bring that same ownership and eagerness to learn to your team."`,
+    whyTheyAsk: `Interviewers assess your communication clarity, preparation for a ${companyDesc.split("(")[0]!.trim()} workplace, and whether your ${level} background fits the role.`,
     keyPoints: [
-      "Give a 1-sentence direct headline answer first before adding details.",
-      "Use one concrete example from a project, internship, or past task with numbers or outcomes.",
-      `Tailor your example to what ${companyDesc.split("(")[0]!.trim()} teams value most.`,
+      "Start with a 1-sentence headline of your educational or practical background.",
+      "Share one real responsibility or project from college, volunteering, or work — without exaggerating.",
+      `Close by connecting your strengths directly to what ${companyDesc.split("(")[0]!.trim()} recruiters value.`,
     ],
     mistakesToAvoid: [
-      "Memorising robotic definitions without connecting them to real work.",
-      "Speaking for over 90 seconds without pausing at a clear takeaway.",
+      "Reciting a memorised script or personal life story unrelated to the role.",
+      "Adding unverified numbers or claiming skills not matched to the job description.",
     ],
-    followUpQuestion: "What was the toughest challenge or trade-off you faced in that situation?",
-    languageTip: "Speak slightly slower than normal conversation and pause briefly between your opening point and your example.",
+    followUpQuestion: "What did you personally learn or contribute most during that experience?",
+    languageTip: "Pause for half a second before speaking, smile naturally, and finish cleanly in under 45 seconds.",
     provider: "fallback",
   };
 }

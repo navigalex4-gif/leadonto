@@ -3604,7 +3604,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         >
           <Input
             ref={convInputRef}
-            value={convInput}
+            value={speech.interimTranscript ? `${convInput} ${speech.interimTranscript}`.trimStart() : convInput}
             aria-label={copy.orTypeHint}
             placeholder={copy.inputPlaceholder}
             onChange={(event) => setConvInput(event.target.value)}

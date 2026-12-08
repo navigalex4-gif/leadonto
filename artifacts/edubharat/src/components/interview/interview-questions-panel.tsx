@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   Send,
-  Loader2,
   Volume2,
   Square,
   Copy,
@@ -13,6 +12,7 @@ import {
   MessageSquareText,
   CheckCircle2,
 } from "lucide-react";
+import { AiWaveIndicator, AiPulseDots } from "@/components/ui/ai-thinking-indicator";
 import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
 import { GURU_COLORS } from "@/components/english/guru-theme";
 
@@ -85,10 +85,11 @@ export function InterviewQuestionsPanel({
   const synth = useGoogleTTS();
   const practiceIds = new Set(["hr", "self_intro", "communication", "freshers"]);
   const jobRoles = interviewTypes.filter((t) => !practiceIds.has(t.value));
-  const activeRoleMeta =
-    interviewTypes.find((t) => t.value === selectedType) ??
-    interviewTypes.find((t) => t.value === selectedRound) ??
-    interviewTypes[0]!;
+  const selectedIsJobRole = jobRoles.some((t) => t.value === selectedType);
+  const effectiveRoleValue = selectedIsJobRole ? selectedType : "general_hr";
+  const effectiveRoleLabel = selectedIsJobRole
+    ? (jobRoles.find((t) => t.value === selectedType)?.label.split("·")[0]?.trim() ?? "General / HR")
+    : "General / HR";
   const activeCompanyMeta =
     companyStyles.find((c) => c.value === selectedCompanyType) ?? companyStyles[0]!;
 
@@ -107,8 +108,8 @@ export function InterviewQuestionsPanel({
         credentials: "include",
         body: JSON.stringify({
           question: q,
-          role: selectedType || selectedRound,
-          roleLabel: activeRoleMeta.label.split("·")[0]?.trim(),
+          role: effectiveRoleValue,
+          roleLabel: effectiveRoleLabel,
           level: selectedExperience,
           companyType: selectedCompanyType,
           language: helperLanguage,
@@ -125,7 +126,7 @@ export function InterviewQuestionsPanel({
       const item: QuestionAnswerItem = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         question: q,
-        roleLabel: activeRoleMeta.label.split("·")[0]?.trim() || "General",
+        roleLabel: effectiveRoleLabel,
         companyLabel: activeCompanyMeta.label,
         ...data.answer,
       };
@@ -279,17 +280,17 @@ export function InterviewQuestionsPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-[11px] text-slate-500">
-              Free Q&amp;A coach · Powered by Lead Onto AI ({activeRoleMeta.label.split("·")[0]?.trim()} · {activeCompanyMeta.label})
+              Free Q&amp;A coach · Tailored for {effectiveRoleLabel} · {selectedExperience} · {activeCompanyMeta.label}
             </p>
             <button
               type="submit"
               disabled={loading || questionInput.trim().length < 3}
-              className="min-h-10 inline-flex items-center justify-center gap-2 rounded-xl px-5 text-sm font-extrabold text-white shadow-sm transition active:scale-98 disabled:opacity-50"
+              className="min-h-10 inline-flex items-center justify-center gap-2 rounded-xl px-5 text-sm font-extrabold text-white shadow-sm transition active:scale-98 disabled:opacity-70"
               style={{ backgroundColor: GURU_COLORS.accent }}
             >
               {loading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <AiWaveIndicator size="sm" className="text-white" />
                   <span>Preparing best answer…</span>
                 </>
               ) : (
@@ -301,6 +302,16 @@ export function InterviewQuestionsPanel({
             </button>
           </div>
         </form>
+
+        {loading && (
+          <div className="mt-4 flex items-center gap-3 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-indigo-900">
+            <AiPulseDots size="md" className="text-indigo-600" />
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold">Crafting answer for {effectiveRoleLabel} ({selectedExperience} · {activeCompanyMeta.label})</p>
+              <p className="text-[11px] text-indigo-700/80">Matching your exact role &amp; company style…</p>
+            </div>
+          </div>
+        )}
 
         {/* Popular Starter Chips */}
         <div className="mt-4 border-t border-slate-100 pt-3">

@@ -34,8 +34,9 @@ import {
   buildHumanOpeningV2,
   selectQuestionFromBankV2,
 } from "@/lib/question-bank-v2";
+import { AiWaveIndicator, AiPulseDots } from "@/components/ui/ai-thinking-indicator";
 import {
-  Loader2, Mic, MicOff, PlayCircle, ChevronRight, Download, Volume2,
+  Mic, MicOff, PlayCircle, ChevronRight, Download, Volume2,
   LogOut, CheckCircle2, ChevronDown, ArrowDown, MessageCircle, Pencil, Flame, Brain,
   Star, Clock, Timer, AlertCircle, Save, PhoneOff, VideoOff, Video, Target, XCircle,
   Maximize2, Minimize2,
@@ -1851,8 +1852,10 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // isStreaming=false all at once (which would make it restart the mic mid-processing).
     setCoachSpeaking(true);
     const recordedAnswer = userAnswer.trim();
-    setAnswer("");
-    answerRef.current = "";
+    // Keep the candidate's spoken words visible inside the input box while
+    // Ananya/Priya processes the reply; line 2101 clears it on the next question.
+    setAnswer(recordedAnswer);
+    answerRef.current = recordedAnswer;
     resetStream();
 
     const elapsedMin = Math.floor(elapsedSeconds / 60);
@@ -2925,7 +2928,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
 
         {isGeneratingReport && !report && (
           <div className="text-center py-8">
-            <Loader2 className="w-10 h-10 animate-spin text-primary mx-auto mb-3" />
+            <AiWaveIndicator size="lg" className="text-primary mx-auto mb-3" />
             <p className="text-sm text-muted-foreground">Generating your detailed interview report...</p>
           </div>
         )}
@@ -3169,7 +3172,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             onClick={() => report && saveSession(report, answered)}
             disabled={isSaving || saved || !report}
           >
-            {isSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : saved ? <CheckCircle2 className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
+            {isSaving ? <AiPulseDots size="sm" className="mr-2" /> : saved ? <CheckCircle2 className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
             {saved ? "Saved" : isSaving ? "Saving..." : "Save Report"}
           </Button>
         </div>
@@ -3579,7 +3582,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             }`}
           >
             {micVisualState === "processing" ? (
-              <Loader2 className="h-6 w-6 animate-spin" />
+              <AiWaveIndicator size="md" className="text-white" />
             ) : micVisualState === "speaking" ? (
               <Volume2 className="h-6 w-6" />
             ) : (
@@ -3599,7 +3602,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             className={`min-h-[48px] max-h-[84px] flex-1 min-w-0 text-base sm:text-sm resize-none bg-slate-50 border-slate-200 text-slate-800 placeholder:text-slate-400 focus-visible:ring-primary ${
               isRecording ? "border-emerald-500/60" : ""
             }`}
-            value={isRecording && speech.interimTranscript ? `${answer} ${speech.interimTranscript}`.trimStart() : answer}
+            value={speech.interimTranscript ? `${answer} ${speech.interimTranscript}`.trimStart() : answer}
             onChange={e => {
               const next = e.target.value;
               answerRef.current = next;
@@ -3615,7 +3618,7 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             onClick={submitAnswer}
             aria-label="Submit answer"
           >
-            {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-4 h-4 sm:mr-1" /><span className="hidden sm:inline">Done</span></>}
+            {isStreaming ? <AiPulseDots size="sm" className="text-white" /> : <><Send className="w-4 h-4 sm:mr-1" /><span className="hidden sm:inline">Done</span></>}
           </Button>
 
           <button
