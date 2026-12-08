@@ -3265,11 +3265,12 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
           <button
             type="button"
             onClick={() => setShowLangSheet(true)}
-            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 min-h-8 sm:min-h-9 shrink-0"
+            className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50/70 px-2.5 py-1 text-xs font-bold text-orange-900 hover:bg-orange-100 min-h-8 sm:min-h-9 shrink-0"
             aria-label="Choose helper language"
           >
-            <span aria-hidden="true">🌐</span>
-            <span className="hidden sm:inline max-w-24 truncate">{helperLanguage}</span>
+            <Globe className="h-3.5 w-3.5 text-orange-600 shrink-0" />
+            <span className="hidden sm:inline">Helper:</span>
+            <span className="max-w-20 truncate">{helperLanguage}</span>
           </button>
           <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-900 border border-orange-200 shrink-0">
             ब्लॉक {Math.min(5, Math.floor(elapsedSeconds / interviewBlockSeconds(duration)) + 1)}/5

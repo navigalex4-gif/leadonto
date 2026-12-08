@@ -239,7 +239,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
     `- Company style: ${companyDesc}`,
     `- Interview round: ${filters.round || "hr"}`,
     `- Difficulty: ${filters.difficulty || "medium"}`,
-    `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English question with brief supportive context suited for a ${language} speaker when helpful`}`,
+    `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English interview with active ${language} helper support: if the candidate speaks or asks for help in ${language}, briefly help/clarify in warm ${language} (1 short sentence), then smoothly switch back to English for the next interview question`}`,
     "For each new topic pick an actual task, decision or work sample for the named job. Ask what the candidate would do or personally did. Frame communication and HR questions in that job context. For an unspecified role, use transferable evidence from the answer. Avoid trivia and invented employer details.",
     `HARD RULES (NEVER BREAK):`,
     `1. Ask EXACTLY ONE concise question per turn (1 short spoken sentence, ideally 10–22 words, strictly under 28 words total) so spoken delivery feels crisp and immediate.`,
@@ -265,11 +265,21 @@ export function buildInterviewTurnPrompt(
     ? `Candidate resume context (adapt naturally if relevant, don't recite verbatim): ${req.resumeSummary.trim().slice(0, 600)}`
     : "Candidate resume context: Not provided.";
 
+  const helperLang = req.filters.language || "English";
+  const spokeInHelper =
+    helperLang !== "English" &&
+    Boolean(req.lastAnswer?.trim()) &&
+    (/[\u0900-\u0DFF]/.test(req.lastAnswer!) ||
+      /\b(samajh|hindi|tamil|telugu|marathi|bengali|gujarati|matlab|batao|kya|kaise|nahi|haan|mera|naam|bolna|madad)\b/i.test(req.lastAnswer!));
+
   return [
     `Candidate first name: ${candidateName === "there" ? "Not provided" : candidateName}`,
     resumeBlock,
     `Recent conversation:\n${recentHistory || "(Start of interview)"}`,
     req.lastAnswer ? `Candidate's latest answer: "${req.lastAnswer.trim()}"` : "",
+    spokeInHelper
+      ? `HELPER LANGUAGE SWITCH: The candidate just spoke in ${helperLang}. Warmly help or clarify in 1 short ${helperLang} sentence, then immediately switch back to English to ask the next interview question.`
+      : "",
     `Already asked (do NOT repeat):\n${req.askedQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n") || "(None)"}`,
     `Adaptation instruction for this turn (${diagnosis.mode}): ${diagnosis.guidance}`,
     `Optional question-bank inspiration (use a new topic when the answer is unclear): ${candidateEntry.competency}, ${candidateEntry.difficulty}.`,

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Send,
   Volume2,
@@ -11,9 +11,11 @@ import {
   ArrowRight,
   MessageSquareText,
   CheckCircle2,
+  Globe,
 } from "lucide-react";
 import { AiWaveIndicator, AiPulseDots } from "@/components/ui/ai-thinking-indicator";
 import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
+import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { GURU_COLORS } from "@/components/english/guru-theme";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
@@ -55,6 +57,7 @@ export interface InterviewQuestionsPanelProps {
   selectedCompanyType: string;
   onSelectCompanyType: (companyType: string) => void;
   helperLanguage: string;
+  onOpenLanguageSheet?: () => void;
   interviewTypes: { value: string; label: string; icon: string }[];
   experienceLevels: string[];
   companyStyles: CompanyStyleOption[];
@@ -70,6 +73,7 @@ export function InterviewQuestionsPanel({
   selectedCompanyType,
   onSelectCompanyType,
   helperLanguage,
+  onOpenLanguageSheet,
   interviewTypes,
   experienceLevels,
   companyStyles,
@@ -81,6 +85,9 @@ export function InterviewQuestionsPanel({
   const [history, setHistory] = useState<QuestionAnswerItem[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [translatedById, setTranslatedById] = useState<Record<string, string>>({});
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const answerFeedRef = useRef<HTMLDivElement>(null);
 
   const synth = useGoogleTTS();
   const practiceIds = new Set(["hr", "self_intro", "communication", "freshers"]);
@@ -132,6 +139,9 @@ export function InterviewQuestionsPanel({
       };
       setHistory((prev) => [item, ...prev].slice(0, 12));
       if (!rawQuestion) setQuestionInput("");
+      requestAnimationFrame(() => {
+        answerFeedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch answer. Please try again.");
     } finally {
@@ -170,6 +180,34 @@ export function InterviewQuestionsPanel({
     void navigator.clipboard?.writeText(item.directAnswer);
     setCopiedId(item.id);
     setTimeout(() => setCopiedId((curr) => (curr === item.id ? null : curr)), 2000);
+  };
+
+  const handleExplainInHelper = async (item: QuestionAnswerItem) => {
+    if (helperLanguage === "English") {
+      onOpenLanguageSheet?.();
+      return;
+    }
+    if (translatedById[item.id]) {
+      setTranslatedById((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      return;
+    }
+    setTranslatingId(item.id);
+    try {
+      const translated = await requestTranslation(
+        item.directAnswer,
+        helperLanguage as TranslationLanguage,
+        "explain",
+      );
+      setTranslatedById((prev) => ({ ...prev, [item.id]: translated }));
+    } catch {
+      onOpenLanguageSheet?.();
+    } finally {
+      setTranslatingId((curr) => (curr === item.id ? null : curr));
+    }
   };
 
   return (
@@ -341,6 +379,7 @@ export function InterviewQuestionsPanel({
       </section>
 
       {/* ── Answers Feed ── */}
+      <div ref={answerFeedRef} className="scroll-mt-20 space-y-4">
       {history.map((item) => {
         const isSpeakingThis = synth.isSpeaking && speakingId === item.id;
         return (
@@ -387,6 +426,35 @@ export function InterviewQuestionsPanel({
                 </button>
                 <button
                   type="button"
+                  onClick={() => void handleExplainInHelper(item)}
+                  disabled={translatingId === item.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 hover:bg-orange-100 disabled:opacity-60"
+                  title="Explain answer in helper language or switch language"
+                >
+                  <Globe className="h-3.5 w-3.5 text-orange-600" />
+                  <span>
+                    {translatingId === item.id
+                      ? "Translating…"
+                      : helperLanguage === "English"
+                        ? "Helper Language"
+                        : translatedById[item.id]
+                          ? `Hide ${helperLanguage}`
+                          : `${helperLanguage} में समझें`}
+                  </span>
+                </button>
+                {onOpenLanguageSheet && (
+                  <button
+                    type="button"
+                    onClick={onOpenLanguageSheet}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    title="Change helper language"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-slate-500" />
+                    <span>{helperLanguage}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
                   onClick={() => handleCopy(item)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                 >
@@ -413,6 +481,12 @@ export function InterviewQuestionsPanel({
               <p className="text-sm leading-relaxed text-slate-900 font-medium">
                 {item.directAnswer}
               </p>
+              {translatedById[item.id] && (
+                <div className="mt-3 rounded-lg border border-orange-200 bg-orange-50/80 p-3 text-xs leading-relaxed text-orange-950">
+                  <span className="font-extrabold">{helperLanguage} explanation: </span>
+                  {translatedById[item.id]}
+                </div>
+              )}
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
@@ -471,6 +545,7 @@ export function InterviewQuestionsPanel({
           </article>
         );
       })}
+      </div>
     </div>
   );
 }

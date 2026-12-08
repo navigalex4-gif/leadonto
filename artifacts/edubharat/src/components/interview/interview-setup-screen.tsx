@@ -190,18 +190,18 @@ export function InterviewSetupScreen({
             onClick={() => setActiveSection("questions")}
             className={`flex items-center gap-2 sm:gap-3 rounded-xl px-2.5 py-2.5 sm:px-3.5 sm:py-3 text-left transition-all ${
               activeSection === "questions"
-                ? "bg-gradient-to-r from-[#141b55] to-indigo-700 text-white shadow-sm"
-                : "text-slate-700 hover:bg-indigo-50/70"
+                ? "bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-sm"
+                : "border border-pink-200 bg-pink-50/90 text-pink-950 hover:bg-pink-100/80"
             }`}
           >
             <span className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full ${
-              activeSection === "questions" ? "bg-white/20 text-white" : "bg-orange-50 text-orange-600"
+              activeSection === "questions" ? "bg-white/20 text-white" : "bg-pink-100 text-pink-600"
             }`}>
               <MessageSquareText className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               <div className="text-xs sm:text-sm font-extrabold leading-tight truncate">Interview Questions</div>
-              <div className={`text-[10px] sm:text-[11px] truncate ${activeSection === "questions" ? "text-indigo-100" : "text-slate-500"}`}>
+              <div className={`text-[10px] sm:text-[11px] truncate ${activeSection === "questions" ? "text-pink-100" : "text-pink-700"}`}>
                 Ask any Q&amp;A
               </div>
             </div>
@@ -220,6 +220,7 @@ export function InterviewSetupScreen({
             selectedCompanyType={selectedCompanyType}
             onSelectCompanyType={(val) => onSelectCompanyType?.(val)}
             helperLanguage={helperLanguage}
+            onOpenLanguageSheet={onOpenLanguageSheet}
             interviewTypes={interviewTypes}
             experienceLevels={experienceLevels}
             companyStyles={COMPANY_STYLES}
