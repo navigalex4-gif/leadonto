@@ -1,16 +1,34 @@
-import React from "react";
+import React, { useState } from "react";
 import { portraitPoster } from "@/components/avatar/speaking-portrait";
 import {
   Clock,
-  Sparkles,
+  Mic,
   ShieldCheck,
   Globe,
   ArrowRight,
   Target,
+  MessageSquareText,
+  Briefcase,
 } from "lucide-react";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
 import { GURU_FONT, GURU_COLORS } from "@/components/english/guru-theme";
 import { LANGUAGE_NATIVE_NAMES } from "@/components/shared/language-sheet";
+import { InterviewQuestionsPanel, type CompanyStyleOption } from "./interview-questions-panel";
+
+export const COMPANY_STYLES: CompanyStyleOption[] = [
+  { value: "mnc", label: "MNC / Corporate" },
+  { value: "it", label: "IT / Tech & Software" },
+  { value: "banking", label: "Banking / BFSI & Finance" },
+  { value: "startup", label: "Startup / Fast-paced" },
+  { value: "bpo", label: "BPO / Customer Support" },
+  { value: "consulting", label: "Consulting / Audit (Big 4)" },
+  { value: "healthcare", label: "Healthcare / Pharma" },
+  { value: "edtech", label: "EdTech / Teaching" },
+  { value: "retail", label: "Retail / Sales & FMCG" },
+  { value: "manufacturing", label: "Manufacturing / Core Engineering" },
+  { value: "sme", label: "SME / Local Business" },
+  { value: "government", label: "Government / PSU" },
+];
 
 export interface InterviewSetupScreenProps {
   user: any;
@@ -68,10 +86,13 @@ export function InterviewSetupScreen({
   durations,
   coaches,
 }: InterviewSetupScreenProps) {
+  const [activeSection, setActiveSection] = useState<"live" | "questions">("live");
   const practiceIds = new Set(["hr", "self_intro", "communication", "freshers"]);
   const practiceTypes = interviewTypes.filter(t => practiceIds.has(t.value));
   const jobRoles = interviewTypes.filter(t => !practiceIds.has(t.value));
   const currentRoleMeta = interviewTypes.find(t => t.value === selectedType) || interviewTypes[0]!;
+  const activeCompanyLabel =
+    COMPANY_STYLES.find((c) => c.value === selectedCompanyType)?.label ?? "MNC / Corporate";
 
   return (
     <div
@@ -105,76 +126,172 @@ export function InterviewSetupScreen({
       <div className="mx-auto w-full max-w-7xl px-3 pt-4 sm:px-6 sm:pt-5">
         <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#141b55] via-indigo-800 to-violet-700 px-4 py-5 text-white shadow-md sm:px-6 sm:py-6">
           <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-20 h-64 w-64 rounded-full bg-violet-400/20" />
-          <div className="relative flex items-center justify-between gap-3">
+          <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-48 rounded-full bg-indigo-400/15" />
+          <div className="relative flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-100"><Sparkles className="h-4 w-4" /> AI mock interview</span>
-              <h1 className="mt-1.5 text-xl font-extrabold leading-tight sm:text-3xl">Your next interview starts here.</h1>
-              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-indigo-100 sm:text-sm">अभ्यास करें, फीडबैक पाएं और आत्मविश्वास बढ़ाएं। Practise real questions and get actionable feedback.</p>
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-indigo-50 ring-1 ring-white/20">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-orange-500 text-white shadow-xs">
+                  <Mic className="h-3 w-3" />
+                </span>
+                AI mock interview
+              </span>
+              <h1 className="mt-2 text-xl font-extrabold leading-tight sm:text-3xl">Your next interview starts here.</h1>
+              <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-indigo-100 sm:text-sm">अभ्यास करें, फीडबैक पाएं और आत्मविश्वास बढ़ाएं। Practise live interviews or ask any interview question for instant answers.</p>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-semibold text-white/90">
                 <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4" /> 10–25 minutes</span>
-                <span className="inline-flex items-center gap-1.5"><Target className="h-4 w-4" /> Role-based practice</span>
+                <span className="inline-flex items-center gap-1.5"><Target className="h-4 w-4" /> Banking, IT, Govt &amp; MNC</span>
                 <span className="inline-flex items-center gap-1.5"><Globe className="h-4 w-4" /> Language support</span>
               </div>
             </div>
-            {selectedCoach?.imageSrc && <img src={portraitPoster(selectedCoach.imageSrc)} alt={selectedCoach.name} className="hidden h-24 w-24 shrink-0 bg-white object-contain sm:block" />}
+            {selectedCoach?.imageSrc && (
+              <img
+                src={portraitPoster(selectedCoach.imageSrc)}
+                alt={selectedCoach.name}
+                className="hidden h-24 w-24 shrink-0 rounded-full bg-white object-contain p-1 ring-2 ring-white/30 shadow-lg sm:block"
+              />
+            )}
           </div>
         </section>
+
+        {/* ── 2-Section Switcher: Live Interview | Interview Questions ── */}
+        <div
+          role="tablist"
+          aria-label="Interview Ace sections"
+          className="mt-3 sm:mt-4 grid grid-cols-2 gap-1.5 sm:gap-2.5 rounded-2xl border border-indigo-100 bg-white p-1.5 shadow-sm"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "live"}
+            onClick={() => setActiveSection("live")}
+            className={`flex items-center gap-2 sm:gap-3 rounded-xl px-2.5 py-2.5 sm:px-3.5 sm:py-3 text-left transition-all ${
+              activeSection === "live"
+                ? "bg-gradient-to-r from-[#141b55] to-indigo-700 text-white shadow-sm"
+                : "text-slate-700 hover:bg-indigo-50/70"
+            }`}
+          >
+            <span className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full ${
+              activeSection === "live" ? "bg-white/20 text-white" : "bg-indigo-50 text-indigo-700"
+            }`}>
+              <Mic className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold leading-tight truncate">Live Interview</div>
+              <div className={`text-[10px] sm:text-[11px] truncate ${activeSection === "live" ? "text-indigo-100" : "text-slate-500"}`}>
+                Voice mock round
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "questions"}
+            onClick={() => setActiveSection("questions")}
+            className={`flex items-center gap-2 sm:gap-3 rounded-xl px-2.5 py-2.5 sm:px-3.5 sm:py-3 text-left transition-all ${
+              activeSection === "questions"
+                ? "bg-gradient-to-r from-[#141b55] to-indigo-700 text-white shadow-sm"
+                : "text-slate-700 hover:bg-indigo-50/70"
+            }`}
+          >
+            <span className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full ${
+              activeSection === "questions" ? "bg-white/20 text-white" : "bg-orange-50 text-orange-600"
+            }`}>
+              <MessageSquareText className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-extrabold leading-tight truncate">Interview Questions</div>
+              <div className={`text-[10px] sm:text-[11px] truncate ${activeSection === "questions" ? "text-indigo-100" : "text-slate-500"}`}>
+                Ask any Q&amp;A
+              </div>
+            </div>
+          </button>
+        </div>
       </div>
 
+      {activeSection === "questions" ? (
+        <main className="flex-1 mx-auto w-full max-w-7xl px-3 py-4 sm:px-6">
+          <InterviewQuestionsPanel
+            selectedRound={selectedRound}
+            selectedType={selectedType}
+            onSelectType={onSelectType}
+            selectedExperience={selectedExperience}
+            onSelectExperience={onSelectExperience}
+            selectedCompanyType={selectedCompanyType}
+            onSelectCompanyType={(val) => onSelectCompanyType?.(val)}
+            helperLanguage={helperLanguage}
+            interviewTypes={interviewTypes}
+            experienceLevels={experienceLevels}
+            companyStyles={COMPANY_STYLES}
+            onSwitchToLiveInterview={() => setActiveSection("live")}
+          />
+        </main>
+      ) : (
+      <>
       <main className="flex-1 mx-auto grid w-full max-w-7xl grid-cols-1 items-start gap-4 px-3 py-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
-          <section className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2">
-            <label className="grid gap-1 text-sm font-bold">Interview type · इंटरव्यू का प्रकार
-              <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedRound} onChange={event => onSelectRound(event.target.value)}>
+          <section className="grid gap-4 rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm sm:grid-cols-2">
+            <div className="sm:col-span-2 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-indigo-50 text-indigo-700">
+                  <Briefcase className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#12163A]">Customize your live interview</h2>
+                  <p className="text-[11px] text-slate-500">Pick your role, industry style, and AI interviewer below.</p>
+                </div>
+              </div>
+            </div>
+            <label className="grid gap-1 text-sm font-bold text-slate-800">Interview type · इंटरव्यू का प्रकार
+              <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={selectedRound} onChange={event => onSelectRound(event.target.value)}>
                 {practiceTypes.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-bold">Job role or sector · नौकरी का क्षेत्र
-              <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={jobRoles.some(role => role.value === selectedType) ? selectedType : ''} onChange={event => onSelectType(event.target.value || selectedRound)}>
+            <label className="grid gap-1 text-sm font-bold text-slate-800">Job role or sector · नौकरी का क्षेत्र
+              <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={jobRoles.some(role => role.value === selectedType) ? selectedType : ''} onChange={event => onSelectType(event.target.value || selectedRound)}>
                 <option value="">General practice · सामान्य</option>
                 {jobRoles.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-bold">Experience · अनुभव
-              <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedExperience} onChange={event => onSelectExperience(event.target.value)}>
+            <label className="grid gap-1 text-sm font-bold text-slate-800">Experience · अनुभव
+              <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={selectedExperience} onChange={event => onSelectExperience(event.target.value)}>
                 {experienceLevels.map(item => <option key={item}>{item}</option>)}
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-bold">Duration · अवधि
-              <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedDuration} onChange={event => onSelectDuration(Number(event.target.value))}>
+            <label className="grid gap-1 text-sm font-bold text-slate-800">Duration · अवधि
+              <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={selectedDuration} onChange={event => onSelectDuration(Number(event.target.value))}>
                 {durations.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
               </select>
             </label>
             {onSelectCompanyType && (
-              <label className="grid gap-1 text-sm font-bold">Company style · कंपनी प्रकार
-                <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedCompanyType} onChange={event => onSelectCompanyType(event.target.value)}>
-                  <option value="mnc">MNC / Corporate</option>
-                  <option value="startup">Startup / Fast-paced</option>
-                  <option value="sme">SME / Local Business</option>
-                  <option value="government">Government / PSU</option>
+              <label className="grid gap-1 text-sm font-bold text-slate-800">Company style · कंपनी प्रकार
+                <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={selectedCompanyType} onChange={event => onSelectCompanyType(event.target.value)}>
+                  {COMPANY_STYLES.map(item => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                  ))}
                 </select>
               </label>
             )}
             {onSelectDifficulty && (
-              <label className="grid gap-1 text-sm font-bold">Difficulty · कठिनाई स्तर
-                <select className="min-h-11 w-full rounded-lg border bg-white px-2" value={selectedDifficulty} onChange={event => onSelectDifficulty(event.target.value)}>
+              <label className="grid gap-1 text-sm font-bold text-slate-800">Difficulty · कठिनाई स्तर
+                <select className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50/50 px-2.5 focus:border-indigo-500 focus:bg-white outline-none" value={selectedDifficulty} onChange={event => onSelectDifficulty(event.target.value)}>
                   <option value="easy">Warm-up (Easy)</option>
                   <option value="medium">Realistic (Medium)</option>
                   <option value="hard">Challenging (Hard)</option>
                 </select>
               </label>
             )}
-            <button type="button" onClick={onOpenLanguageSheet} className="self-end min-h-11 rounded-lg border bg-white px-3 text-left text-sm font-bold">
+            <button type="button" onClick={onOpenLanguageSheet} className="self-end min-h-11 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-100/70 px-3 text-left text-sm font-bold transition-colors">
               Interview language · भाषा — {LANGUAGE_NATIVE_NAMES[helperLanguage] || helperLanguage}
             </button>
-            <fieldset className="min-w-0 sm:col-span-2">
-              <legend className="mb-2 text-sm font-bold">Choose your interviewer · इंटरव्यूअर चुनें</legend>
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            <fieldset className="min-w-0 sm:col-span-2 pt-1">
+              <legend className="mb-2 text-sm font-bold text-slate-800">Choose your interviewer · इंटरव्यूअर चुनें</legend>
+              <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
                 {coaches.map(item => (
-                  <label key={item.id} className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2 text-center focus-within:ring-2 focus-within:ring-indigo-500 ${selectedCoach.id === item.id ? "border-indigo-600 bg-indigo-50" : "border-slate-200 bg-white"} ${coachLocked ? "" : "cursor-pointer"}`}>
+                  <label key={item.id} className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border p-2.5 text-center transition-all focus-within:ring-2 focus-within:ring-indigo-500 ${selectedCoach.id === item.id ? "border-indigo-600 bg-indigo-50/80 shadow-xs" : "border-slate-200 bg-white hover:border-indigo-200 hover:bg-slate-50/60"} ${coachLocked ? "" : "cursor-pointer"}`}>
                     <input type="radio" name="interview-coach" value={item.id} checked={selectedCoach.id === item.id}
                       disabled={coachLocked} onChange={() => onSelectCoach(item)} className="accent-indigo-700 self-end" />
-                    <img src={portraitPoster(item.imageSrc)} alt="" className="h-12 w-12 bg-white object-contain" />
-                    <span className="text-sm font-bold">{item.name}</span>
+                    <img src={portraitPoster(item.imageSrc)} alt="" className="h-12 w-12 rounded-full border border-indigo-100 bg-white object-contain p-0.5" />
+                    <span className="text-sm font-bold text-slate-900">{item.name}</span>
                     <span className="text-xs text-slate-600">{item.role}</span>
                   </label>
                 ))}
@@ -190,15 +307,19 @@ export function InterviewSetupScreen({
             </h3>
 
             {selectedCoach?.imageSrc && <div className="mb-4 flex items-center gap-3 rounded-xl bg-indigo-50 p-3">
-              <img src={portraitPoster(selectedCoach.imageSrc)} alt={selectedCoach.name} className="h-14 w-14 shrink-0 bg-white object-contain" />
+              <img src={portraitPoster(selectedCoach.imageSrc)} alt={selectedCoach.name} className="h-14 w-14 shrink-0 rounded-full border border-indigo-100 bg-white object-contain p-0.5" />
               <div className="min-w-0"><p className="text-sm font-extrabold text-indigo-950">{selectedCoach.name}</p><p className="text-xs text-indigo-700">{selectedCoach.role}</p></div>
             </div>}
             <div className="space-y-3 pb-4 border-b border-slate-100 text-sm">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">लक्ष्य · Goal:</span>
                 <span className="font-bold text-slate-900 text-right max-w-[200px]">
                   {practiceTypes.find(item => item.value === selectedRound)?.label.split("·")[0]?.trim()}{jobRoles.some(item => item.value === selectedType) && ` · ${currentRoleMeta.label.split("·")[0]?.trim()}`}
                 </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">कंपनी · Style:</span>
+                <span className="font-bold text-slate-900 text-right truncate max-w-[190px]">{activeCompanyLabel}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">अनुभव · Exp:</span>
@@ -259,7 +380,7 @@ export function InterviewSetupScreen({
               {practiceTypes.find(item => item.value === selectedRound)?.label.split("·")[0]?.trim()}{jobRoles.some(item => item.value === selectedType) && ` · ${currentRoleMeta.label.split("·")[0]?.trim()}`}
             </div>
             <div className="text-[10px] text-slate-500 truncate">
-              {selectedExperience} · {selectedDuration}m · {!user ? `${guestLeft} मुफ़्त बाकी` : `${balance ?? 0} cr`}
+              {activeCompanyLabel} · {selectedExperience} · {!user ? `${guestLeft} मुफ़्त बाकी` : `${balance ?? 0} cr`}
             </div>
           </div>
           <button
@@ -273,6 +394,8 @@ export function InterviewSetupScreen({
           </button>
         </div>
       </div>
+      </>
+      )}
 
     </div>
   );

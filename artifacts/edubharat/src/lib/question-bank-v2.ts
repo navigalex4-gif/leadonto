@@ -8,7 +8,19 @@
  */
 
 export type ExperienceLevel = "Fresher" | "1-2 years" | "3-5 years" | "5+ years";
-export type CompanyType = "startup" | "mnc" | "sme" | "government";
+export type CompanyType =
+  | "mnc"
+  | "it"
+  | "banking"
+  | "startup"
+  | "bpo"
+  | "consulting"
+  | "healthcare"
+  | "edtech"
+  | "retail"
+  | "manufacturing"
+  | "sme"
+  | "government";
 export type DifficultyLevel = "easy" | "medium" | "hard";
 export type InterviewRound = "hr" | "self_intro" | "communication" | "technical" | "domain";
 export type BankCompetency =
@@ -747,6 +759,28 @@ function isNearDuplicate(candidate: string, askedQuestions: string[]): boolean {
   });
 }
 
+const COMPANY_DOMAIN_AFFINITY: Record<string, string[]> = {
+  banking: ["banking", "finance"],
+  it: ["software", "business_analyst"],
+  bpo: ["bpo", "customer_service", "sales"],
+  consulting: ["business_analyst", "finance", "marketing"],
+  retail: ["sales", "marketing", "operations"],
+  manufacturing: ["operations"],
+  edtech: ["communication", "sales"],
+  healthcare: ["operations", "customer_service"],
+};
+
+const COMPANY_STYLE_PARENT: Record<string, CompanyType> = {
+  banking: "mnc",
+  it: "mnc",
+  bpo: "mnc",
+  consulting: "mnc",
+  retail: "sme",
+  manufacturing: "mnc",
+  edtech: "startup",
+  healthcare: "mnc",
+};
+
 export function selectQuestionFromBankV2(
   filters: InterviewFiltersV2,
   askedQuestions: string[],
@@ -755,6 +789,8 @@ export function selectQuestionFromBankV2(
   const role = (filters.role || "hr").toLowerCase();
   const level = (filters.level || "Fresher") as ExperienceLevel;
   const companyType = (filters.companyType || "mnc").toLowerCase() as CompanyType;
+  const mappedCompanyType = COMPANY_STYLE_PARENT[companyType] ?? companyType;
+  const domainAffinities = COMPANY_DOMAIN_AFFINITY[companyType] ?? [];
   const difficulty = (filters.difficulty || "medium").toLowerCase() as DifficultyLevel;
   const round = (filters.round || "hr").toLowerCase() as InterviewRound;
   const competency = filters.competency;
@@ -772,7 +808,8 @@ export function selectQuestionFromBankV2(
 
     if (competency && entry.competency === competency) score += 30;
     if (entry.levels.includes(level)) score += 16;
-    if (entry.companyTypes.includes(companyType)) score += 10;
+    if (entry.companyTypes.includes(companyType) || entry.companyTypes.includes(mappedCompanyType)) score += 10;
+    if (domainAffinities.includes(entry.domain)) score += 14;
     if (entry.rounds.includes(round)) score += 10;
     if (entry.difficulty === difficulty) score += 8;
 

@@ -206,10 +206,26 @@ export function analyzeAnswerForAdaptation(
   };
 }
 
+const COMPANY_STYLE_CONTEXT: Record<string, string> = {
+  mnc: "MNC / Corporate (structured processes, stakeholder professionalism, measurable impact)",
+  it: "IT / Tech & Software (engineering/IT services & product teams like TCS, Infosys, SaaS — system thinking, debugging, delivery, clean communication)",
+  banking: "Banking / BFSI & Finance (HDFC, ICICI, SBI, NBFCs — KYC/RBI compliance, accuracy with numbers, customer trust, integrity, cross-selling ethics)",
+  startup: "Startup / Fast-paced (high ownership, wearing multiple hats, speed, scrappy execution, user obsession)",
+  bpo: "BPO / Customer Support (clear pronunciation, active listening, empathy, AHT/CSAT balance, handling irate callers calmly)",
+  consulting: "Consulting / Audit (Big 4 / Advisory — structured problem solving, client readiness, data-backed recommendations)",
+  healthcare: "Healthcare / Pharma (patient safety, regulatory precision, SOP adherence, compassionate communication)",
+  edtech: "EdTech / Teaching (clarity of explanation, student empathy, counselling/conversion, outcomes)",
+  retail: "Retail / Sales & FMCG (store/field targets, objection handling, merchandising, customer rapport)",
+  manufacturing: "Manufacturing / Core Engineering (safety, SOPs, lean/six-sigma quality, shop-floor coordination)",
+  sme: "SME / Local Business (practicality, multi-tasking, loyalty, direct owner accountability)",
+  government: "Government / PSU & Public Sector (constitutional values, balanced perspective, public service ethics, procedure fairness)",
+};
+
 export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateEntry: QuestionBankEntryV2): string {
   const { coachName, coachRole = "Interviewer", filters } = req;
   const roleName = naturalRolePhrase(filters.roleLabel || filters.role, filters.role);
   const language = filters.language || "English";
+  const companyDesc = COMPANY_STYLE_CONTEXT[(filters.companyType || "mnc").toLowerCase()] || (filters.companyType || "mnc");
 
   return [
     `You are ${coachName}, a ${coachRole} conducting a live spoken mock interview.`,
@@ -220,7 +236,7 @@ export function buildInterviewSystemPrompt(req: InterviewTurnRequest, candidateE
     `- Role: ${roleName} (${filters.role})`,
     `- Experience level: ${filters.level || "Fresher"}`,
     `- Domain: ${filters.domain || candidateEntry.domain}`,
-    `- Company style: ${filters.companyType || "mnc"}`,
+    `- Company style: ${companyDesc}`,
     `- Interview round: ${filters.round || "hr"}`,
     `- Difficulty: ${filters.difficulty || "medium"}`,
     `- Language: ${language === "English" ? "Everyday spoken English (clear, natural Indian-workplace friendly)" : `English question with brief supportive context suited for a ${language} speaker when helpful`}`,
@@ -622,4 +638,175 @@ export async function streamNextInterviewTurn(
   onDelta(fallback.text);
   if (cacheKey) setCached(cacheKey, fallback);
   return fallback;
+}
+
+export type AskQuestionInput = {
+  question: string;
+  role?: string;
+  roleLabel?: string;
+  level?: string;
+  companyType?: string;
+  language?: string;
+};
+
+export type AskQuestionAnswer = {
+  directAnswer: string;
+  whyTheyAsk: string;
+  keyPoints: string[];
+  mistakesToAvoid: string[];
+  followUpQuestion: string;
+  languageTip: string;
+  provider: string;
+};
+
+const ASK_QA_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    directAnswer: { type: "string" },
+    whyTheyAsk: { type: "string" },
+    keyPoints: { type: "array", items: { type: "string" } },
+    mistakesToAvoid: { type: "array", items: { type: "string" } },
+    followUpQuestion: { type: "string" },
+    languageTip: { type: "string" },
+  },
+  required: ["directAnswer", "whyTheyAsk", "keyPoints", "mistakesToAvoid", "followUpQuestion", "languageTip"],
+};
+
+async function runQaProvider(
+  provider: QuestionProvider,
+  system: string,
+  prompt: string,
+  signal: AbortSignal,
+): Promise<string> {
+  if (provider === "gemini") {
+    const model = process.env["GEMINI_INTERVIEW_SET_MODEL"] || process.env["GEMINI_INTERVIEW_MODEL"] || "gemini-3.8-flash";
+    for (const apiKey of geminiKeys()) {
+      signal.throwIfAborted();
+      try {
+        const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            model,
+            input: prompt,
+            system_instruction: system,
+            store: false,
+            generation_config: {
+              max_output_tokens: 1800,
+              ...(/^gemini-3\.8-flash$/.test(model) ? { thinking_level: "low" } : {}),
+            },
+            response_format: { type: "text", mime_type: "application/json", schema: ASK_QA_RESPONSE_SCHEMA },
+          }),
+          signal,
+        });
+        if (!response.ok) throw Object.assign(new Error(`Gemini QA HTTP ${response.status}`), { status: response.status });
+        type Content = { type: string; text?: string };
+        const result = await response.json() as { steps?: { type: string; content?: Content[] }[] };
+        const text = result.steps?.filter(step => step.type === "model_output")
+          .flatMap(step => step.content ?? []).filter(part => part.type === "text")
+          .map(part => part.text ?? "").join("").trim();
+        if (text) return text;
+      } catch (err) {
+        logGenerationFailure(provider, "set", model, err);
+      }
+    }
+    throw new Error("Gemini QA unavailable");
+  }
+  return generateQuestions(provider, "set", system, prompt, signal);
+}
+
+function normalizeQaJson(raw: string): Omit<AskQuestionAnswer, "provider"> | null {
+  try {
+    const cleaned = raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, "");
+    const parsed = JSON.parse(cleaned) as Partial<AskQuestionAnswer>;
+    const directAnswer = typeof parsed.directAnswer === "string" ? parsed.directAnswer.trim() : "";
+    const whyTheyAsk = typeof parsed.whyTheyAsk === "string" ? parsed.whyTheyAsk.trim() : "";
+    if (!directAnswer || !whyTheyAsk) return null;
+    const keyPoints = Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 5)
+      : [];
+    const mistakesToAvoid = Array.isArray(parsed.mistakesToAvoid)
+      ? parsed.mistakesToAvoid.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 4)
+      : [];
+    const followUpQuestion = typeof parsed.followUpQuestion === "string" ? parsed.followUpQuestion.trim() : "";
+    const languageTip = typeof parsed.languageTip === "string" ? parsed.languageTip.trim() : "";
+    return {
+      directAnswer,
+      whyTheyAsk,
+      keyPoints: keyPoints.length ? keyPoints : ["Open with the direct context, share one concrete action you took, and close with the measurable result."],
+      mistakesToAvoid: mistakesToAvoid.length ? mistakesToAvoid : ["Avoid vague generic adjectives without an example."],
+      followUpQuestion: followUpQuestion || "Can you share one specific example where you handled this under pressure?",
+      languageTip,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function answerUserInterviewQuestion(
+  input: AskQuestionInput,
+  cancelled?: AbortSignal,
+): Promise<AskQuestionAnswer> {
+  const roleLabel = input.roleLabel || naturalRolePhrase(input.role || "hr", input.role || "hr");
+  const level = input.level || "Fresher";
+  const companyKey = (input.companyType || "mnc").toLowerCase();
+  const companyDesc = COMPANY_STYLE_CONTEXT[companyKey] || companyKey;
+  const language = input.language || "English";
+
+  const system = [
+    "You are Lead Onto's senior Indian career & interview coach.",
+    "Answer the candidate's interview question with a natural, high-scoring, practical spoken answer tailored for Indian recruiters.",
+    "Match the selected job role, experience level, and company style (e.g., Banking/BFSI KYC & compliance, IT software engineering & projects, BPO empathy/CSAT, Startup ownership, Government ethics).",
+    "For Freshers, base examples on college projects, internships, hackathons, coursework, or campus responsibilities — never invent full-time job experience.",
+    "Return ONLY valid JSON matching the exact requested schema. Keep directAnswer clear, conversational, 60–110 words so it sounds natural spoken aloud in 40 seconds.",
+  ].join(" ");
+
+  const prompt = [
+    `Candidate's question: "${input.question.trim()}"`,
+    `Target Role: ${roleLabel}`,
+    `Experience Level: ${level}`,
+    `Company Style: ${companyDesc}`,
+    `Preferred Helper Language: ${language}`,
+    language !== "English"
+      ? `In "languageTip", write 1-2 short, practical coaching sentences in simple ${language} explaining how to deliver this answer confidently.`
+      : `In "languageTip", give 1 short spoken-delivery confidence tip in crisp English (e.g. pacing, eye contact, opening hook).`,
+    `Return JSON with keys: directAnswer (string), whyTheyAsk (string), keyPoints (array of 3-4 strings), mistakesToAvoid (array of 2-3 strings), followUpQuestion (string), languageTip (string).`,
+  ].join("\n");
+
+  const configured = getConfiguredProviderOrder();
+  // Prefer Gemini / Claude reasoning first for rich Q&A answers, then Groq / Grok.
+  const qaOrder: QuestionProvider[] = [
+    ...(["gemini", "claude", "groq", "grok"] as const).filter((p) => configured.includes(p)),
+  ];
+
+  for (const provider of qaOrder) {
+    if (cancelled?.aborted) break;
+    const timeout = AbortSignal.timeout(provider === "gemini" ? 18_000 : 14_000);
+    const signal = cancelled ? AbortSignal.any([cancelled, timeout]) : timeout;
+    try {
+      const raw = await runQaProvider(provider, system, prompt, signal);
+      const parsed = normalizeQaJson(raw);
+      if (parsed) return { ...parsed, provider };
+    } catch (err) {
+      pauseProvider(provider, err);
+      logGenerationFailure(provider, "set", "ask_question", err);
+    }
+  }
+
+  return {
+    directAnswer: `For a ${level} ${roleLabel} role in a ${companyDesc.split("(")[0]!.trim()} setting, start directly with your relevant background or core concept, walk through one specific project or situation using the STAR method (Situation, Task, Action, Result), and finish with how that helps the team from day one.`,
+    whyTheyAsk: "Interviewers check clarity of thought, practical fit for the company environment, and whether you back claims with real examples.",
+    keyPoints: [
+      "Give a 1-sentence direct headline answer first before adding details.",
+      "Use one concrete example from a project, internship, or past task with numbers or outcomes.",
+      `Tailor your example to what ${companyDesc.split("(")[0]!.trim()} teams value most.`,
+    ],
+    mistakesToAvoid: [
+      "Memorising robotic definitions without connecting them to real work.",
+      "Speaking for over 90 seconds without pausing at a clear takeaway.",
+    ],
+    followUpQuestion: "What was the toughest challenge or trade-off you faced in that situation?",
+    languageTip: "Speak slightly slower than normal conversation and pause briefly between your opening point and your example.",
+    provider: "fallback",
+  };
 }

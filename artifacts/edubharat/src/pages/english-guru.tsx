@@ -2928,12 +2928,12 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </p>
                       </div>
 
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-2 max-w-sm gap-2">
                         <Button
                           type="button"
                           onClick={handleTopMicClick}
                           disabled={!speech.isSupported}
-                          className={`min-h-14 h-14 rounded-xl font-bold text-sm px-4 justify-center shadow-2xs transition ${
+                          className={`min-h-8 h-8 rounded-lg font-bold text-xs px-2.5 justify-center shadow-2xs transition ${
                             speech.isListening
                               ? "bg-red-600 hover:bg-red-700 text-white animate-pulse"
                               : "border border-rose-200 bg-[#fff5f7] text-rose-900 hover:bg-rose-100"
@@ -2941,13 +2941,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         >
                           {speech.isListening ? (
                             <>
-                              <StopCircle className="h-4 w-4 mr-2 shrink-0" />
-                              <span>{copy.tapToStopSpeakBtn}</span>
+                              <StopCircle className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                              <span className="truncate">{copy.tapToStopSpeakBtn}</span>
                             </>
                           ) : (
                             <>
-                              <Mic className="h-4 w-4 mr-2 shrink-0" />
-                              <span>{copy.tapToSpeakBtn}</span>
+                              <Mic className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                              <span className="truncate">{copy.tapToSpeakBtn}</span>
                             </>
                           )}
                         </Button>
@@ -2957,10 +2957,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           variant="outline"
                           onClick={toggleLiveChat}
                           disabled={!speech.isSupported}
-                          className="h-11 rounded-xl border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 font-bold text-xs sm:text-sm px-4 justify-center"
+                          className="min-h-8 h-8 rounded-lg border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 font-bold text-xs px-2.5 justify-center"
                         >
-                          <PhoneCall className="w-4 h-4 mr-2 text-emerald-700 shrink-0" />
-                          <span>{copy.liveCallBtn}</span>
+                          <PhoneCall className="w-3.5 h-3.5 mr-1.5 text-emerald-700 shrink-0" />
+                          <span className="truncate">{copy.liveCallBtn}</span>
                         </Button>
                       </div>
 

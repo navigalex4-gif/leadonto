@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, resumeVersionsTable } from "@workspace/db";
 import {
+  answerUserInterviewQuestion,
   getConfiguredProviderOrder,
   isInterviewAiDisabled,
   QUESTION_PROVIDER_ORDER,
@@ -137,6 +138,34 @@ router.post("/interview/next-turn", async (req: Request, res: Response) => {
     req.log?.warn?.({ err }, "Interview turn endpoint failed");
     res.write(`data: ${JSON.stringify({ error: "Could not generate next interview turn" })}\n\n`);
     res.end();
+  }
+});
+
+const AskQuestionBodySchema = z.object({
+  question: z.string().trim().min(3).max(600),
+  role: z.string().max(60).optional(),
+  roleLabel: z.string().max(120).optional(),
+  level: z.string().max(40).optional(),
+  companyType: z.string().max(40).optional(),
+  language: z.string().max(40).optional(),
+});
+
+router.post("/interview/ask-question", async (req: Request, res: Response) => {
+  const parsed = AskQuestionBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Please enter a valid interview question (at least 3 characters)." });
+    return;
+  }
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  try {
+    const answer = await answerUserInterviewQuestion(parsed.data, controller.signal);
+    if (controller.signal.aborted) return;
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, answer });
+  } catch (err) {
+    req.log?.warn?.({ err }, "Interview ask-question failed");
+    res.status(500).json({ error: "Could not answer that question right now. Please try again." });
   }
 });
 
