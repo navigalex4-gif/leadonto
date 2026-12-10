@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Link } from "wouter";
 import { portraitPoster } from "@/components/avatar/speaking-portrait";
 import {
   Clock,
@@ -364,6 +365,13 @@ export function InterviewSetupScreen({
                 <span>इंटरव्यू शुरू करें · Begin</span>
                 <ArrowRight className="h-5 w-5" />
               </button>
+
+              <Link
+                href="/interview-ace/sprint"
+                className="min-h-[48px] w-full rounded-2xl border-2 border-orange-200 bg-orange-50 text-sm font-extrabold text-orange-700 flex items-center justify-center gap-2"
+              >
+                <span>⚡ 6-Minute Sprint · मुफ़्त और तेज़</span>
+              </Link>
 
               <div className="text-center text-[11px] text-slate-400 pt-1">
                 <span className="inline-flex items-center gap-1"><ShieldCheck className="h-3.5 w-3.5" /> Private practice session</span>

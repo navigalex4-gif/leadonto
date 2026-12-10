@@ -21,6 +21,7 @@ const EnglishGuruWords = lazy(() => import("@/pages/english-guru-words"));
 const EnglishGuruPractice = lazy(() => import("@/pages/english-guru-practice"));
 const ToolsPro = lazy(() => import("@/pages/tools-pro"));
 const InterviewAce = lazy(() => import("@/pages/interview-ace"));
+const InterviewSprint = lazy(() => import("@/pages/interview-sprint"));
 const RozgarSamachar = lazy(() => import("@/pages/rozgar-samachar"));
 const ResumeIntelligence = lazy(() => import("@/pages/resume-intelligence"));
 const CommunicationCheck = lazy(() => import("@/pages/communication-check"));
@@ -133,6 +134,9 @@ function Router() {
       </Route>
       <Route path="/interview-ace">
         <InterviewAce />
+      </Route>
+      <Route path="/interview-ace/sprint">
+        <InterviewSprint />
       </Route>
       <Route path="/rozgar-samachar">
         <Layout compact showFooter={false}>
