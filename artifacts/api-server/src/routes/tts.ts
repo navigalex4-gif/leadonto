@@ -111,7 +111,10 @@ async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
 // A teacher's model AND endpoint mode stay fixed for the duration of an active client session.
 const tutorSessions = new Map<string, TutorSessionLock>();
 const TUTOR_SESSION_TTL = 30 * 60 * 1000;
-const AUDIO_CACHE = new Map<string, { audio: Buffer; contentType: string; provider: string; voiceLabel: string }>();
+type AudioClip = { audio: Buffer; contentType: string; provider: string; voiceLabel: string; route?: TutorSessionLock };
+const AUDIO_CACHE = new Map<string, AudioClip>();
+const selectingVoice = new Map<string, Promise<void>>();
+const edgeSessions = new Map<string, { voice: string; touched: number }>();
 
 const CHARACTER_GENDER: Record<string, "female" | "male"> = {
   priya: "female", rohit: "male", maya: "female", arjun: "male",
@@ -427,7 +430,7 @@ async function generateGemini(
   locked?: { model: string; mode: TtsTransportMode; keyIndex?: number },
 ): Promise<{ audio: Buffer; model: string; mode: TtsTransportMode; keyIndex: number }> {
   const keys = getCandidateApiKeys();
-  const availableModels = await getLatestGeminiTtsModels(keys);
+  const availableModels = locked ? [] : await getLatestGeminiTtsModels(keys);
   // Start with the session-locked model (or the last known healthy global route)
   // so Q1 and Q2 never needlessly probe failing endpoints or switch voice timbre.
   const activeRoute = getPreferredGlobalRoute();
@@ -441,11 +444,12 @@ async function generateGemini(
   const transcriptPrompt = text;
 
   const modesForModel = (model: string): TtsTransportMode[] => {
+    if (locked) return [locked.mode];
     const is38 = /^gemini-3\.8/i.test(model);
     const defaultModes: TtsTransportMode[] = is38
       ? ["generateContent_styled", "interactions", "generateContent_plain"]
       : ["generateContent_plain"];
-    const hint = locked?.model === model ? locked.mode : (activeRoute?.model === model ? activeRoute.mode : undefined);
+    const hint = activeRoute?.model === model ? activeRoute.mode : undefined;
     return hint ? [...new Set([hint, ...defaultModes])] : defaultModes;
   };
 
@@ -570,7 +574,7 @@ type PendingEdgeRequest = {
 let edgeWorkerProc: ChildProcessWithoutNullStreams | null = null;
 let edgeWorkerReqSeq = 0;
 const pendingEdgeRequests = new Map<number, PendingEdgeRequest>();
-const IN_FLIGHT_TTS = new Map<string, Promise<{ audio: Buffer; contentType: string; provider: string; voiceLabel: string }>>();
+const IN_FLIGHT_TTS = new Map<string, Promise<AudioClip>>();
 
 function resetEdgeWorker(reason: string): void {
   const proc = edgeWorkerProc;
@@ -695,13 +699,7 @@ function resolveEdgeVoice(
   return { voice, voiceLabel: `${voice}(${character || gender})` };
 }
 
-async function generateEdge(
-  text: string,
-  language: string,
-  gender: "male" | "female",
-  character: string,
-): Promise<{ audio: Buffer; voice: string }> {
-  const { voice, voiceLabel } = resolveEdgeVoice(text, language, gender, character);
+async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>): Promise<{ audio: Buffer; voice: string }> {
   let audio: Buffer;
   try {
     audio = await runEdgeWorkerRequest({ text, voice }, 9_500);
@@ -758,18 +756,52 @@ router.post("/tts", async (req, res) => {
   for (const [key, session] of tutorSessions) {
     if (now - session.touched > TUTOR_SESSION_TTL) tutorSessions.delete(key);
   }
+  for (const [key, entry] of edgeSessions) {
+    if (now - entry.touched > TUTOR_SESSION_TTL) edgeSessions.delete(key);
+  }
+  // Parallel sentence preparation must share the first successful voice.
+  if (sessionKey) {
+    while (selectingVoice.has(sessionKey)) await selectingVoice.get(sessionKey);
+    if (res.destroyed) return;
+    if (!tutorSessions.has(sessionKey) && !edgeSessions.has(sessionKey)) {
+      let release!: () => void;
+      selectingVoice.set(sessionKey, new Promise<void>(resolve => { release = resolve; }));
+      const finish = () => {
+        res.off("finish", finish);
+        res.off("close", finish);
+        selectingVoice.delete(sessionKey);
+        release();
+      };
+      res.once("finish", finish);
+      res.once("close", finish);
+    }
+  }
   const lockedSession = sessionKey ? tutorSessions.get(sessionKey) : undefined;
-  const preferEdge = req.query.provider === "edge";
+  const lockedEdge = sessionKey ? edgeSessions.get(sessionKey) : undefined;
+  const remember = (clip: Pick<AudioClip, "route" | "provider" | "voiceLabel">) => {
+    if (!sessionKey || res.destroyed) return;
+    if (clip.route) {
+      if (tutorSessions.size >= 5000 && !tutorSessions.has(sessionKey)) tutorSessions.delete(tutorSessions.keys().next().value!);
+      tutorSessions.set(sessionKey, { ...clip.route, touched: Date.now() });
+    } else if (clip.provider === "edge") {
+      if (edgeSessions.size >= 5000 && !edgeSessions.has(sessionKey)) edgeSessions.delete(edgeSessions.keys().next().value!);
+      edgeSessions.set(sessionKey, { voice: clip.voiceLabel.split("(")[0]!, touched: Date.now() });
+    }
+  };
+  const preferEdge = Boolean(lockedEdge) || (!lockedSession && req.query.provider === "edge");
   const wantStream = req.query.stream === "1" && !preferEdge;
-  const resolvedEdge = preferEdge ? resolveEdgeVoice(cleaned, language, voiceGender, character) : null;
+  const resolvedEdge = lockedEdge ? { voice: lockedEdge.voice, voiceLabel: `${lockedEdge.voice}(${character})` }
+    : resolveEdgeVoice(cleaned, language, voiceGender, character);
+  const edgeKey = `edge:${resolvedEdge.voiceLabel}:${cleaned}`;
   const activeRoute = getPreferredGlobalRoute();
   const modelScope = lockedSession?.model ?? activeRoute?.model ?? "default";
   const modeScope = lockedSession?.mode ?? activeRoute?.mode ?? "default";
   const cacheKey = preferEdge
-    ? `edge:${resolvedEdge!.voiceLabel}:${cleaned}`
+    ? edgeKey
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
+    remember(cached);
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel, {
       "X-TTS-Cache": "HIT",
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
@@ -779,30 +811,31 @@ router.post("/tts", async (req, res) => {
 
   const failures: string[] = [];
 
-  const saveCache = (audio: Buffer, contentType: string, provider: string, voiceLabel: string, keyOverride?: string) => {
+  const saveCache = (audio: Buffer, contentType: string, provider: string, voiceLabel: string, keyOverride?: string, route?: TutorSessionLock) => {
     const key = keyOverride ?? cacheKey;
     if (AUDIO_CACHE.size > 800) {
       const oldestKey = AUDIO_CACHE.keys().next().value;
       if (oldestKey) AUDIO_CACHE.delete(oldestKey);
     }
-    AUDIO_CACHE.set(key, { audio, contentType, provider, voiceLabel });
+    AUDIO_CACHE.set(key, { audio, contentType, provider, voiceLabel, route });
   };
 
   const tryEdge = async () => {
-    let pending = IN_FLIGHT_TTS.get(cacheKey);
+    let pending = IN_FLIGHT_TTS.get(edgeKey);
     if (!pending) {
-      pending = generateEdge(cleaned, language, voiceGender, character)
+      pending = generateEdge(cleaned, resolvedEdge)
         .then((generated) => {
           const item = { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice };
-          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel);
+          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, edgeKey);
           return item;
         })
         .finally(() => {
-          IN_FLIGHT_TTS.delete(cacheKey);
+          IN_FLIGHT_TTS.delete(edgeKey);
         });
-      IN_FLIGHT_TTS.set(cacheKey, pending);
+      IN_FLIGHT_TTS.set(edgeKey, pending);
     }
     const result = await pending;
+    remember(result);
     sendAudio(res, result.audio, result.contentType, result.provider, result.voiceLabel, {
       "X-TTS-Cache": "MISS",
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
@@ -814,7 +847,7 @@ router.post("/tts", async (req, res) => {
     // Only skip streamGenerateContent when session mode is pinned exclusively to /interactions
     if (lockedSession?.mode === "interactions") return false;
     const keys = getCandidateApiKeys();
-    const availableModels = await getLatestGeminiTtsModels(keys);
+    const availableModels = lockedSession ? [] : await getLatestGeminiTtsModels(keys);
     const activeStreamRoute = getPreferredGlobalRoute();
     const orderedModels = [...new Set([
       ...(lockedSession?.model ? [lockedSession.model] : []),
@@ -847,6 +880,7 @@ router.post("/tts", async (req, res) => {
             streamMode === "generateContent_styled",
             () => {
               headersSent = true;
+              remember({ provider: "gemini", voiceLabel, route: { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() } });
               res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
               res.setHeader("Cache-Control", "no-store");
               res.setHeader("X-TTS-Provider", "gemini");
@@ -862,11 +896,8 @@ router.post("/tts", async (req, res) => {
             streamTimeoutMs,
           );
           if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model: streamModel, mode: streamMode, at: Date.now() };
-          if (sessionKey) {
-            tutorSessions.set(sessionKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
-          }
           const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-          saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey);
+          saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
           if (!res.writableEnded) res.end();
           return true;
         } catch (err) {
@@ -883,31 +914,26 @@ router.post("/tts", async (req, res) => {
   };
 
   const tryGemini = async () => {
-    let pending = IN_FLIGHT_TTS.get(cacheKey);
+    const pendingKey = preferEdge ? `gemini-fallback:${cacheKey}` : cacheKey;
+    let pending = IN_FLIGHT_TTS.get(pendingKey);
     if (!pending) {
       pending = generateGemini(cleaned, geminiVoice, style, lockedSession)
         .then((generated) => {
-          if (sessionKey) {
-            const existing = tutorSessions.get(sessionKey);
-            if (tutorSessions.size >= 5000 && !existing) {
-              const oldest = tutorSessions.keys().next().value;
-              if (oldest) tutorSessions.delete(oldest);
-            }
-            tutorSessions.set(sessionKey, { model: generated.model, mode: generated.mode, keyIndex: generated.keyIndex, touched: Date.now() });
-          }
+          const route = { model: generated.model, mode: generated.mode, keyIndex: generated.keyIndex, touched: Date.now() };
           const voiceLabel = `${generated.model}:${geminiVoice}(${character || voiceGender})`;
           const resolvedCacheKey = `gemini:${generated.model}:${generated.mode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-          const item = { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel };
-          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, resolvedCacheKey);
-          if (!lockedSession && !preferEdge) saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, cacheKey);
+          const item = { audio: generated.audio, contentType: "audio/wav", provider: "gemini", voiceLabel, route };
+          saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, resolvedCacheKey, route);
+          if (!lockedSession && !preferEdge && !activeRoute) saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, cacheKey, route);
           return item;
         })
         .finally(() => {
-          IN_FLIGHT_TTS.delete(cacheKey);
+          IN_FLIGHT_TTS.delete(pendingKey);
         });
-      IN_FLIGHT_TTS.set(cacheKey, pending);
+      IN_FLIGHT_TTS.set(pendingKey, pending);
     }
     const result = await pending;
+    remember(result);
     sendAudio(res, result.audio, result.contentType, result.provider, result.voiceLabel, {
       "X-TTS-Cache": "MISS",
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
@@ -916,7 +942,7 @@ router.post("/tts", async (req, res) => {
 
   if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    if (!lockedEdge) try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   } else {
     try {
       if (await tryGeminiStream()) return;
@@ -925,7 +951,7 @@ router.post("/tts", async (req, res) => {
     }
     // Fallback to Gemini TTS then Edge
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    if (!lockedSession) try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   }
 
   res.status(503).json({ error: "All TTS providers failed", details: ["Speech temporarily unavailable; no alternative tutor voice was used."] });

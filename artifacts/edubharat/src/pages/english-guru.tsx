@@ -16,7 +16,7 @@ import { useProgress } from "@/lib/use-progress";
 import { useGeminiStream } from "@/lib/use-gemini-stream";
 import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { useSpeechRecognition } from "@/lib/use-speech-recognition";
-import { useGoogleTTS, unlockAudio, prefetchTtsAudio } from "@/lib/use-edge-tts";
+import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
 import { useStudentProfile } from "@/lib/use-student-profile";
 import { AnimatedAvatar } from "@/components/avatar";
 import { TUTORS, getTutorById } from "@/lib/tutors";
@@ -484,6 +484,10 @@ function wasPreviousTurnClarification(history: { role: "user" | "ai"; text: stri
   const lastAi = [...history].reverse().find((m) => m.role === "ai")?.text ?? "";
   if (!lastAi) return false;
   return /\b(?:didn'?t|couldn'?t|did not|could not)\s+(?:quite\s+)?(?:catch|hear|understand)\b|\b(?:say|repeat)\s+(?:that|it)\s+(?:again|once more)\b|\b(?:unclear|clarify|come again|pardon|mean by)\b|एक बार फिर|दोबारा बता|समझ नहीं|फिर से (?:बता|कह)/i.test(lastAi);
+}
+
+function hasNonLatinLetters(text: string) {
+  return /(?=\p{L})\P{Script=Latin}/u.test(text);
 }
 
 const INDIC_SCRIPT_CHARACTER = /[\u0900-\u0D7F\u0600-\u06FF]/u;
@@ -1618,6 +1622,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const isDirectLanguageRequest = Boolean(
           languageRequest
           && directLanguageCommand
+          && (uiLang !== "English" || /^(?:please\s+)?(?:(?:can|could) you\s+)?(?:switch(?: the helper language)? to|speak(?: to me)?(?: in)?|respond in|reply in|use)\s+\w+(?:\s+(?:please|from now on))?[.!?]*$/i.test(userMsg.trim()))
           && languageRequest !== uiLang
           && !translationRequested
           && !/(?:translate|meaning\s+of|what\s+(?:is|does|do|did)\s+(?:this|that))/i.test(userMsg),
@@ -1706,6 +1711,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           // script when the learner asks for a language it already has selected.
           if (languageRequest !== uiLang) {
             setUiLang(languageRequest);
+            saveLanguageSettings({ helpLang: languageRequest });
             updateProfile({ preferredLanguage: languageRequest });
           }
           response = languageRequest === "Hindi"
@@ -1794,7 +1800,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               nativeInputDetected,
             );
             if (!firstClean || firstClean.length < 8) return;
-            if (isEnglishNative && INDIC_SCRIPT_CHARACTER.test(firstClean)) return;
+            if (isEnglishNative && hasNonLatinLetters(firstClean)) return;
             firstSentenceStarted = true;
             spokenFirstText = firstClean;
             setConvFlowState("ai-speaking");
@@ -1973,12 +1979,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             );
           // Enforce English-only replies when Helper Language is English and no
           // explicit native translation was requested.
-          if (!replyUsesNativeLanguage && !translationRequested && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(cleanResponse)) {
-            const englishOnly = cleanResponse
-              .replace(/[\u0900-\u0D7F\u0600-\u06FF]+/gu, " ")
-              .replace(/\s+/g, " ")
-              .trim();
-            cleanResponse = englishOnly.length >= 12 ? englishOnly : variedFallback(userMsg, isSilenceProbe);
+          if (!replyUsesNativeLanguage && hasNonLatinLetters(cleanResponse)) {
+            const fallback = variedFallback(userMsg, isSilenceProbe);
+            cleanResponse = hasNonLatinLetters(fallback) ? "Could you say that another way? I’ll help you express it in English." : fallback;
           }
           if (
             turnKind === "conversation"
@@ -2051,13 +2054,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               earlyState.markTailPlanned();
               const tailNativeLanguage = replyUsesNativeLanguage ? replyNativeLanguage : undefined;
               const tailForceNative = nativeInputDetected || translationRequested || isDirectLanguageRequest;
-              prefetchTtsAudio(tail, "English", {
-                voiceGender: tutor.voiceGender,
-                voiceStyle: tutor.voiceStyle,
-                rate: ENGLISH_GURU_SPEECH_RATE,
-                nativeLanguage: tailNativeLanguage,
-                forceNativeLanguage: tailForceNative,
-              });
               speakRef.current(tail, "English", releaseTurn, {
                 queueSpeech: true,
                 voiceGender: tutor.voiceGender,
@@ -2188,18 +2184,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     return () => clearInterval(id);
   }, [liveChat]);
 
+  const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
+  const greetingStyle = `Warm Indian English. ${TUTOR_TTS_DELIVERY[tutor.id]}`;
+  const { prepare } = synth;
   useEffect(() => {
-    const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
-    prefetchTtsAudio(intro, "English", {
-      voiceGender: tutor.voiceGender,
-      voiceStyle: tutor.voiceStyle,
-      rate: ENGLISH_GURU_SPEECH_RATE,
-    });
-  }, [tutor.name, tutor.voiceGender, tutor.voiceStyle]);
+    void prepare(intro, "English", { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, speechStyle: greetingStyle });
+  }, [prepare, intro, greetingStyle, tutor.voiceGender, tutor.voiceStyle]);
 
   const startLiveGreeting = useCallback(() => {
     const generation = liveTurnGenerationRef.current;
-    const intro = `Hi, I’m ${tutor.name}, your English teacher. What would you like to practise today?`;
     aiBusyRef.current = true;
     speechRef.current.pause();
     setConvHistory(h => [...h, { role: "ai", text: intro }]);
@@ -2222,9 +2215,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 20000);
     void speakRef.current(intro, "English", release, {
       voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle,
-      rate: ENGLISH_GURU_SPEECH_RATE,
+      rate: ENGLISH_GURU_SPEECH_RATE, speechStyle: greetingStyle,
     });
-  }, [tutor.name, tutor.voiceGender, tutor.voiceStyle, synth]);
+  }, [intro, greetingStyle, tutor.voiceGender, tutor.voiceStyle, synth]);
 
   const toggleLiveChat = useCallback(async () => {
     // Unlock browser autoplay policy synchronously within the user-gesture stack.
@@ -2485,6 +2478,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const handleLanguageSelect = useCallback((nextLang: string) => {
     const normalized = normalizeHelperLanguage(nextLang);
     if (normalized === uiLang) return;
+    if (aiBusyRef.current || ttsSpeakingRef.current) {
+      cancelActiveTurn();
+      if (liveChatRef.current && !livePausedRef.current) {
+        speechRef.current.blockFor(0);
+        speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
+        setConvFlowState("user-speaking");
+      } else setConvFlowState("idle");
+    }
+    lastLanguageTaskRef.current = null;
     setUiLang(normalized);
     saveLanguageSettings({ helpLang: normalized });
     updateProfile({ preferredLanguage: normalized });
@@ -2503,7 +2505,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
         ),
       );
     }
-  }, [uiLang, updateProfile]);
+  }, [uiLang, updateProfile, cancelActiveTurn]);
 
   const handlePickScenario = useCallback((scenario: Scenario) => {
     unlockAudio();
@@ -2591,7 +2593,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           balance={balance}
           guestLiveLeft={guestLiveLeft}
           uiLang={uiLang}
-          setUiLang={setUiLang}
+          setUiLang={handleLanguageSelect}
           level={level}
           setLevel={setLevel}
           tutor={tutor}
@@ -3095,7 +3097,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               <Sparkles className="h-3.5 w-3.5 animate-spin" />
                               <span>{copy.thinkingLabel}</span>
                             </div>
-                            {aiText ? (
+                            {aiText && (uiLang !== "English" || !hasNonLatinLetters(aiText)) ? (
                               <WordPowerText
                                 text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
                                 onWordClick={openWordCard}

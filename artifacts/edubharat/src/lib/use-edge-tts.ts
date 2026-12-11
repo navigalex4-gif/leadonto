@@ -152,8 +152,8 @@ let _activePcmSources: AudioBufferSourceNode[] = [];
 const _audioBlobCache = new Map<string, Blob>();
 const _audioBlobInFlight = new Map<string, Promise<Blob | null>>();
 
-function getBlobCacheKey(text: string, language: string, gender: "male" | "female", voiceStyle?: string): string {
-  return `${(voiceStyle ?? gender).trim().toLowerCase()}:${language}:${text.trim()}`;
+function getBlobCacheKey(text: string, language: string, gender: string, options: GoogleSpeakOptions): string {
+  return JSON.stringify([options.voiceSession, options.voiceStyle, gender, language, options.speechStyle, options.nativeLanguage, text.trim()]);
 }
 
 function getPlayableAudioCtx(): AudioContext | null {
@@ -488,7 +488,8 @@ function isAllowedLockedVoice(
   provider: string | null,
   selectedVoice: string | null,
 ): boolean {
-  if (!LOCKED_TUTOR_VOICES.has(tutorKey) || !selectedVoice) return true;
+  if (!LOCKED_TUTOR_VOICES.has(tutorKey)) return true;
+  if (!selectedVoice || !selectedVoice.endsWith(`(${tutorKey})`)) return false;
   if (provider === "edge") {
     const expectedEdge = TUTOR_EDGE_VOICES[tutorKey];
     return Boolean(expectedEdge && selectedVoice.startsWith(`${expectedEdge}(`))
@@ -648,7 +649,7 @@ function prefetchChunkToCache(
   options: GoogleSpeakOptions,
 ): Promise<Blob | null> {
   const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
-  const cacheKey = getBlobCacheKey(chunk.text, chunk.language, gender, styleKey || undefined);
+  const cacheKey = getBlobCacheKey(chunk.text, chunk.language, gender, options);
   const existing = _audioBlobCache.get(cacheKey);
   if (existing) return Promise.resolve(existing);
   const inFlight = _audioBlobInFlight.get(cacheKey);
@@ -657,9 +658,9 @@ function prefetchChunkToCache(
   const p = fetchChunkBlob({ text: chunk.text.trim(), language: chunk.language }, gender, {
     ...options,
     voiceStyle: styleKey || undefined,
-  })
+  }, AbortSignal.timeout(options.firstAudioTimeoutMs ?? 20_000))
     .then(async (res) => {
-      if (!res.ok) return null;
+      if (!res.ok || !isAllowedLockedVoice(styleKey, res.headers.get("X-TTS-Provider"), res.headers.get("X-TTS-Voice"))) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith("audio/") || blob.size < 512) return null;
       if (_audioBlobCache.size > 40) {
@@ -681,17 +682,10 @@ function prefetchChunkToCache(
  * Warm both the server RAM cache and the local client Blob cache for an upcoming
  * greeting or static phrase so playback begins instantaneously when triggered.
  */
-export function prefetchTtsAudio(
-  text: string,
-  language = "English",
-  options: GoogleSpeakOptions = {},
-): void {
-  if (typeof window === "undefined" || !text.trim()) return;
-  const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
-  const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
-  const gender: "male" | "female" =
-    MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
-  void prefetchChunkToCache({ text: text.trim(), language }, gender, options);
+function namedSpeechChunks(text: string, language: string, options: GoogleSpeakOptions): SpeechChunk[] {
+  return !options.nativeLanguage && !/[\u0900-\u0D7F\u0600-\u06FF]/u.test(text)
+    ? splitSentenceChunks(text.trim()).map(sentence => ({ text: sentence, language }))
+    : [{ text: text.trim(), language }];
 }
 
 async function playPcmStreamResponse(
@@ -880,7 +874,7 @@ function playChunkChain(
   // Start prefetching chunk+1 immediately so sentence transitions have ~0ms gap
   prefetchNextChunk(chunks, index + 1, gender, options);
 
-  const blobCacheKey = getBlobCacheKey(chunkText, language, gender, options.voiceStyle);
+  const blobCacheKey = getBlobCacheKey(chunkText, language, gender, options);
 
   const loadAudioBlob = async (): Promise<Blob | "pcm-handled" | null> => {
     const cachedBlob = _audioBlobCache.get(blobCacheKey);
@@ -1079,6 +1073,19 @@ export function useGoogleTTS() {
   const ownerRef = useRef(false);
   const voiceSessionRef = useRef("");
 
+  const sessionId = useCallback(() => {
+    voiceSessionRef.current ||= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return voiceSessionRef.current;
+  }, []);
+
+  const prepare = useCallback(async (text: string, language: string, options: GoogleSpeakOptions) => {
+    if (!text.trim() || !options.voiceStyle || !LOCKED_TUTOR_VOICES.has(options.voiceStyle)) return false;
+    const scoped = { ...options, voiceSession: sessionId() };
+    const clips = await Promise.all(namedSpeechChunks(text, language, scoped).map(chunk =>
+      prefetchChunkToCache(chunk, options.voiceGender === "male" ? "male" : "female", scoped)));
+    return clips.length > 0 && clips.every(Boolean);
+  }, [sessionId]);
+
   // Register / deregister global-stop listener on mount / unmount
   useEffect(() => {
     const onGlobalStop = () => {
@@ -1130,19 +1137,9 @@ export function useGoogleTTS() {
       // begins. This prevents overlapping voices and preserves every response
       // instead of cutting the current speaker off when a new request arrives.
       const isLockedTutor = LOCKED_TUTOR_VOICES.has(styleKey);
-      if (isLockedTutor && !voiceSessionRef.current) {
-        voiceSessionRef.current = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      }
-      // Mixed/native replies stay a single chunk to preserve natural bilingual prosody.
-      // Multi-sentence English replies split cleanly by sentence under the same
-      // locked voiceSession so sentence 1 plays sooner while sentence 2 prefetches.
-      const hasNativeChars = /[\u0900-\u0D7F\u0600-\u06FF]/u.test(text);
-      const chunks = isLockedTutor
-        ? (!options.nativeLanguage && !hasNativeChars
-            ? splitSentenceChunks(text.trim()).map((sentence) => ({ text: sentence, language }))
-            : [{ text: text.trim(), language }])
+      const chunks = isLockedTutor ? namedSpeechChunks(text, language, options)
         : splitIntoSpeechChunks(text, language, options.nativeLanguage, options.forceNativeLanguage);
-      if (isLockedTutor) options = { ...options, voiceStyle: styleKey, voiceSession: voiceSessionRef.current };
+      if (isLockedTutor) options = { ...options, voiceStyle: styleKey, voiceSession: sessionId() };
       if (chunks.length === 0) {
         if (ownerRef.current) { ownerRef.current = false; setIsSpeaking(false); }
         onEnd?.();
@@ -1167,10 +1164,11 @@ export function useGoogleTTS() {
       }
       runNextQueuedSpeech();
     },
-    [],
+    [sessionId],
   );
 
   return {
+    prepare,
     isSpeaking,
     isSupported: true as const,
     speak,

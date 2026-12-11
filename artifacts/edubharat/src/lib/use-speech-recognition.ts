@@ -373,9 +373,10 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     if (!streamRef.current || utteranceRecorderRef.current) return;
     try {
       const recorder = createSafeMediaRecorder(streamRef.current);
-      utteranceRecorderChunksRef.current = [];
+      const chunks: Blob[] = [];
+      utteranceRecorderChunksRef.current = chunks;
       recorder.ondataavailable = (event) => {
-        if (event.data.size) utteranceRecorderChunksRef.current.push(event.data);
+        if (event.data.size) chunks.push(event.data);
       };
       recorder.start();
       utteranceRecorderRef.current = recorder;
@@ -516,6 +517,8 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       if (contextRef.current.state === "suspended") {
         await contextRef.current.resume().catch(() => {});
       }
+      if (generation !== generationRef.current || !shouldContinueRef.current || Date.now() < blockedUntilRef.current) return;
+      streamRef.current.getAudioTracks().forEach(track => { track.enabled = true; });
       setError(null);
       if (warmupTimerRef.current !== null) clearTimeout(warmupTimerRef.current);
       if (alreadyWarm) {
@@ -717,6 +720,15 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     setStatus("idle");
   }, [clearTimers, stopMonitoring]);
 
+  const suspend = useCallback(() => {
+    shouldContinueRef.current = false;
+    onPhraseRef.current = null;
+    generationRef.current++;
+    transcribingRef.current = false;
+    streamRef.current?.getAudioTracks().forEach(track => { track.enabled = false; });
+    pause();
+  }, [pause]);
+
   const stop = useCallback(() => {
     shouldContinueRef.current = false;
     onPhraseRef.current = null;
@@ -855,6 +867,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     reset,
     blockFor,
     suppressUntil,
+    suspend,
     pause,
   };
 }

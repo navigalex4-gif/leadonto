@@ -176,6 +176,13 @@ function grade(score: number): { label: string; color: string; bg: string } {
   return { label: "Needs Work", color: "text-red-700", bg: "bg-red-50 border-red-200" };
 }
 
+const INTERVIEW_VOICE_STYLE = "Natural Indian English conversational interviewer.";
+
+function interviewSpeechLanguage() {
+  const settings = getSavedLanguageSettings();
+  return settings.questionLang === "english" ? "English" : settings.helpLang;
+}
+
 function formatTime(totalSeconds: number): string {
   const m = Math.floor(totalSeconds / 60);
   const s = Math.floor(totalSeconds % 60);
@@ -1013,7 +1020,7 @@ function InterviewAceContent() {
     (text: string, opts: { voiceGender?: "male" | "female"; voiceStyle?: string; pitch?: number; rate?: number }) => {
       const ttsText = cleanForSpeech(text);
       if (!ttsText) return;
-      speech.pause();
+      speech.suspend();
       // Clear any previous safety timer before starting fresh
       if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
       setCoachSpeaking(true);
@@ -1023,22 +1030,18 @@ function InterviewAceContent() {
         coachSafetyTimerRef.current = null;
         synth.stop();
         turnInFlightRef.current = false;
-        speech.suppressUntil(Date.now() + 200);
-        speech.blockFor(0);
         setCoachSpeaking(false);
         resumeInterviewListeningRef.current?.();
       }, safetyMs);
-      void synth.speak(ttsText, getSavedLanguageSettings().questionLang === "english" ? "English" : getSavedLanguageSettings().helpLang, () => {
+      void synth.speak(ttsText, interviewSpeechLanguage(), () => {
         if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
         turnInFlightRef.current = false;
-        speech.suppressUntil(Date.now() + 200);
-        speech.blockFor(0);
         setCoachSpeaking(false);
         resumeInterviewListeningRef.current?.();
       }, {
         ...opts,
         firstAudioTimeoutMs,
-        speechStyle: "Natural Indian English conversational interviewer.",
+        speechStyle: INTERVIEW_VOICE_STYLE,
         // Keep interviewer replies brisk and conversational so the candidate
         // gets the next question within the live-turn budget.
         rate: Math.min(
@@ -1059,8 +1062,7 @@ function InterviewAceContent() {
   const interruptCoach = useCallback(() => {
     if (coachSafetyTimerRef.current) { clearTimeout(coachSafetyTimerRef.current); coachSafetyTimerRef.current = null; }
     synth.stop();
-      speech.suppressUntil(Date.now() + 900);
-    speech.blockFor(450);
+    resumeInterviewListeningRef.current?.();
     setCoachSpeaking(false);
   }, [speech, synth]);
   const { profile, updateProfile } = useStudentProfile();
@@ -1286,6 +1288,29 @@ function InterviewAceContent() {
   const domainExpertise = `Interview round: ${roundLabel}. Use this round to choose the competency and the selected role to frame the scenario. For self-introduction focus on presenting relevant experience. For communication assess audience, clarity and listening. For campus interviews accept examples from coursework. Ask one question at a time and probe the candidate’s own example.\n${functionalKnowledgeFor(questionRole, interviewRoleLabel)}
 ${questionFrameworkFor(questionRole, interviewRoleLabel, experience, profile.industryPreference)}`;
   const currentQ = questions[currentIdx];
+  const { prepare } = synth;
+  const prepareQuestion = useCallback((text: string) => prepare(cleanForSpeech(text), interviewSpeechLanguage(), {
+    voiceStyle: coach.voiceStyle, voiceGender: coach.gender, speechStyle: INTERVIEW_VOICE_STYLE,
+  }), [prepare, coach.voiceStyle, coach.gender]);
+  const standbyQuestion = useRef<{ index: number; area: string; text: string; settings: string; ready: boolean } | null>(null);
+  useEffect(() => {
+    if (phase !== "interview" || !currentQ?.question || endingRef.current) return;
+    const asked = questionsRef.current.map(q => q.question);
+    const area = areaForBeat(beatIdxRef.current + 1, { durationMin: duration, experience, type, roleLabel: interviewRoleLabel });
+    const plan = preparedQuestions.current[area.key];
+    const question = plan && !isRepeatedInterviewQuestion(plan, asked) ? plan
+      : nextUnusedInterviewQuestion(asked, area.key, interviewRoleLabel, questionRole, experience, questionVariationRef.current);
+    const { questionLang, helpLang } = getSavedLanguageSettings();
+    const standby = { index: currentIdx, area: area.key, text: question, settings: `${questionLang}:${helpLang}`, ready: false };
+    standbyQuestion.current = standby;
+    void localizeInterviewQuestion(question).then(async text => {
+      if (standbyQuestion.current !== standby) return;
+      standby.text = text;
+      standby.ready = await prepareQuestion(text);
+    });
+    return () => { standbyQuestion.current = null; };
+  }, [phase, currentIdx, currentQ?.question, duration, experience, type, interviewRoleLabel, questionRole, prepareQuestion, helperLanguage]);
+
   const answeredCount = questions.filter(q => q.answer).length;
 
   // Answer pacing clock. Runs only while the candidate is actually answering
@@ -1603,7 +1628,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       if (isRecording) { setIsRecording(false); speech.stop(); }
     } else if (isStreaming || synth.isSpeaking) {
       clearAutoSubmitTimer();
-      if (isRecording) { setIsRecording(false); speech.pause(); }
+      if (isRecording) { setIsRecording(false); speech.suspend(); }
     }
   }, [phase, isStreaming, synth.isSpeaking, isRecording, speech, clearAutoSubmitTimer]);
 
@@ -1814,7 +1839,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       resetStream();
       setCoachThinking(false);
       setIsRecording(false);
-      speech.pause();
+      speech.suspend();
       setCoachSpeaking(true);
       const asked = questionsRef.current.map(q => q.question);
       const recoveryArea = areaForBeat(beatIdxRef.current + 1, {
@@ -1846,7 +1871,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     }, 2_000);
     clearAutoSubmitTimer();
     setIsRecording(false);
-    speech.pause();
+    speech.suspend();
     // Lock the coach-speaking flag BEFORE the async stream call so the auto-listen
     // effect never sees a window where isRecording=false AND coachSpeaking=false AND
     // isStreaming=false all at once (which would make it restart the mic mid-processing).
@@ -1941,6 +1966,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       directive = `Keep the interview varied, but do not sound like you are changing sections. Use one concrete detail from ${firstName}'s answer as a brief bridge. Then ask one fresh question in the new area — ${area.label}. Focus on: ${areaFocus}. If their answer included a real example, probe a decision, trade-off or result; if it was vague, ask for one simple practical detail.`;
     }
 
+    const turnStartedAt = performance.now();
     let response: string;
     const STREAM_DEADLINE_MS = 1_250;
     const streamDeadlinePromise = new Promise<string>(resolve =>
@@ -2096,6 +2122,19 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       nextQuestion = await Promise.race([localizeInterviewQuestion(nextQuestion), new Promise<string>(resolve => setTimeout(() => resolve(nextQuestion!), 150))]);
     }
     if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
+    const standby = standbyQuestion.current;
+    if (!willRetry && standby?.ready && standby.index === currentIdx && standby.area === area.key &&
+        standby.settings === `${langSettings.questionLang}:${langSettings.helpLang}` && standby.text !== nextQuestion) {
+      // A role-specific question is ready to play. Prefer an answer-specific
+      // follow-up when its audio can also start within the live turn budget.
+      const remainingMs = Math.max(0, 1_550 - (performance.now() - turnStartedAt));
+      const tailoredReady = remainingMs > 0 && await Promise.race([
+        prepareQuestion(nextQuestion),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), remainingMs)),
+      ]);
+      if (!tailoredReady) nextQuestion = standby.text;
+    }
+    if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
     // Commit the beat advance + retry counter now that we have a valid question.
     beatIdxRef.current = targetBeatIdx;
     retryRef.current = nextRetry;
@@ -2104,7 +2143,6 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setAnswer("");
     answerRef.current = "";
     setIsRecording(false);
-    speech.blockFor(0);
     const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
     speakCoach(nextQuestion, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
   }, [currentQ, currentIdx, experience, duration, elapsedSeconds, coach, stream, resetStream, synth, typeMeta, interviewRoleLabel, domainExpertise, buildProfileSummary, buildTranscript, clearAutoSubmitTimer, speech, profile, rewardCompletedAnswer]);
@@ -2123,7 +2161,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   useEffect(() => {
     handleUnclearSpeechRef.current = () => {
       if (endingRef.current || turnInFlightRef.current || phaseRef.current !== "interview") return;
-      speech.pause();
+      speech.suspend();
       setIsRecording(false);
       clearAutoSubmitTimer();
       setAnswer("");
@@ -2280,12 +2318,13 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
 
   useEffect(() => {
     resumeInterviewListeningRef.current = () => {
-      if (phaseRef.current !== "interview" || !autoListenEnabled || endingRef.current) return;
+      if (phaseRef.current !== "interview" || !speech.isSupported || !autoListenEnabled || endingRef.current) return;
       turnInFlightRef.current = false;
       setIsRecording(true);
       speech.blockFor(0);
       speech.startContinuous(handleCandidatePhrase);
     };
+    return () => { resumeInterviewListeningRef.current = null; };
   }, [autoListenEnabled, speech, handleCandidatePhrase]);
 
   useEffect(() => {
