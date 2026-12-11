@@ -2640,6 +2640,22 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       ]
     : suggestions;
 
+  const creditChip = (
+    <>
+    {user ? (
+                <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 sm:px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap">
+                  <span>{balance ?? "…"} cr</span>
+                </Link>
+              ) : (
+                <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-3 py-1 text-xs font-bold min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap ${
+                  guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                }`}>
+                  {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
+                </Link>
+              )}
+    </>
+  );
+
   return (
     <div ref={workspaceRef} className="english-workspace guru-workspace-shell mx-auto w-full min-w-0">
       <div className="guru-persistent-header min-w-0">
@@ -2667,7 +2683,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             title={copy.helperLangExplain}
           >
             <Globe className="h-3.5 w-3.5 text-orange-700 shrink-0" aria-hidden="true" />
-            <span className="text-xs font-extrabold text-orange-900 whitespace-nowrap">Helper Language:</span>
+            <span className="text-xs font-extrabold text-orange-900 whitespace-nowrap"><span className="max-sm:hidden">Helper Language:</span><span className="sm:hidden">Helper:</span></span>
             <Select value={uiLang} onValueChange={handleLanguageSelect}>
               <SelectTrigger
                 className="h-7 sm:h-8 min-h-7 sm:min-h-[34px] text-xs min-w-[85px] sm:min-w-[145px] rounded-full border-0 bg-white px-2.5 font-bold text-slate-900 shadow-none focus:ring-1 focus:ring-orange-400"
@@ -2690,6 +2706,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
               </SelectContent>
             </Select>
           </div>
+
+        <div className="guru-credit-mobile sm:hidden">{creditChip}</div>
 
         <div className="guru-session-options flex flex-wrap items-center gap-1">
           <label className="guru-practice-control inline-flex items-center gap-1 rounded-full border bg-white px-2 text-xs font-semibold">
@@ -2725,17 +2743,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             {copy.levelCheckBtn}
           </Button>
 
-          {user ? (
-            <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 sm:px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap">
-              <span>{balance ?? "…"} cr</span>
-            </Link>
-          ) : (
-            <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-3 py-1 text-xs font-bold min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap ${
-              guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-emerald-50 border-emerald-200 text-emerald-800"
-            }`}>
-              {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
-            </Link>
-          )}
+          <span className="contents max-sm:hidden">{creditChip}</span>
 
           {hasUserMessages && (
             <Button
@@ -2904,8 +2912,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                     </div>
                   ) : (
                     /* Standard First-Time Mode: Unmistakably clear Speaking vs Live Call + Text */
-                    <div className="space-y-3">
-                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="guru-std space-y-3 max-sm:space-y-0">
+                      <div className="guru-std-head flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-xs font-extrabold uppercase tracking-wide text-slate-700">
                           {copy.yourReplyHeading}
                         </p>
@@ -2930,7 +2938,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-2 max-w-sm gap-2">
+                      <div className="guru-std-buttons grid grid-cols-2 max-w-sm gap-2">
                         <Button
                           type="button"
                           onClick={handleTopMicClick}
@@ -2966,7 +2974,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                         </Button>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <div className="guru-std-note flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                         {user ? (
                           <span>
                             Live Call uses 1 credit / 12 min · Guided replies &amp; text help are included ({balance ?? "…"} credits available)

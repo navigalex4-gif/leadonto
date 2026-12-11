@@ -571,3 +571,85 @@
   .guru-call-controls[data-live="true"] > div > div:last-child > div:last-child { flex: 1 1 auto; justify-content: flex-end; }
   .guru-voice-meter-row { gap: .2rem; }
 }
+
+/* ── English Guru on phones: give the conversation the room (every control kept) ── */
+@media (max-width: 639px) {
+  /* Header: row 1 = home | helper language | credits, row 2 = all options, nothing cut off. */
+  .guru-persistent-header .leadonto-navbar > div,
+  [data-testid="interview-shell"] .leadonto-navbar > div { height: 2.25rem; }
+  .guru-session-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .15rem .25rem;
+    margin-block: .125rem;
+    padding: .15rem .25rem;
+  }
+  .guru-session-header > div:first-child { min-width: 0; }
+  .guru-session-header .guru-helper-control { justify-self: start; min-width: 0; max-width: 100%; }
+  .guru-session-header .guru-credit-mobile { justify-self: end; }
+  .guru-session-header .guru-credit-mobile a { min-height: 1.65rem; height: 1.65rem; padding-inline: .5rem; }
+  .guru-session-options {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: .25rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .guru-session-options::-webkit-scrollbar { display: none; }
+  .guru-session-options > * { flex: 0 0 auto; }
+
+  /* Voice card (before a live call): small avatar + one-line heading, full-width buttons, tiny note. */
+  .guru-call-controls:not([data-live="true"]) {
+    padding: .3rem .4rem;
+    row-gap: .25rem;
+    column-gap: .4rem;
+  }
+  .guru-call-controls:not([data-live="true"]) figure .relative > div {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: .75rem;
+  }
+  .guru-call-controls:not([data-live="true"]) .guru-std { display: contents; }
+  .guru-call-controls:not([data-live="true"]) .guru-std-head { gap: 0; min-width: 0; align-self: center; }
+  .guru-call-controls:not([data-live="true"]) .guru-std-head p { line-height: 1.2; }
+  .guru-call-controls:not([data-live="true"]) .guru-std-head p:first-child { font-size: .6875rem; }
+  .guru-call-controls:not([data-live="true"]) .guru-std-head p:last-child { font-size: .625rem; }
+  .guru-call-controls:not([data-live="true"]) .guru-std-buttons {
+    grid-column: 1 / -1;
+    max-width: none;
+    gap: .3rem;
+  }
+  .guru-call-controls:not([data-live="true"]) .guru-std-buttons button {
+    height: 2rem;
+    min-height: 2rem;
+    padding-inline: .4rem;
+    font-size: .72rem;
+  }
+  .guru-call-controls:not([data-live="true"]) .guru-std-note {
+    grid-column: 1 / -1;
+    gap: .1rem;
+    font-size: .625rem;
+    line-height: 1.25;
+  }
+
+  /* Conversation: tighter gaps so more of the chat is on screen. */
+  .guru-workspace-content { padding-top: .125rem; padding-bottom: .25rem; }
+  .guru-transcript .space-y-3 > * + * { margin-top: .375rem; }
+
+  /* Reply bar: slim input row + two equal-width tools underneath. */
+  .guru-reply-bar { padding: .25rem .5rem max(.25rem, env(safe-area-inset-bottom)); }
+  .guru-reply-form { gap: .25rem; }
+  .guru-reply-form > input,
+  .guru-reply-form > button[type="submit"] { height: 2.25rem; min-height: 2.25rem; }
+  .guru-reply-tools { flex-wrap: nowrap; gap: .25rem; }
+  .guru-reply-tools > .guru-reply-toggle {
+    flex: 1 1 0;
+    min-height: 1.75rem;
+    height: 1.75rem;
+    padding: 0 .5rem;
+    font-size: .6875rem;
+  }
+}
