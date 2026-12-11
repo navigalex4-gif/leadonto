@@ -2906,6 +2906,29 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={() => {
+              const weakest = answered
+                .slice()
+                .sort((a, b) => (a.score ?? 10) - (b.score ?? 10))
+                .slice(0, 3)
+                .map(q => q.question);
+              try {
+                sessionStorage.setItem("sprint-seed", JSON.stringify({
+                  role: type,
+                  roleLabel: typeMeta.label.split(" · ")[0],
+                  level: experience,
+                  questions: weakest,
+                }));
+              } catch { /* sprint still works without the seed */ }
+              setLocation("/interview-ace/sprint");
+            }}
+            className="mx-auto mb-4 flex min-h-[48px] w-full max-w-md items-center justify-center gap-2 rounded-2xl border-2 border-orange-200 bg-orange-50 px-4 text-sm font-extrabold text-orange-700 active:scale-[.99]"
+          >
+            <span>⚡ कमज़ोर जवाब? 6-Minute Sprint में दोबारा अभ्यास करें</span>
+          </button>
+
           {report ? (
             <>
               {(() => {

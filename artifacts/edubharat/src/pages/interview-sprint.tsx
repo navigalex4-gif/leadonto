@@ -26,6 +26,22 @@ const ROLES = [
   { value: "banking", label: "Banking" },
 ];
 
+/** Written by the Interview Ace report screen so the sprint drills that interview's weak answers. */
+type SprintSeed = { role: string; roleLabel?: string; level?: string; questions: string[] };
+
+function readSeed(): SprintSeed | null {
+  try {
+    const raw = sessionStorage.getItem("sprint-seed");
+    if (!raw) return null;
+    const j = JSON.parse(raw) as Partial<SprintSeed>;
+    if (typeof j.role !== "string" || !j.role) return null;
+    const questions = Array.isArray(j.questions) ? j.questions.map(String).filter(Boolean).slice(0, FIRST_ROUND_QUESTIONS) : [];
+    return { role: j.role, roleLabel: j.roleLabel, level: j.level, questions };
+  } catch {
+    return null;
+  }
+}
+
 type Feedback = {
   score: number; // 1-10 overall
   relevance: number;
@@ -97,8 +113,9 @@ function SprintContent() {
   const retention = useRetention();
   const { stream } = useGeminiStream();
 
+  const [seed, setSeed] = useState<SprintSeed | null>(() => readSeed());
   const [phase, setPhase] = useState<Phase>("intro");
-  const [role, setRole] = useState("freshers");
+  const [role, setRole] = useState(() => seed?.role ?? "freshers");
   const [secondsLeft, setSecondsLeft] = useState(SPRINT_SECONDS);
   const [questions, setQuestions] = useState<string[]>([]);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -112,6 +129,13 @@ function SprintContent() {
   const submittingRef = useRef(false);
   const answerRef = useRef("");
   answerRef.current = answer;
+
+  const roleChips = useMemo(
+    () => (seed && !ROLES.some(r => r.value === seed.role)
+      ? [{ value: seed.role, label: seed.roleLabel ?? seed.role }, ...ROLES]
+      : ROLES),
+    [seed],
+  );
 
   const inRetry = retryIndex !== null;
   const currentIndex = turns.length;
@@ -151,18 +175,22 @@ Do not penalise an Indian accent. No markdown.`,
 
   // ── Start ────────────────────────────────────────────────────────────────────
   const start = useCallback(() => {
-    const asked: string[] = [];
-    const picked: string[] = [];
-    const seed = `sprint-${Date.now()}`;
-    for (let i = 0; i < FIRST_ROUND_QUESTIONS; i += 1) {
+    // Weak answers from the live interview come first; the bank fills the rest.
+    const weak = seed && seed.role === role ? seed.questions : [];
+    const asked: string[] = [...weak];
+    const picked: string[] = [...weak];
+    const variation = `sprint-${Date.now()}`;
+    for (let i = picked.length; i < FIRST_ROUND_QUESTIONS; i += 1) {
       const entry = selectQuestionFromBankV2(
-        { role, level: "Fresher", difficulty: "hard", round: role === "software" ? "technical" : "hr" },
+        { role, level: seed?.level ?? "Fresher", difficulty: "hard", round: role === "software" ? "technical" : "hr" },
         asked,
-        `${seed}-${i}`,
+        `${variation}-${i}`,
       );
       asked.push(entry.question);
       picked.push(entry.question);
     }
+    try { sessionStorage.removeItem("sprint-seed"); } catch { /* ignore */ }
+    setSeed(null);
     setQuestions(picked);
     setTurns([]);
     setRetryIndex(null);
@@ -173,7 +201,7 @@ Do not penalise an Indian accent. No markdown.`,
     savedRef.current = false;
     submittingRef.current = false;
     setPhase("question");
-  }, [role]);
+  }, [role, seed]);
 
   // ── Countdown ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -291,6 +319,12 @@ Do not penalise an Indian accent. No markdown.`,
                 </p>
               </div>
 
+              {seed && seed.questions.length > 0 && (
+                <div className="rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800">
+                  आपके इंटरव्यू के {seed.questions.length} कमज़ोर जवाब सबसे पहले पूछे जाएँगे।
+                </div>
+              )}
+
               {retention.data && (
                 <div className="flex items-center gap-2 rounded-xl bg-orange-50 px-3 py-2 text-sm font-bold text-orange-700">
                   <Flame className="h-4 w-4" /> {retention.data.streak} दिन की स्ट्रीक
@@ -300,7 +334,7 @@ Do not penalise an Indian accent. No markdown.`,
               <div>
                 <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Role चुनें</p>
                 <div className="flex flex-wrap gap-2">
-                  {ROLES.map(r => (
+                  {roleChips.map(r => (
                     <button
                       key={r.value}
                       type="button"
