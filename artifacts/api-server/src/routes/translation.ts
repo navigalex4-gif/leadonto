@@ -65,7 +65,9 @@ export function isValidTranslation(translation: string, language: TranslationLan
     return [...withoutPunctuation].length === 1
       && INDIC_SCRIPT.test(withoutPunctuation);
   });
-  if (isolatedScriptTokens.length >= 2) return false;
+  const targetTokens = tokens.filter((token) => SCRIPT_RANGES[language].test(token));
+  if (targetTokens.length * 2 < tokens.length) return false;
+  if (isolatedScriptTokens.length >= 2 && isolatedScriptTokens.length * 2 > scriptTokens.length) return false;
 
   const nativeRuns = value.match(/[\u0900-\u0D7F\u0600-\u06FF]+/gu) ?? [];
   const longestRun = Math.max(0, ...nativeRuns.map((run) => [...run].filter((character) => /\p{L}/u.test(character)).length));
