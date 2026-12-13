@@ -143,17 +143,20 @@ export function InterviewQuestionsPanel({
     setError("");
     setLoading(true);
     try {
+      const englishQuestion = /[\u0600-\u06ff\u0900-\u0d7f]/u.test(q)
+        ? await requestTranslation(q, "English")
+        : q;
       const res = await fetch(`${BASE}/api/interview/ask-question`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          question: q,
+          question: englishQuestion,
           role: effectiveRoleValue,
           roleLabel: effectiveRoleLabel,
           level: selectedExperience,
           companyType: selectedCompanyType,
-          language: helperLanguage,
+          language: "English",
         }),
       });
       const data = (await res.json()) as {
@@ -166,7 +169,7 @@ export function InterviewQuestionsPanel({
       }
       const item: QuestionAnswerItem = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        question: q,
+        question: englishQuestion,
         roleLabel: effectiveRoleLabel,
         companyLabel: activeCompanyMeta.label,
         ...data.answer,
@@ -400,8 +403,14 @@ export function InterviewQuestionsPanel({
                   </span>
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  “{ready?.question ?? item.question}”
+                  “{item.question}”
                 </h3>
+                {helperLanguage !== "English" && ready && (
+                  <p className="mt-1 text-sm text-slate-700">
+                    <span className="font-semibold">{helperLanguage} · </span>
+                    {ready.question}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -459,8 +468,14 @@ export function InterviewQuestionsPanel({
                 Best spoken sample answer
               </p>
               <p className="text-sm leading-relaxed text-slate-900 font-medium">
-                {ready?.answer}
+                {item.directAnswer}
               </p>
+              {helperLanguage !== "English" && ready && (
+                <p className="mt-3 border-t border-emerald-200 pt-3 text-sm leading-relaxed text-slate-900">
+                  <span className="mb-1 block font-bold text-emerald-800">{helperLanguage}</span>
+                  {ready.answer}
+                </p>
+              )}
               {!ready && (
                 <p role="status" className="text-sm text-slate-700">
                   {card === "error" ? (
