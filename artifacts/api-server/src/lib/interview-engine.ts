@@ -875,6 +875,7 @@ export async function answerUserInterviewQuestion(
     `Selected Company Style: ${companyDesc}`,
     `Selected Experience Level: ${level}`,
     `Helper Language: ${language}`,
+    "Write the sample answer, interview rationale, key points, mistakes, and follow-up in English. Only the languageTip may use a different language.",
     language !== "English"
       ? `In "languageTip", write 1–2 practical sentences in simple ${language} on delivering this well.`
       : `In "languageTip", give 1 short spoken-delivery confidence tip in English.`,
