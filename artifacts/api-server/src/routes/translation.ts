@@ -68,27 +68,11 @@ export function isValidTranslation(translation: string, language: TranslationLan
   if (isolatedScriptTokens.length >= 2) return false;
 
   const nativeRuns = value.match(/[\u0900-\u0D7F\u0600-\u06FF]+/gu) ?? [];
-  const longestRun = Math.max(0, ...nativeRuns.map((run) => [...run].length));
+  const longestRun = Math.max(0, ...nativeRuns.map((run) => [...run].filter((character) => /\p{L}/u.test(character)).length));
   const whitespaceCount = (value.match(/\s/gu) ?? []).length;
   if (longestRun >= 24 || (longestRun >= 14 && whitespaceCount <= 2)) return false;
 
   return true;
-}
-
-function parseStructuredTranslation(raw: string): string {
-  const unwrapped = raw.trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const parsed: unknown = JSON.parse(unwrapped);
-  if (
-    !parsed
-    || typeof parsed !== "object"
-    || typeof (parsed as { translation?: unknown }).translation !== "string"
-  ) {
-    throw new Error("Provider returned an invalid translation shape");
-  }
-  return (parsed as { translation: string }).translation.trim();
 }
 
 async function requestTranslation(
@@ -105,7 +89,7 @@ async function requestTranslation(
       ? "Explain the meaning of the source text clearly and faithfully in the target language. Explain what the source means; do not answer the source question and do not add a new coaching question."
       : "Translate the source text faithfully and naturally.",
     "Use the target language's standard written script. Do not acknowledge the request, mention these instructions, or invent missing context.",
-    "Return JSON with exactly one string field named translation.",
+    "Return only the translated text, with natural spaces and punctuation. Do not wrap it in quotes, code fences, or JSON.",
     `Source text: ${JSON.stringify(sourceText)}`,
   ].join("\n");
 
@@ -114,7 +98,7 @@ async function requestTranslation(
     maxTokens: 1536,
     log: req.log,
   });
-  const translation = parseStructuredTranslation(raw);
+  const translation = raw.trim();
   if (!isValidTranslation(translation, targetLanguage)) {
     throw new Error(`Provider returned invalid ${targetLanguage} script`);
   }
@@ -133,7 +117,7 @@ router.post("/ai/translate", async (req, res: Response) => {
     const translation = await requestTranslation(req, sourceText, targetLanguage, operation);
     res.json({ translation });
   } catch (error) {
-    req.log.error({ error, targetLanguage, operation }, "Language operation failed");
+    req.log.error({ err: error, targetLanguage, operation }, "Language operation failed");
     res.status(502).json({ error: operation === "explain" ? "Explanation unavailable" : "Translation unavailable" });
   }
 });
