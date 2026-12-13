@@ -70,7 +70,7 @@ export function isValidTranslation(translation: string, language: TranslationLan
   const nativeRuns = value.match(/[\u0900-\u0D7F\u0600-\u06FF]+/gu) ?? [];
   const longestRun = Math.max(0, ...nativeRuns.map((run) => [...run].filter((character) => /\p{L}/u.test(character)).length));
   const whitespaceCount = (value.match(/\s/gu) ?? []).length;
-  if (longestRun >= 24 || (longestRun >= 14 && whitespaceCount <= 2)) return false;
+  if (longestRun >= 14 && whitespaceCount <= 2 && scriptTokens.length === 1) return false;
 
   return true;
 }
@@ -96,6 +96,7 @@ async function requestTranslation(
   const raw = await generateTextWithFallback({
     prompt,
     maxTokens: 1536,
+    applyCoachingLanguagePolicy: false,
     log: req.log,
   });
   const translation = raw.trim();
