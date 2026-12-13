@@ -9,6 +9,7 @@ import { useGeminiStream } from "@/lib/use-gemini-stream";
 import { useAuth } from "@/lib/use-auth";
 import { useRetention } from "@/lib/use-retention";
 import { selectQuestionFromBankV2 } from "@/lib/question-bank-v2";
+import { trackFirstValue, trackFunnel } from "@/lib/analytics";
 import { ArrowLeft, Flame, Timer, RotateCw, Target, Lightbulb } from "lucide-react";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
@@ -201,7 +202,8 @@ Do not penalise an Indian accent. No markdown.`,
     savedRef.current = false;
     submittingRef.current = false;
     setPhase("question");
-  }, [role, seed]);
+    trackFunnel("first_session_started", { feature: "interview_sprint", authenticated: Boolean(user), guest: !user, role });
+  }, [role, seed, user]);
 
   // ── Countdown ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -228,6 +230,7 @@ Do not penalise an Indian accent. No markdown.`,
     setAnswer("");
     setScoring(false);
     submittingRef.current = false;
+    if (feedback) trackFirstValue("interview_sprint_feedback", { role });
     setPhase(auto ? "done" : "feedback");
   }, [currentQuestion, inRetry, scoreAnswer]);
 

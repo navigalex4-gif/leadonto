@@ -3,6 +3,7 @@ import { Navbar } from "./navbar";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 import { MobileStickyCTA, shouldShowMobileStickyCTA } from "./mobile-sticky-cta";
 import { useContent } from "@/lib/use-content";
+import { withAcquisition } from "@/lib/analytics";
 
 const PRODUCT_LINKS = [
   { href: "/english-guru/app", label: "English Guru Live" },
@@ -73,7 +74,7 @@ function Footer() {
                       // wouter can attach ?returnTo params on inner pages.
                       if (href === "/credits") {
                         e.preventDefault();
-                        navigate("/credits");
+                        navigate(withAcquisition("/credits"));
                       }
                     }}
                     className="inline-flex min-h-10 md:min-h-0 items-center py-1 md:py-0 text-sm text-secondary-foreground/70 transition-colors hover:text-primary"

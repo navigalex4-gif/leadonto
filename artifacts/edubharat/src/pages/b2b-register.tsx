@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { PageMeta } from "@/components/page-meta";
 import { useB2BAuth } from "@/lib/use-b2b-auth";
+import { trackFunnel, trackGoogleAdsSignup } from "@/lib/analytics";
 import { B2B_PASSWORD_REQUIREMENTS, normalizeIndianMobile, passwordMeetsB2BRequirements } from "@/lib/b2b-validation";
 
 const INDUSTRIES = [
@@ -54,6 +55,9 @@ export default function B2BRegister() {
         website: form.website.trim() || undefined,
         isAnonymous,
       });
+      trackFunnel("account_created", { method: "b2b" });
+      trackFunnel("signup_completed", { method: "b2b" });
+      trackGoogleAdsSignup("b2b");
       toast({ title: "Welcome to Lead Onto B2B!" });
       navigate("/b2b/dashboard");
     } catch (err) {

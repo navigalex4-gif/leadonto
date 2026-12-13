@@ -13,6 +13,7 @@ import { useStudentProfile } from "@/lib/use-student-profile";
 import { PageMeta } from "@/components/page-meta";
 import { GURU_FONT } from "@/components/english/guru-theme";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
+import { trackFirstValue, trackFunnel } from "@/lib/analytics";
 
 /**
  * English Guru — “Say this sentence” speaking drill.
@@ -175,6 +176,7 @@ export default function EnglishGuruPractice() {
   );
 
   const recognizedRef = useRef(false);
+  const sessionTrackedRef = useRef(false);
 
   const mic = useSpeechRecognition("English", { silenceMs: 1_400 });
 
@@ -195,6 +197,7 @@ export default function EnglishGuruPractice() {
     const correct = scored.filter((w) => w.correct).length;
     setResult(scored);
     setHeard(spoken);
+    trackFirstValue("english_guru_practice", { index, correct });
     if (correct > 0 && !awarded) {
       gam.award("message");
       setAwarded(true);
@@ -202,6 +205,10 @@ export default function EnglishGuruPractice() {
   }, [targetWords, awarded, gam]);
 
   const startListening = useCallback(() => {
+    if (!sessionTrackedRef.current) {
+      sessionTrackedRef.current = true;
+      trackFunnel("first_session_started", { feature: "english_guru_practice" });
+    }
     setResult(null);
     setHeard("");
     recognizedRef.current = false;

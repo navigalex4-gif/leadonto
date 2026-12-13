@@ -22,6 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import { PageMeta } from "@/components/page-meta";
 import { MobilePrimaryCTA } from "@/components/mobile-primary-cta";
 import { formatGeneratedText } from "@/lib/english-tools";
+import { trackFirstValue, trackFunnel, withAcquisition } from "@/lib/analytics";
 import { CelebrationOverlay } from "@/components/english/word-power";
 import { XP_VALUES, useGamification } from "@/lib/use-gamification";
 import { interviewVerdict as verdictFor, recommendationForWeighted, ratingLabel, RECOMMENDATION_STYLES, type RecommendationLabel } from "@/lib/interview-verdict";
@@ -936,7 +937,7 @@ function CreditGate({ onClose, isLoggedIn }: { onClose: () => void; isLoggedIn: 
             </ul>
             <div className="mt-6 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>Maybe later</Button>
-              <Link href="/credits?returnTo=%2Finterview-ace">
+              <Link href={withAcquisition("/credits?returnTo=%2Finterview-ace")} onClick={() => trackFunnel("cta_clicked", { cta: "top_up_credits", placement: "interview_ace_gate" })}>
                 <Button className="font-bold">Top Up Credits</Button>
               </Link>
             </div>
@@ -953,7 +954,7 @@ function CreditGate({ onClose, isLoggedIn }: { onClose: () => void; isLoggedIn: 
             </ul>
             <div className="mt-6 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>Maybe later</Button>
-              <Link href="/login?returnTo=%2Finterview-ace">
+              <Link href={withAcquisition("/login?returnTo=%2Finterview-ace")} onClick={() => trackFunnel("cta_clicked", { cta: "sign_up_free", placement: "interview_ace_gate" })}>
                 <Button className="font-bold">Sign Up — it’s free</Button>
               </Link>
             </div>
@@ -1090,6 +1091,10 @@ function InterviewAceContent() {
   const gam = useGamification(0);
   const { balance } = useCredits();
   const { interviewsLeft: guestInterviewsRemaining } = useGuestTrial();
+
+  useEffect(() => {
+    trackFunnel("landing_viewed", { placement: "interview_ace" });
+  }, []);
 
   const mapPreferredRoleToType = (role: string): string => {
     const r = role.toLowerCase();
@@ -1655,6 +1660,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
   }, [questions]);
 
   const startSession = useCallback(async () => {
+    trackFunnel("cta_clicked", { cta: "start_interview", placement: "interview_ace_setup", role: type, round });
     if (!experience) {
       toast({
         title: "Select your experience level",
@@ -1790,6 +1796,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     beatIdxRef.current = 0;
     retryRef.current = 0;
     setPhase("interview");
+    trackFunnel("first_session_started", { feature: "interview_ace", authenticated: Boolean(user), guest: !user, role: type, round });
     const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
     setCoachSpeaking(true);
     speakCoach(safeOpening, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
@@ -1893,6 +1900,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       : q
     ));
     rewardCompletedAnswer(currentIdx);
+    trackFirstValue("interview_ace_reply", { role: type, round });
     // Fire-and-forget: the feedback card appears whenever it's ready and never
     // delays the interviewer's next question.
     // Final report performs assessment; do not run a competing AI stream during live turns.
@@ -2819,7 +2827,10 @@ ${answered.map((q, i) => `Q${i + 1}: ${q.question}\nQuestion type: ${technicalRe
                   Cancel
                 </Button>
                 <Button asChild className="bg-orange-600 hover:bg-orange-700 text-white font-bold">
-                  <Link href={user ? "/buy-credits?returnTo=%2Finterview-ace" : "/login?returnTo=%2Finterview-ace"}>
+                  <Link
+                    href={withAcquisition(user ? "/buy-credits?returnTo=%2Finterview-ace" : "/login?returnTo=%2Finterview-ace")}
+                    onClick={() => trackFunnel("cta_clicked", { cta: user ? "buy_credits" : "sign_up_free", placement: "interview_ace_credit_gate" })}
+                  >
                     {user ? "Buy Credits" : "Sign up free (20 credits)"}
                   </Link>
                 </Button>

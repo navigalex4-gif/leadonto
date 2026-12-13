@@ -171,7 +171,7 @@ function sourceFrom(properties: Record<string, unknown>, path: string): string {
     const cleaned = rawSource.trim().slice(0, 80);
     return /^google$/i.test(cleaned) ? "google" : cleaned;
   }
-  if (acquisition.gclid || acquisition.gad_source || acquisition.gad_campaignid) {
+  if (acquisition.gclid || acquisition.gbraid || acquisition.wbraid || acquisition.gad_source || acquisition.gad_campaignid) {
     return "google";
   }
   const sourceMatch = path.match(/[?&](?:utm_source|source)=([^&]+)/i);
@@ -184,7 +184,7 @@ function sourceFrom(properties: Record<string, unknown>, path: string): string {
       if (cleaned) return /^google$/i.test(cleaned) ? "google" : cleaned;
     }
   }
-  if (/[?&](?:gclid|gad_source|gad_campaignid)=/i.test(path)) {
+  if (/[?&](?:gclid|gbraid|wbraid|gad_source|gad_campaignid)=/i.test(path)) {
     return "google";
   }
   return "Direct / unknown";

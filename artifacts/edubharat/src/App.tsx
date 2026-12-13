@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Layout } from "@/components/layout";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { reportWebVitals } from "@/lib/web-vitals";
-import { track, trackFunnel, trackGoogleAdsSignup, trackPageView } from "@/lib/analytics";
+import { getAcquisitionContext, initEngagementTracking, track, trackFunnel, trackGoogleAdsSignup, trackPageView } from "@/lib/analytics";
 
 const queryClient = new QueryClient();
 
@@ -64,6 +64,7 @@ const BusinessServices = lazy(() => import("@/pages/business-services"));
 function Analytics() {
   const [location] = useLocation();
   useEffect(() => {
+    getAcquisitionContext();
     const params = new URLSearchParams(window.location.search);
     if (params.get("signup") === "google") {
       params.delete("signup");
@@ -212,6 +213,7 @@ function Router() {
 function App() {
   useEffect(() => {
     reportWebVitals();
+    initEngagementTracking();
   }, []);
 
   return (

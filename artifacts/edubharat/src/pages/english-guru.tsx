@@ -22,7 +22,7 @@ import { AnimatedAvatar } from "@/components/avatar";
 import { TUTORS, getTutorById } from "@/lib/tutors";
 import { PageMeta } from "@/components/page-meta";
 import { MobilePrimaryCTA } from "@/components/mobile-primary-cta";
-import { trackFirstValue, trackFunnel } from "@/lib/analytics";
+import { trackFirstValue, trackFunnel, withAcquisition } from "@/lib/analytics";
 import { exportConversationPdf, exportConversationWord } from "@/lib/export-conversation";
 import {
   Mic, MessageCircle, Loader2, StopCircle, ChevronRight, ChevronDown,
@@ -849,6 +849,10 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const gam = useGamification(streak);
   const gamAwardRef = useRef(gam.award);
   useEffect(() => { gamAwardRef.current = gam.award; }, [gam.award]);
+  const sessionStartedTrackedRef = useRef(false);
+  useEffect(() => {
+    trackFunnel("landing_viewed", { placement: embedded ? "english_guru_embed" : "english_guru_app" });
+  }, [embedded]);
   const [guestWordSeed] = useState(() => {
     try {
       let seed = localStorage.getItem("edubharat_word_power_seed");
@@ -1471,6 +1475,14 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
       }
     }
     if (isSilenceProbe && (aiBusyRef.current || !liveChatRef.current)) return;
+    if (!isSilenceProbe && !sessionStartedTrackedRef.current) {
+      sessionStartedTrackedRef.current = true;
+      trackFunnel("first_session_started", {
+        feature: liveChatRef.current ? "english_guru_live" : "english_guru_chat",
+        authenticated: Boolean(user),
+        guest: !user,
+      });
+    }
     // Re-open the conversation immediately after the teacher finishes. We rely
     // on the content-based echo guard below instead of a fixed multi-second
     // dead zone, so a learner can naturally interrupt/respond right away.
@@ -2277,6 +2289,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
       liveBlocksChargedRef.current = charge.blocksCharged ?? 1;
       liveStartedAtRef.current = charge.startedAt ?? Date.now();
     }
+    sessionStartedTrackedRef.current = true;
     trackFunnel("first_session_started", { feature: "english_guru_live", authenticated: Boolean(user), guest: !user });
     liveStartedAtRef.current ||= Date.now();
     liveChatRef.current = true;
@@ -2643,11 +2656,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   const creditChip = (
     <>
     {user ? (
-                <Link href="/buy-credits" className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 sm:px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap">
+                <Link href={withAcquisition("/buy-credits")} className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 sm:px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap">
                   <span>{balance ?? "…"} cr</span>
                 </Link>
               ) : (
-                <Link href="/login?returnTo=%2Fenglish-guru%2Fapp" className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-3 py-1 text-xs font-bold min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap ${
+                <Link href={withAcquisition("/login?returnTo=%2Fenglish-guru%2Fapp")} className={`inline-flex items-center gap-1 rounded-full border px-2 sm:px-3 py-1 text-xs font-bold min-h-7 sm:min-h-10 shrink-0 whitespace-nowrap ${
                   guestLiveLeft <= 180 ? "bg-amber-50 border-amber-300 text-amber-900" : "bg-emerald-50 border-emerald-200 text-emerald-800"
                 }`}>
                   {guestLiveLeft > 0 ? `${Math.ceil(guestLiveLeft / 60)}m free` : "Trial ended"}
@@ -3546,7 +3559,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             </p>
             <div className="mt-6 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setShowCreditGate(false)}>Maybe later</Button>
-              <Link href={user ? "/credits?returnTo=%2Fenglish-guru" : "/login?returnTo=%2Fenglish-guru"}>
+              <Link
+                href={withAcquisition(user ? "/credits?returnTo=%2Fenglish-guru" : "/login?returnTo=%2Fenglish-guru")}
+                onClick={() => trackFunnel("cta_clicked", { cta: user ? "top_up_credits" : "sign_up_free", placement: "english_guru_credit_gate" })}
+              >
                 <Button className="font-bold">{user ? "Top Up Credits" : "Sign in — it’s free"}</Button>
               </Link>
             </div>

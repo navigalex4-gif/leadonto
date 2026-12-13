@@ -20,7 +20,32 @@ type Stage = "pick" | "pending" | "delayed" | "paid" | "failed";
 type CashfreeMode = "sandbox" | "production";
 
 const CASHFREE_MODE_KEY = "leadonto_cashfree_mode";
+const PENDING_ORDER_KEY = "leadonto_pending_cashfree_order";
+const PENDING_ORDER_TTL_MS = 30 * 60 * 1000;
 const MAX_PAYMENT_POLLS = 15;
+
+function readPendingOrder(): { orderId: string; credits: number } | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_ORDER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { orderId?: string; credits?: number; at?: number };
+    if (!parsed?.orderId || typeof parsed.at !== "number" || Date.now() - parsed.at > PENDING_ORDER_TTL_MS) {
+      sessionStorage.removeItem(PENDING_ORDER_KEY);
+      return null;
+    }
+    return { orderId: parsed.orderId, credits: typeof parsed.credits === "number" ? parsed.credits : 10 };
+  } catch {
+    return null;
+  }
+}
+function savePendingOrder(orderId: string, credits: number) {
+  try {
+    sessionStorage.setItem(PENDING_ORDER_KEY, JSON.stringify({ orderId, credits, at: Date.now() }));
+  } catch { /* ignore */ }
+}
+function clearPendingOrder() {
+  try { sessionStorage.removeItem(PENDING_ORDER_KEY); } catch { /* ignore */ }
+}
 
 const TX_LABEL: Record<string, string> = {
   signup_grant: "Welcome bonus", purchase: "Top-up", spend_interview: "Interview",
@@ -74,14 +99,14 @@ export default function BuyCredits() {
   const heroTitle = useContent("credits.hero.title", "Lead Onto Credits");
   const heroSubtitle = useContent("credits.hero.subtitle", "1 credit = ₹1. Pay securely with UPI, cards, or net banking. Credits never expire.");
   const billingEmail = useContent("contact.billing.email", "email@leadonto.com");
-  const [stage, setStage] = useState<Stage>("pick");
+  const [stage, setStage] = useState<Stage>(() => (returnedOrder ? "pending" : "pick"));
   const initialAmount = useMemo(() => {
     const raw = Number(params.get("amount"));
     return Number.isFinite(raw) && raw >= CREDIT_MIN_PURCHASE && raw <= 100_000 ? Math.floor(raw) : 10;
   }, [params]);
   const [amount, setAmount] = useState(initialAmount);
-  const [orderId, setOrderId] = useState<string | null>(returnedOrder);
-  const [orderCredits, setOrderCredits] = useState(initialAmount);
+  const [orderId, setOrderId] = useState<string | null>(() => returnedOrder ?? readPendingOrder()?.orderId ?? null);
+  const [orderCredits, setOrderCredits] = useState(() => returnedOrder ? initialAmount : (readPendingOrder()?.credits ?? initialAmount));
   const [submitting, setSubmitting] = useState(false);
   const [manualChecking, setManualChecking] = useState(false);
   const [pollCount, setPollCount] = useState(0);
@@ -98,6 +123,7 @@ export default function BuyCredits() {
     // Report one Google Ads conversion per server-confirmed order only.
     if (stage !== "paid" || !orderId || trackedPurchaseRef.current === orderId) return;
     trackedPurchaseRef.current = orderId;
+    clearPendingOrder();
     trackGoogleAdsPurchase(orderId, orderCredits);
     track("payment_success", { orderId, amount: orderCredits, method: "cashfree" });
     track("payment_approved", { orderId, amount: orderCredits, method: "cashfree" });
@@ -107,6 +133,7 @@ export default function BuyCredits() {
 
   useEffect(() => {
     if (stage !== "failed" || !orderId) return;
+    clearPendingOrder();
     track("payment_rejected", { orderId, amount: orderCredits, method: "cashfree" });
     trackFunnel("payment_rejected", { amount: orderCredits });
   }, [orderCredits, orderId, stage]);
@@ -114,8 +141,8 @@ export default function BuyCredits() {
   const reconcile = useCallback(async (id: string) => {
     const result = await getCashfreeStatus(id);
     if (!result) return false;
+    if (typeof result.credits === "number") setOrderCredits(result.credits);
     if (result.status === "paid") {
-      if (typeof result.credits === "number") setOrderCredits(result.credits);
       setStage("paid");
       void refreshCredits();
       return true;
@@ -125,10 +152,15 @@ export default function BuyCredits() {
   }, []);
 
   useEffect(() => {
-    if (!returnedOrder || returnedSession) return;
-    setStage("pending");
-    void reconcile(returnedOrder);
-  }, [returnedOrder, returnedSession, reconcile]);
+    if (returnedOrder && !returnedSession) {
+      setOrderId(returnedOrder);
+      setStage("pending");
+      return;
+    }
+    if (!returnedOrder && !returnedSession && orderId && stage === "pick") {
+      setStage("pending");
+    }
+  }, [returnedOrder, returnedSession, orderId, stage]);
 
   useEffect(() => {
     if (!returnedOrder || !returnedSession) return;
@@ -146,6 +178,9 @@ export default function BuyCredits() {
     return () => { cancelled = true; };
   }, [returnedOrder, returnedSession, toast]);
 
+  const orderCreditsRef = useRef(orderCredits);
+  orderCreditsRef.current = orderCredits;
+
   useEffect(() => {
     if (stage !== "pending" || !orderId) return;
     let cancelled = false;
@@ -158,15 +193,15 @@ export default function BuyCredits() {
       setPollCount(attempts);
       if (attempts >= MAX_PAYMENT_POLLS) {
         setStage("delayed");
-        track("payment_pending_timeout", { orderId, amount: orderCredits, method: "cashfree" });
-        trackFunnel("payment_pending", { orderId, amount: orderCredits, method: "cashfree" });
+        track("payment_pending_timeout", { orderId, amount: orderCreditsRef.current, method: "cashfree" });
+        trackFunnel("payment_pending", { orderId, amount: orderCreditsRef.current, method: "cashfree" });
         return;
       }
       timer = setTimeout(() => void poll(), 4000);
     };
     void poll();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [stage, orderCredits, orderId, reconcile]);
+  }, [stage, orderId, reconcile]);
 
   const retryReconcile = useCallback(async () => {
     if (!orderId) return;
@@ -204,6 +239,7 @@ export default function BuyCredits() {
     }
     setOrderId(result.orderId);
     setOrderCredits(result.credits ?? amount);
+    savePendingOrder(result.orderId, result.credits ?? amount);
     setStage("pending");
     setSubmitting(false);
     try {
@@ -220,7 +256,7 @@ export default function BuyCredits() {
     }
   }, [amount, toast, valid]);
 
-  const reset = () => { setStage("pick"); setOrderId(null); setPollCount(0); };
+  const reset = () => { clearPendingOrder(); setStage("pick"); setOrderId(null); setPollCount(0); };
   const uses = useMemo(() => [
     { icon: MessageCircle, title: "Live Conversation", cost: "1 credit / 12 min", note: "5 credits covers 60 minutes" },
     { icon: Mic, title: "Mock Interviews", cost: "Up to 5 credits", note: "Pay only for blocks you enter" },

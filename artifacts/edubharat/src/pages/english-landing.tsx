@@ -1,3 +1,4 @@
+import React, { useEffect } from "react";
 import { Link } from "wouter";
 import {
   ArrowRight,
@@ -95,6 +96,10 @@ function TeacherCard({ tutor }: { tutor: (typeof FEATURED_TUTORS)[number] }) {
 
 export default function EnglishLanding() {
   const featuredTutor = TUTORS.find((tutor) => tutor.id === "priya") ?? TUTORS[0];
+
+  useEffect(() => {
+    trackFunnel("landing_viewed", { placement: "english_guru_landing" });
+  }, []);
 
   return (
     <div className="english-landing-shell min-w-0 overflow-hidden">

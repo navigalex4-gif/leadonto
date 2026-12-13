@@ -1,6 +1,7 @@
 import { AnimatedAvatar } from "@/components/avatar";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Link, useLocation } from "wouter";
+import { withAcquisition } from "@/lib/analytics";
 import {
   Mic,
   MicOff,
@@ -492,7 +493,7 @@ export function GuruLiveMission({
               ].map((pack) => (
                 <Link
                   key={pack.amount}
-                  href={`/buy-credits?amount=${pack.amount}`}
+                  href={withAcquisition(`/buy-credits?amount=${pack.amount}`)}
                   className={`relative p-3 rounded-2xl border-2 text-center transition-all hover:scale-102 active:scale-95 flex flex-col justify-between ${
                     pack.amount === 99
                       ? "border-orange-500 bg-orange-50/60"
@@ -518,7 +519,7 @@ export function GuruLiveMission({
 
           <div className="mt-6 flex flex-col gap-2">
             <Link
-              href="/buy-credits"
+              href={withAcquisition("/buy-credits")}
               className="min-h-[48px] w-full rounded-2xl text-xs sm:text-sm font-extrabold text-white shadow-sm flex items-center justify-center transition-all active:scale-98"
               style={{ backgroundColor: GURU_COLORS.accent }}
             >
@@ -902,7 +903,7 @@ export function GuruLiveMission({
               {[49, 99, 199].map((amt) => (
                 <Link
                   key={amt}
-                  href={`/buy-credits?amount=${amt}`}
+                  href={withAcquisition(`/buy-credits?amount=${amt}`)}
                   className={`p-2 rounded-xl border text-center transition-all hover:border-orange-400 active:scale-95 ${
                     amt === 99 ? "border-orange-500 bg-orange-50/60 font-bold" : "border-slate-200"
                   }`}
@@ -913,7 +914,7 @@ export function GuruLiveMission({
               ))}
             </div>
             <Link
-              href="/buy-credits"
+              href={withAcquisition("/buy-credits")}
               className="min-h-[38px] w-full rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center transition-colors"
             >
               क्रेडिट जोड़ें · Add Credits

@@ -21,7 +21,7 @@ import { MobilePrimaryCTA } from "@/components/mobile-primary-cta";
 import { CelebrationOverlay } from "@/components/english/word-power";
 import { useGamification } from "@/lib/use-gamification";
 import { useAuth } from "@/lib/use-auth";
-import { trackFirstValue, withAcquisition } from "@/lib/analytics";
+import { trackFirstValue, trackFunnel, withAcquisition } from "@/lib/analytics";
 import { Link } from "wouter";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -178,6 +178,10 @@ function ResumeIntelligenceContent() {
   const gam = useGamification(0);
   const { profile, updateProfile, isLoading: profileLoading } = useStudentProfile();
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
+  const sessionTrackedRef = useRef(false);
+  useEffect(() => {
+    trackFunnel("landing_viewed", { placement: "resume_intelligence" });
+  }, []);
 
   const [targetRole, setTargetRole] = useState(
     () => TARGET_ROLES.find(r =>
@@ -288,6 +292,10 @@ function ResumeIntelligenceContent() {
 
   const analyse = useCallback(async () => {
     if (!hasResume && !resumeText.trim()) return;
+    if (!sessionTrackedRef.current) {
+      sessionTrackedRef.current = true;
+      trackFunnel("first_session_started", { feature: "resume_intelligence", authenticated: Boolean(user), guest: !user });
+    }
     setIsAnalysing(true);
     setStreamText("");
     setError(null);
@@ -369,6 +377,10 @@ function ResumeIntelligenceContent() {
     if (!hasResume && !resumeText.trim()) {
       setError("Upload or paste your resume before matching it to a job.");
       return;
+    }
+    if (!sessionTrackedRef.current) {
+      sessionTrackedRef.current = true;
+      trackFunnel("first_session_started", { feature: "resume_intelligence", authenticated: Boolean(user), guest: !user });
     }
     setIsMatchingJob(true);
     setJobMatch(null);

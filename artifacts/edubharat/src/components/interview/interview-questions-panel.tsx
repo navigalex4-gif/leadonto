@@ -17,6 +17,7 @@ import { AiWaveIndicator, AiPulseDots } from "@/components/ui/ai-thinking-indica
 import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
 import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { GURU_COLORS } from "@/components/english/guru-theme";
+import { trackFirstValue, trackFunnel } from "@/lib/analytics";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 
@@ -90,6 +91,7 @@ export function InterviewQuestionsPanel({
   const [localized, setLocalized] = useState<Record<string, LocalizedCard | "error">>({});
   const [retry, setRetry] = useState(0);
   const answerFeedRef = useRef<HTMLDivElement>(null);
+  const sessionTrackedRef = useRef(false);
 
   const synth = useGoogleTTS();
   const stopSpeaking = synth.stop;
@@ -175,6 +177,11 @@ export function InterviewQuestionsPanel({
         ...data.answer,
       };
       setHistory((prev) => [item, ...prev].slice(0, 12));
+      if (!sessionTrackedRef.current) {
+        sessionTrackedRef.current = true;
+        trackFunnel("first_session_started", { feature: "interview_questions", role: effectiveRoleValue });
+      }
+      trackFirstValue("interview_question_answer", { role: effectiveRoleValue });
       if (!rawQuestion) setQuestionInput("");
       requestAnimationFrame(() => {
         answerFeedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });

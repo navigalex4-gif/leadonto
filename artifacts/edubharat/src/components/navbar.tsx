@@ -28,6 +28,7 @@ import {
 import { useHistory } from "@/lib/use-history";
 import { useAuth } from "@/lib/use-auth";
 import { useCredits } from "@/lib/use-credits";
+import { withAcquisition } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 
 /** Main learner-facing tabs kept uncluttered in desktop navbar; full product suite lives in Footer & mobile drawer. */
@@ -195,7 +196,7 @@ export function Navbar() {
 
               {authenticated && (
                 <Link
-                  href="/buy-credits"
+                  href={withAcquisition("/buy-credits")}
                   title="Your credits"
                   className="leadonto-credit inline-flex min-h-10 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700 hover:bg-amber-100 whitespace-nowrap"
                 >
@@ -205,7 +206,7 @@ export function Navbar() {
               )}
 
               <Link
-                href="/english-guru/app"
+                href={withAcquisition("/english-guru/app")}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#F97316] px-3 lg:px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-[#C2410C] whitespace-nowrap"
               >
                 Start Free
@@ -242,7 +243,7 @@ export function Navbar() {
                   </Button>
                 </div>
               ) : (
-                <Link href={`/login?returnTo=${encodeURIComponent(location)}`}>
+                <Link href={withAcquisition(`/login?returnTo=${encodeURIComponent(location)}`)}>
                   <Button variant="outline" size="sm" className="leadonto-sign-in h-10 px-3 text-xs font-semibold whitespace-nowrap">
                     <LogIn className="mr-1 h-3.5 w-3.5" />
                     Sign in
@@ -256,7 +257,7 @@ export function Navbar() {
           <div className="flex items-center gap-1.5 ml-auto md:hidden">
             {!isB2BRoute && authenticated && (
               <Link
-                href="/credits"
+                href={withAcquisition("/credits")}
                 className="leadonto-credit inline-flex min-h-10 items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700"
                 title="Your credits"
               >
@@ -266,7 +267,7 @@ export function Navbar() {
             )}
             {!isB2BRoute && !user && (
               <Link
-                href={`/login?returnTo=${encodeURIComponent(location)}`}
+                href={withAcquisition(`/login?returnTo=${encodeURIComponent(location)}`)}
                 className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
                 aria-label="Sign in"
                 title="Sign in"
@@ -435,7 +436,7 @@ export function Navbar() {
           </Link>
 
           <Link
-            href="/credits"
+            href={withAcquisition("/credits")}
             className={`flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition-colors ${
               isActive("/credits") ? "bg-primary/10 text-primary" : "text-secondary hover:bg-muted"
             }`}
@@ -491,7 +492,7 @@ export function Navbar() {
               </Button>
             </div>
           ) : (
-            <Link href={`/login?returnTo=${encodeURIComponent(location)}`} className="block">
+            <Link href={withAcquisition(`/login?returnTo=${encodeURIComponent(location)}`)} className="block">
               <Button className="w-full min-h-11 font-bold">
                 <LogIn className="mr-2 h-4 w-4" />
                 Sign In
