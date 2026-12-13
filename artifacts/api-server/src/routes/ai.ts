@@ -1009,9 +1009,10 @@ export async function generateTextWithFallback(opts: {
   onDelta?: (text: string) => void;
   log?: { warn: (obj: unknown, msg?: string) => void };
   qualityFirst?: boolean;
+  applyCoachingLanguagePolicy?: boolean;
 }): Promise<string> {
   const { prompt, system: rawSystem, maxTokens = 4096, onDelta, log, qualityFirst = false } = opts;
-  const system = applyLanguageQuality(prompt, rawSystem);
+  const system = opts.applyCoachingLanguagePolicy === false ? rawSystem : applyLanguageQuality(prompt, rawSystem);
   let full = "";
 
   //  -  Anthropic / Claude chain (reliable primary)  - 
