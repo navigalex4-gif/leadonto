@@ -1,7 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { Type } from "@google/genai";
 import { z } from "zod";
-import { getAI } from "./ai.js";
+import { generateTextWithFallback } from "./ai.js";
 
 const router = Router();
 
@@ -87,18 +86,17 @@ function parseStructuredTranslation(raw: string): string {
     || typeof parsed !== "object"
     || typeof (parsed as { translation?: unknown }).translation !== "string"
   ) {
-    throw new Error("Gemini returned an invalid translation shape");
+    throw new Error("Provider returned an invalid translation shape");
   }
   return (parsed as { translation: string }).translation.trim();
 }
 
-async function requestGeminiTranslation(
+async function requestTranslation(
   req: Request,
   sourceText: string,
   targetLanguage: TranslationLanguage,
   operation: "translate" | "explain",
 ): Promise<string> {
-  const ai = getAI();
   // This is deliberately the only model input for translation: no conversation
   // history, tutor prompt, native-language policy, or coaching instructions.
   const prompt = [
@@ -111,41 +109,16 @@ async function requestGeminiTranslation(
     `Source text: ${JSON.stringify(sourceText)}`,
   ].join("\n");
 
-  const models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
-  let lastError: unknown = new Error("Gemini returned no translation");
-
-  for (const model of models) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        config: {
-          maxOutputTokens: 256,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              translation: { type: Type.STRING },
-            },
-            required: ["translation"],
-          },
-          ...(process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"]
-            ? { thinkingConfig: { thinkingBudget: 0 } }
-            : {}),
-        },
-      });
-      const translation = parseStructuredTranslation(response.text ?? "");
-      if (!isValidTranslation(translation, targetLanguage)) {
-        throw new Error(`Gemini returned invalid ${targetLanguage} script`);
-      }
-      return translation;
-    } catch (error) {
-      lastError = error;
-      req.log.warn({ model, error }, "Gemini translation attempt failed");
-    }
+  const raw = await generateTextWithFallback({
+    prompt,
+    maxTokens: 1536,
+    log: req.log,
+  });
+  const translation = parseStructuredTranslation(raw);
+  if (!isValidTranslation(translation, targetLanguage)) {
+    throw new Error(`Provider returned invalid ${targetLanguage} script`);
   }
-
-  throw lastError;
+  return translation;
 }
 
 router.post("/ai/translate", async (req, res: Response) => {
@@ -157,10 +130,10 @@ router.post("/ai/translate", async (req, res: Response) => {
 
   const { sourceText, targetLanguage, operation } = parsed.data;
   try {
-    const translation = await requestGeminiTranslation(req, sourceText, targetLanguage, operation);
+    const translation = await requestTranslation(req, sourceText, targetLanguage, operation);
     res.json({ translation });
   } catch (error) {
-    req.log.error({ error, targetLanguage, operation }, "Gemini language operation failed");
+    req.log.error({ error, targetLanguage, operation }, "Language operation failed");
     res.status(502).json({ error: operation === "explain" ? "Explanation unavailable" : "Translation unavailable" });
   }
 });
