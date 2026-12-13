@@ -89,10 +89,10 @@ const FAQS = [
   },
   {
     q: "My English is very weak. Will I be able to use this?",
-    a: "That is exactly who this is built for. You can speak entirely in Hindi (or Tamil, Telugu, Bengali and 9 others) and your AI coach will help you say it in English, one sentence at a time. Beginners usually start with 3-minute sessions.",
+    a: "That is exactly who this is built for. You can speak entirely in Hindi (or Tamil, Telugu, Bengali and 9 others) and your coach will help you say it in English, one sentence at a time. Beginners usually start with 3-minute sessions.",
   },
   {
-    q: "How is this different from a free AI chatbot?",
+    q: "How is this different from a free chatbot?",
     a: "Three things. It is spoken, not typed — which is the skill you are actually missing. It switches to your mother tongue at the exact moment you get stuck instead of repeating itself in English. And it tracks a Fluency Score across sessions so you can see whether you are improving.",
   },
   {
@@ -236,15 +236,15 @@ export default function Home() {
     `IN हिंदी · தமிழ் · తెలుగు · বাংলা · मराठी + ${INDIAN_LANGUAGES.length - 5} MORE`,
   );
   
-  const heroTitle = "AI Spoken English & Mock Interview Practice. Find your flow in 10 seconds.";
+  const heroTitle = "Spoken English & Mock Interview Practice. Find your flow in 10 seconds.";
 
   const configuredSubtitle = useContent(
     "home.hero.subheadline",
-    "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes.",
+    "Practise with a teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes.",
   );
   // Migrate the former default text without discarding custom admin content.
   const heroSubtitle = configuredSubtitle === "Practise speaking English with an AI teacher who helps in Hindi, Tamil, Telugu, and 10+ Indian languages whenever you get stuck. No classes, no judgement — start your 15-minute free trial right now."
-    ? "Practise with an AI teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes." : configuredSubtitle;
+    ? "Practise with a teacher in your own language, prepare for interviews and discover jobs. Start with 15 free minutes." : configuredSubtitle.replace(/\ban AI teacher\b/g, "a teacher");
   const defaultStartLabel = "Start learning English free";
   const configuredStartLabel = useContent("home.hero.startCta", defaultStartLabel);
   const ctaPrimary = ["Start Free", "Start Speaking Free (15 min)"].includes(configuredStartLabel)
@@ -322,7 +322,7 @@ export default function Home() {
                   <img src={heroTutor.imageSrc} alt={heroTutor.name} width={52} height={52} className="h-13 w-13 rounded-full object-cover object-top ring-2 ring-indigo-100" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-extrabold">{heroTutor.name}</p>
-                    <p className="text-xs text-slate-500">Your AI English coach</p>
+                    <p className="text-xs text-slate-500">Your English coach</p>
                   </div>
                   <span className="flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Practice preview</span>
                 </div>
@@ -392,7 +392,7 @@ export default function Home() {
             <div className="text-center mb-4 max-w-2xl mx-auto">
               <p className="mb-4 text-[10px] font-extrabold uppercase tracking-widest text-primary">Your Teachers</p>
               <h2 className="text-xl font-extrabold tracking-tight text-secondary sm:text-2xl">
-                  Choose your AI teacher
+                  Choose your teacher
               </h2>
               <p className="mt-2 text-sm text-muted-foreground">
                   Different teaching styles and Indian languages.
