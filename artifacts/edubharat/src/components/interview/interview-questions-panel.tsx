@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Send,
   Volume2,
@@ -85,11 +85,45 @@ export function InterviewQuestionsPanel({
   const [history, setHistory] = useState<QuestionAnswerItem[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [translatedById, setTranslatedById] = useState<Record<string, string>>({});
-  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  type LocalizedCard = { question: string; answer: string };
+  const translations = useRef(new Map<string, Promise<LocalizedCard>>());
+  const [localized, setLocalized] = useState<Record<string, LocalizedCard | "error">>({});
+  const [retry, setRetry] = useState(0);
   const answerFeedRef = useRef<HTMLDivElement>(null);
 
   const synth = useGoogleTTS();
+  const stopSpeaking = synth.stop;
+  useEffect(() => {
+    setSpeakingId(null);
+    return stopSpeaking;
+  }, [helperLanguage, stopSpeaking]);
+
+  useEffect(() => {
+    if (helperLanguage === "English") return;
+    const language = helperLanguage as TranslationLanguage;
+    let active = true;
+    for (const item of history) {
+      const key = `${language}:${item.id}`;
+      let pending = translations.current.get(key);
+      if (!pending) {
+        pending = Promise.all([
+          requestTranslation(item.question, language),
+          requestTranslation(item.directAnswer, language),
+        ]).then(([question, answer]) => ({ question, answer }));
+        translations.current.set(key, pending);
+      }
+      void pending.then(
+        (card) => {
+          if (active) setLocalized((prev) => ({ ...prev, [key]: card }));
+        },
+        () => {
+          if (active) setLocalized((prev) => ({ ...prev, [key]: "error" }));
+        },
+      );
+    }
+    return () => { active = false; };
+  }, [helperLanguage, history, retry]);
+
   const practiceIds = new Set(["hr", "self_intro", "communication", "freshers"]);
   const jobRoles = interviewTypes.filter((t) => !practiceIds.has(t.value));
   const selectedIsJobRole = jobRoles.some((t) => t.value === selectedType);
@@ -149,65 +183,29 @@ export function InterviewQuestionsPanel({
     }
   };
 
-  const handleListen = (item: QuestionAnswerItem) => {
+  const handleListen = (id: string, text: string) => {
     unlockAudio();
-    if (synth.isSpeaking && speakingId === item.id) {
+    if (speakingId === id) {
       synth.stop();
       setSpeakingId(null);
       return;
     }
     synth.stop();
-    setSpeakingId(item.id);
-    void synth
-      .speak(
-        item.directAnswer,
-        "English",
-        () => {
-          setSpeakingId((curr) => (curr === item.id ? null : curr));
-        },
-        {
-          voiceGender: "female",
-          voiceStyle: "indian",
-          rate: 1.0,
-        },
-      )
-      .finally(() => {
-        setSpeakingId((curr) => (curr === item.id ? null : curr));
-      });
+    setSpeakingId(id);
+    const onEnd = () => {
+      setSpeakingId((current) => (current === id ? null : current));
+    };
+    void synth.speak(text, helperLanguage, onEnd, {
+      voiceGender: "female",
+      voiceStyle: "indian",
+      rate: 1.0,
+    }).catch(onEnd);
   };
 
-  const handleCopy = (item: QuestionAnswerItem) => {
-    void navigator.clipboard?.writeText(item.directAnswer);
-    setCopiedId(item.id);
-    setTimeout(() => setCopiedId((curr) => (curr === item.id ? null : curr)), 2000);
-  };
-
-  const handleExplainInHelper = async (item: QuestionAnswerItem) => {
-    if (helperLanguage === "English") {
-      onOpenLanguageSheet?.();
-      return;
-    }
-    if (translatedById[item.id]) {
-      setTranslatedById((prev) => {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
-      });
-      return;
-    }
-    setTranslatingId(item.id);
-    try {
-      const translated = await requestTranslation(
-        item.directAnswer,
-        helperLanguage as TranslationLanguage,
-        "explain",
-      );
-      setTranslatedById((prev) => ({ ...prev, [item.id]: translated }));
-    } catch {
-      onOpenLanguageSheet?.();
-    } finally {
-      setTranslatingId((curr) => (curr === item.id ? null : curr));
-    }
+  const handleCopy = (id: string, answer: string) => {
+    void navigator.clipboard?.writeText(answer);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((current) => (current === id ? null : current)), 2000);
   };
 
   return (
@@ -381,7 +379,11 @@ export function InterviewQuestionsPanel({
       {/* ── Answers Feed ── */}
       <div ref={answerFeedRef} className="scroll-mt-20 space-y-4">
       {history.map((item) => {
-        const isSpeakingThis = synth.isSpeaking && speakingId === item.id;
+        const translationKey = `${helperLanguage}:${item.id}`;
+        const card = helperLanguage === "English"
+          ? { question: item.question, answer: item.directAnswer }
+          : localized[translationKey];
+        const ready = card && card !== "error" ? card : null;
         return (
           <article
             key={item.id}
@@ -398,50 +400,27 @@ export function InterviewQuestionsPanel({
                   </span>
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  “{item.question}”
+                  “{ready?.question ?? item.question}”
                 </h3>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleListen(item)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                    isSpeakingThis
-                      ? "border-red-200 bg-red-50 text-red-700"
-                      : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  }`}
-                >
-                  {isSpeakingThis ? (
-                    <>
-                      <Square className="h-3.5 w-3.5 fill-current" />
-                      <span>Stop</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-3.5 w-3.5" />
-                      <span>Listen</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleExplainInHelper(item)}
-                  disabled={translatingId === item.id}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 hover:bg-orange-100 disabled:opacity-60"
-                  title="Explain answer in helper language or switch language"
-                >
-                  <Globe className="h-3.5 w-3.5 text-orange-600" />
-                  <span>
-                    {translatingId === item.id
-                      ? "Translating…"
-                      : helperLanguage === "English"
-                        ? "Helper Language"
-                        : translatedById[item.id]
-                          ? `Hide ${helperLanguage}`
-                          : `${helperLanguage} में समझें`}
-                  </span>
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(["question", "answer"] as const).map((part) => {
+                  const id = `${translationKey}:${part}`;
+                  const playing = speakingId === id;
+                  return (
+                    <button
+                      key={part}
+                      type="button"
+                      disabled={!ready}
+                      onClick={() => ready && handleListen(id, ready[part])}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 disabled:opacity-50"
+                    >
+                      {playing ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                      {playing ? "Stop" : `Listen to ${part}`}
+                    </button>
+                  );
+                })}
                 {onOpenLanguageSheet && (
                   <button
                     type="button"
@@ -455,7 +434,8 @@ export function InterviewQuestionsPanel({
                 )}
                 <button
                   type="button"
-                  onClick={() => handleCopy(item)}
+                  disabled={!ready}
+                  onClick={() => ready && handleCopy(item.id, ready.answer)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                 >
                   {copiedId === item.id ? (
@@ -479,13 +459,21 @@ export function InterviewQuestionsPanel({
                 Best spoken sample answer
               </p>
               <p className="text-sm leading-relaxed text-slate-900 font-medium">
-                {item.directAnswer}
+                {ready?.answer}
               </p>
-              {translatedById[item.id] && (
-                <div className="mt-3 rounded-lg border border-orange-200 bg-orange-50/80 p-3 text-xs leading-relaxed text-orange-950">
-                  <span className="font-extrabold">{helperLanguage} explanation: </span>
-                  {translatedById[item.id]}
-                </div>
+              {!ready && (
+                <p role="status" className="text-sm text-slate-700">
+                  {card === "error" ? (
+                    <>
+                      Could not translate to {helperLanguage}.{" "}
+                      <button type="button" className="font-bold underline" onClick={() => {
+                        translations.current.delete(translationKey);
+                        setLocalized(({ [translationKey]: discarded, ...rest }) => rest);
+                        setRetry((count) => count + 1);
+                      }}>Retry</button>
+                    </>
+                  ) : `Translating to ${helperLanguage}…`}
+                </p>
               )}
             </div>
 
