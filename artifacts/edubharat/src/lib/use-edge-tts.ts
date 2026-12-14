@@ -78,6 +78,7 @@ const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 let _unlocked = false;
 let _unlockedEl: HTMLAudioElement | null = null; // pre-blessed element for speak()
 let _audioCtx: AudioContext | null = null;       // running AudioContext
+let _preferActivatedContext = false;
 
 // Tiny valid silent MP3 — played inside the user gesture to trigger blessing.
 const SILENT_MP3 =
@@ -96,7 +97,7 @@ const SILENT_MP3 =
  * Safe to call multiple times — once unlocked it is a no-op.
  */
 export function unlockAudio(): void {
-  if (_unlocked) return;
+  if (_unlocked && _audioCtx?.state === "running") return;
   _unlocked = true;
 
   // Layer 1 — AudioContext sticky activation
@@ -266,7 +267,7 @@ const ENVELOPE_HOP_SEC = 0.02; // ~50 samples/sec — smooth enough for a mouth,
 type Envelope = { hop: number; openness: Float32Array; width: Float32Array };
 
 /** Decode a TTS blob offline and derive a loudness+brightness envelope for lip-sync. Never throws — returns null on any failure so playback is unaffected. */
-async function computeEnvelope(blob: Blob): Promise<Envelope | null> {
+async function computeEnvelope(blob: Blob): Promise<(Envelope & { buffer: AudioBuffer }) | null> {
   const ctx = getDecodeCtx();
   if (!ctx) return null;
   try {
@@ -304,7 +305,7 @@ async function computeEnvelope(blob: Blob): Promise<Envelope | null> {
       const normalized = (openness[f] ?? 0) / peak;
       openness[f] = Math.min(1, Math.pow(normalized, 0.58));
     }
-    return { hop: ENVELOPE_HOP_SEC, openness, width };
+    return { hop: ENVELOPE_HOP_SEC, openness, width, buffer: audioBuf };
   } catch {
     return null;
   }
@@ -986,16 +987,20 @@ function playChunkChain(
 
       // Decode alongside playback so visual preparation never delays the voice.
       let envelope: Envelope | null = null;
-      void computeEnvelope(blob).then((env) => { envelope = env; });
+      const decoded = computeEnvelope(blob);
+      void decoded.then((env) => { envelope = env; });
+      let contextPlayback: { context: AudioContext; start: number } | undefined;
       const question = /[?？؟]/u.test(chunkText);
       let animation = 0;
       let finished = false;
       const tick = () => {
         if (finished || myGen !== _speakGen || _audio !== audio) return;
-        if (audio.paused || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        const position = contextPlayback
+          ? Math.max(0, contextPlayback.context.currentTime - contextPlayback.start) * rate : audio.currentTime;
+        if (!contextPlayback && (audio.paused || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) {
           publishMouthLevel(CLOSED_MOUTH);
         } else if (envelope) {
-          const idx = Math.min(envelope.openness.length - 1, audio.currentTime / envelope.hop);
+          const idx = Math.min(envelope.openness.length - 1, position / envelope.hop);
           const i0 = Math.floor(idx);
           const i1 = Math.min(i0 + 1, envelope.openness.length - 1);
           const frac = idx - i0;
@@ -1006,8 +1011,8 @@ function playChunkChain(
             width: w0 + ((envelope.width[i1] ?? w0) - w0) * frac,
             question,
           });
-        } else if (audio.currentTime > 0) {
-          publishMouthLevel(estimatedArticulation(audio.currentTime, question));
+        } else if (position > 0) {
+          publishMouthLevel(estimatedArticulation(position, question));
         }
         animation = requestAnimationFrame(tick);
       };
@@ -1043,15 +1048,49 @@ function playChunkChain(
         if (retry()) return;
         useFallbackThenNext();
       };
+      // WebKit may permit the greeting but reject a later media element play.
+      // Reuse the same decoded voice and the context already activated by the
+      // learner. Keep the microphone closed until that buffer actually ends.
+      const playInActivatedContext = async () => {
+        const context = _audioCtx;
+        if (!context || context.state !== "running") return false;
+        const clip = await decoded;
+        if (finished || myGen !== _speakGen || _audio !== audio) return true;
+        if (!clip || context.state !== "running") return false;
+        try {
+          const source = context.createBufferSource();
+          source.buffer = clip.buffer;
+          source.playbackRate.value = rate;
+          source.connect(context.destination);
+          source.onended = () => {
+            source.disconnect();
+            _activePcmSources = _activePcmSources.filter(s => s !== source);
+            advance();
+          };
+          contextPlayback = { context, start: context.currentTime };
+          source.start();
+          _activePcmSources.push(source);
+          _preferActivatedContext = true;
+          return true;
+        } catch {
+          contextPlayback = undefined;
+          return false;
+        }
+      };
+      if (_preferActivatedContext && await playInActivatedContext()) return;
+      if (finished || myGen !== _speakGen) return;
       audio.onended = advance;
       audio.onerror = failed;
-
       try {
         await audio.play();
         console.info("[voice-latency] audio-playback-start");
       } catch (playErr) {
-        // NotAllowedError = autoplay policy still blocking despite unlock.
-        console.warn("[TTS] audio.play() blocked; trying browser voice fallback:", playErr);
+        if (finished || myGen !== _speakGen) return;
+        if ((playErr as { name?: string })?.name === "NotAllowedError") {
+          audio.onended = null;
+          audio.onerror = null;
+          if (await playInActivatedContext()) return;
+        }
         failed();
       }
     })
