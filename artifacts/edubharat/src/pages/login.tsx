@@ -44,7 +44,6 @@ function LoginContent() {
   const [isEmbeddedWebView] = useState(() => detectEmbeddedWebView(navigator.userAgent));
   useEffect(() => {
     const userAgent = navigator.userAgent; const embedded = detectEmbeddedWebView(userAgent);
-    if (embedded) { track("oauth_blocked_webview", { userAgent: userAgent.slice(0, 240) }); trackFunnel("webview_blocked", { stage: "signup", browser: userAgent.slice(0, 160) }); }
     track("signup_form_viewed", { webview: embedded }); trackFunnel("signup_opened", { webview: embedded });
     fetch(`${BASE}/api/auth/config`, { credentials: "include" }).then(r => r.json()).then((d: AuthConfig) => { setConfig(d); setConfigLoaded(true); }).catch(() => { trackFunnel("api_failed", { stage: "auth_config" }); setConfigError(true); setConfigLoaded(true); });
   }, []);
@@ -67,9 +66,24 @@ function LoginContent() {
   };
   const copyCallbackUrl = () => { if (!config?.googleCallbackUrl) return; void navigator.clipboard.writeText(config.googleCallbackUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); };
   const googleReady = configLoaded && config?.googleConfigured === true;
-  const externalBrowserUrl = getExternalBrowserUrl(new URL(withAcquisition(window.location.pathname + window.location.search), window.location.origin).toString(), navigator.userAgent);
-  const returnToParam = new URLSearchParams(search).get("returnTo"); const contextualCopy = getContextualCopy(returnToParam);
-  const openExternalBrowser = () => track("oauth_external_browser_clicked", { platform: /Android/i.test(navigator.userAgent) ? "android" : /(iPhone|iPad|iPod)/i.test(navigator.userAgent) ? "ios" : "other" });
+  const returnToParam = new URLSearchParams(search).get("returnTo");
+  const contextualCopy = getContextualCopy(returnToParam);
+  const safePath = returnToParam && /^\/(?![\/\\])/.test(returnToParam) && !/[\r\n\t]/.test(returnToParam)
+    ? returnToParam : "/";
+  const destination = withAcquisition(safePath);
+  const googleUrl = new URL(`${BASE}/api/auth/google`, window.location.origin);
+  googleUrl.searchParams.set("returnTo", destination);
+  const guestId = getGuestIdSafely();
+  if (guestId) googleUrl.searchParams.set("guestId", guestId);
+  const externalBrowserUrl = getExternalBrowserUrl(googleUrl.href, navigator.userAgent);
+  const startGoogle = () => {
+    trackFunnel("signup_started", { method: "google", webview: isEmbeddedWebView });
+    if (isEmbeddedWebView) {
+      track("oauth_external_browser_clicked", { method: "google" });
+    } else {
+      loginWithGoogle(guestId, destination);
+    }
+  };
   const copyCurrentUrl = () => { void navigator.clipboard?.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); };
   const isAndroidWebView = /Android/i.test(navigator.userAgent);
   return (
@@ -80,12 +94,34 @@ function LoginContent() {
       <Card><CardHeader><CardTitle>{contextualCopy.title}</CardTitle><CardDescription>{contextualCopy.description}</CardDescription></CardHeader><CardContent>
         {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
         {step === "email" ? <div className="space-y-4">
-          {googleReady && !isEmbeddedWebView && <Button type="button" className="w-full h-12" disabled={loading} onClick={() => { trackFunnel("signup_started", { method: "google" }); void loginWithGoogle(getGuestIdSafely(), withAcquisition(new URLSearchParams(search).get("returnTo") || "/")); }}><ShieldCheck className="mr-2 h-4 w-4" />Continue with Google</Button>}
-          {googleReady && !isEmbeddedWebView && <div className="relative my-2"><div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div><div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">{error ? "fastest in any browser: instant email OTP" : "or continue with email"}</span></div></div>}
+          {googleReady && (
+            <>
+              {isEmbeddedWebView ? (
+                <div className="space-y-2">
+                  <Button asChild className="w-full h-12">
+                    <a href={externalBrowserUrl} target={isAndroidWebView ? undefined : "_blank"}
+                      rel="noopener noreferrer" onClick={startGoogle}>
+                      <ExternalLink className="mr-2 h-4 w-4" />Continue with Google
+                    </a>
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    Sign in and continue in your browser. If it doesn’t open, use the app menu or{" "}
+                    <button type="button" className="font-semibold underline" onClick={copyCurrentUrl}>
+                      {copied ? "link copied" : "copy the login link"}
+                    </button>.
+                  </p>
+                </div>
+              ) : (
+                <Button type="button" className="w-full h-12" disabled={loading} onClick={startGoogle}>
+                  <ShieldCheck className="mr-2 h-4 w-4" />Continue with Google
+                </Button>
+              )}
+              <div className="text-center text-xs text-muted-foreground">or continue with email</div>
+            </>
+          )}
           <form onSubmit={(e) => { e.preventDefault(); void handleSendOtp(); }} className={`space-y-3 ${error || isEmbeddedWebView ? "rounded-lg border border-orange-200 bg-orange-50/40 p-3" : ""}`}><label className="text-sm font-medium">{error ? "Instant Email Sign-In (10-second 6-digit code)" : isEmbeddedWebView ? "Instant Email Sign-In (works right here — no password needed)" : "Email address"}</label><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required /><Button type="submit" className="w-full h-12" disabled={loading}>{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowRight className="mr-2 h-4 w-4" />}Get 6-digit code</Button></form>
         </div> : <form onSubmit={(e) => { e.preventDefault(); void handleVerifyOtp(); }} className="space-y-4"><label className="text-sm font-medium">Enter the 6-digit code</label><Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))} placeholder="123456" autoFocus /><Button type="submit" className="w-full h-12" disabled={loading}>{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}Verify and continue</Button><button type="button" className="w-full text-xs text-muted-foreground" onClick={() => { setStep("email"); setError(""); }}>Use a different email</button>{devCode && <div className="rounded-lg bg-muted p-3 text-xs">Development OTP: <strong>{devCode}</strong></div>}</form>}
       </CardContent></Card>
-      {isEmbeddedWebView && <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5 text-sm text-blue-900"><p className="text-xs font-semibold">Prefer Google Sign-In?</p><p className="mt-0.5 text-[11px] text-blue-700">Google Sign-In requires Chrome or Safari instead of this in-app viewer.</p><div className="mt-2.5 flex flex-wrap items-center gap-2"><a href={externalBrowserUrl} target={isAndroidWebView ? undefined : "_blank"} rel="noopener noreferrer" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-blue-700" onClick={openExternalBrowser}><ExternalLink className="h-3.5 w-3.5" />Open in browser</a><button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 text-xs font-medium text-blue-700 hover:text-blue-900" onClick={copyCurrentUrl}>{copied ? <CheckCheck className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? "Link copied" : "Copy link"}</button></div></div>}
       <p className="text-center text-xs text-muted-foreground">By continuing, you agree to Lead Onto's terms and privacy policy.</p>
       <Link href={withAcquisition("/")}><span className="block text-center text-sm text-muted-foreground hover:text-foreground">Back to Lead Onto</span></Link>
     </div></div>

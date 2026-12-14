@@ -233,8 +233,7 @@ export function trackFunnel(event: FunnelEvent, properties?: Record<string, unkn
   }
 }
 export function trackFirstValue(feature: string, properties?: Record<string, unknown>): boolean { try { if (localStorage.getItem(FIRST_VALUE_KEY)) return false; localStorage.setItem(FIRST_VALUE_KEY, feature); } catch { /* continue */ } trackFunnel("first_value_received", { feature, ...properties }); return true; }
-function sendEvent(event: string, properties?: Record<string, unknown>) {
-  const path = window.location.pathname + window.location.search;
+function sendEvent(event: string, properties?: Record<string, unknown>, path = window.location.pathname + window.location.search) {
   const adminActor = isAdminDevice();
   const payload = {
     anonymousId: getAnonId(),
@@ -251,8 +250,52 @@ function sendEvent(event: string, properties?: Record<string, unknown>) {
   const sent = navigator.sendBeacon?.(`${ANALYTICS_BASE}/events`, blob);
   if (!sent) fetch(`${ANALYTICS_BASE}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", keepalive: true }).catch(() => { /* ignore */ });
 }
+// Keep time on the outgoing route even when SPA navigation has already changed the URL.
+function measureForegroundTime(path: string) {
+  const shouldCount = () => document.visibilityState === "visible" && document.hasFocus();
+  let started = shouldCount() ? performance.now() : null;
+  const pause = () => {
+    if (started === null) return;
+    const durationMs = Math.round(performance.now() - started);
+    started = null;
+    if (durationMs > 0 && getConsent() !== "denied") {
+      sendEvent("service_time", { durationMs }, path);
+    }
+  };
+  const resume = () => {
+    if (started === null && shouldCount()) started = performance.now();
+  };
+  const onVisibility = () => shouldCount() ? resume() : pause();
+  window.addEventListener("blur", pause);
+  window.addEventListener("focus", resume);
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("pageshow", resume);
+  document.addEventListener("visibilitychange", onVisibility);
+  // Bound lost time if the browser kills a tab without delivering pagehide.
+  const timer = window.setInterval(() => {
+    pause();
+    resume();
+  }, 60_000);
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener("blur", pause);
+    window.removeEventListener("focus", resume);
+    window.removeEventListener("pagehide", pause);
+    window.removeEventListener("pageshow", resume);
+    document.removeEventListener("visibilitychange", onVisibility);
+    pause();
+  };
+}
+
+let stopPageTimer: (() => void) | undefined;
+
 export function trackPageView(path?: string) {
   const resolvedPath = path ?? window.location.pathname;
+  stopPageTimer?.();
+  const route = resolvedPath.split(/[?#]/)[0] || "/";
+  stopPageTimer = route.startsWith("/admin") ? undefined : measureForegroundTime(
+    route.startsWith("/b2b-interview/") ? "/b2b-interview" : route.slice(0, 512),
+  );
   sendEvent("page_view", { path: resolvedPath });
   // index.html fires the initial gtag("config", "AW-18381164231") page_view.
   // Report subsequent SPA route changes so multi-page visits register engagement.

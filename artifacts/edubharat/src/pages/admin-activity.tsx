@@ -76,6 +76,59 @@ function funnelLabel(value: string): string {
 
 const SESSION_GAP_MS = 30 * 60 * 1000;
 
+const SERVICE_NAMES = new Map([
+  ["english-guru", "English Guru"], ["ad/english", "English Guru"], ["lp/speak", "English Guru"],
+  ["interview-ace", "Interview Ace"], ["ad/interview", "Interview Ace"],
+  ["rozgar-samachar", "Jobs"], ["resume-intelligence", "Resume Intelligence"],
+  ["communication-check", "Communication Check"], ["learning-journey", "Learning Journey"],
+  ["progress", "My Progress"], ["tools-pro", "Tools Pro"], ["history", "History"],
+  ["login", "Sign-in"], ["profile", "Profile"], ["pricing", "Pricing"],
+  ["buy-credits", "Credits"], ["credits", "Credits"], ["b2b", "Business portal"],
+  ["b2b-interview", "Business interview"], ["", "Home"],
+]);
+
+function serviceName(path: string) {
+  const route = path.split(/[?#]/)[0]?.replace(/^\/+|\/+$/g, "") ?? "";
+  return SERVICE_NAMES.get(route) ?? SERVICE_NAMES.get(route.split("/")[0]!) ?? "Other pages";
+}
+
+function measuredMs(row: ActivityRow) {
+  if (row.event !== "service_time") return 0;
+  try {
+    const ms = JSON.parse(row.properties ?? "{}")?.durationMs;
+    return Number.isSafeInteger(ms) && ms > 0 && ms <= 120_000 ? Number(ms) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function durationLabel(ms: number) {
+  if (ms < 1000) return "<1s";
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours && `${hours}h`, minutes && `${minutes}m`, `${seconds % 60}s`].filter(Boolean).join(" ");
+}
+
+function usageSummary(rows: ActivityRow[]) {
+  const services = new Map<string, number>();
+  let total = 0;
+  for (const row of rows) {
+    const ms = measuredMs(row);
+    if (!ms) continue;
+    const service = serviceName(row.path);
+    services.set(service, (services.get(service) ?? 0) + ms);
+    total += ms;
+  }
+  const breakdown = [...services].sort((a, b) => b[1] - a[1])
+    .map(([service, ms]) => `${service} ${durationLabel(ms)}`).join(" · ");
+  return total ? `${durationLabel(total)} total · ${breakdown}` : "";
+}
+
+function visitorKey(session: ActivitySession) {
+  return session.userId ? `user-${session.userId}` : `guest-${session.visitorId}`;
+}
+
 function groupIntoSessions(rows: ActivityRow[]): ActivitySession[] {
   const sorted = [...rows].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
   const sessions: ActivitySession[] = [];
@@ -228,7 +281,25 @@ export default function AdminActivity() {
     });
   }, [rows, query, eventFilter, visitorFilter, locationFilters]);
 
-  const sessions = useMemo(() => groupIntoSessions(filtered), [filtered]);
+  // A search can match just one event. Keep the time for its entire session.
+  const sessions = useMemo(() => {
+    const matches = new Set(filtered.map((row) => row.id));
+    return groupIntoSessions(rows).flatMap((session) => {
+      const visible = session.rows.filter((row) => matches.has(row.id));
+      return visible.length ? [{ ...session, rows: visible, usage: usageSummary(session.rows), allRows: session.rows }] : [];
+    });
+  }, [rows, filtered]);
+
+  const visitorUsage = useMemo(() => {
+    const grouped = new Map<string, ActivityRow[]>();
+    for (const session of sessions) {
+      const key = visitorKey(session);
+      const records = grouped.get(key) ?? [];
+      records.push(...session.allRows);
+      grouped.set(key, records);
+    }
+    return new Map([...grouped].map(([key, records]) => [key, usageSummary(records)]));
+  }, [sessions]);
 
   const eventOptions = useMemo(
     () => Array.from(new Set(rows.map((row) => row.event))).sort(),
@@ -288,6 +359,7 @@ export default function AdminActivity() {
             id: row.id, event: row.event, path: row.path, anonymousId: row.anonymousId,
             userId: row.userId, userName: row.userName, userEmail: row.userEmail,
              ipAddress: row.ipAddress, location: row.location, userAgent: row.userAgent, createdAt: row.createdAt,
+            service: serviceName(row.path), foregroundSeconds: measuredMs(row) / 1000 || "",
             properties: row.properties,
           })), "edubharat-activity")}
             disabled={!filtered.length}
@@ -550,19 +622,31 @@ export default function AdminActivity() {
                           <span><MapPin className="mr-1 inline h-3 w-3" />{session.location || "Location unavailable"}</span>
                           <span className="truncate" title={session.userAgent || undefined}>Device: {session.userAgent || "User agent not recorded"}</span>
                         </div>
+                        {session.usage && (
+                          <p className="mt-2 text-sm text-emerald-800">
+                            <strong>Time in app</strong> · {session.usage}
+                          </p>
+                        )}
                         <p className="mt-2 truncate text-xs font-semibold text-secondary" title={session.paths.join(", ")}>Activity: {session.paths.slice(0, 3).join(" · ")}{session.paths.length > 3 ? ` +${session.paths.length - 3} more` : ""}</p>
                      </summary>
                       <div className="mt-3 max-h-96 overflow-y-auto border-l-4 border-primary/30 pl-3 pr-2" style={{ scrollbarColor: "hsl(var(--primary)) transparent", scrollbarWidth: "thin" }}>
                         <div className="mb-3 grid gap-2 border-b border-border pb-3 text-xs text-muted-foreground sm:grid-cols-2">
                           <span className="break-all">Visitor: {session.visitorId}</span>
                           <span className="break-all">{session.userEmail || session.userName || "Anonymous visitor"}</span>
+                          {visitorUsage.get(visitorKey(session)) && (
+                            <div className="sm:col-span-2 rounded-lg bg-muted p-3">
+                              <strong className="text-secondary">Visitor time across matching sessions</strong>
+                              <p className="my-1 text-secondary">{visitorUsage.get(visitorKey(session))}</p>
+                              Measured while the page was visible and focused. Includes only loaded sessions with timing data.
+                            </div>
+                          )}
                           <span className="sm:col-span-2">Event timeline · {session.rows.length} events, oldest first</span>
                         </div>
                         <div className="space-y-3">
                           {session.rows.map((row) => (
                             <div key={row.id} className="border-b border-border/70 pb-3 last:border-0 last:pb-0">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-secondary">{row.event}</span>
+                                <span className="font-semibold text-secondary">{measuredMs(row) ? `${serviceName(row.path)} · ${durationLabel(measuredMs(row))}` : row.event}</span>
                                 <span className="text-xs text-muted-foreground">{fmt(row.createdAt)}</span>
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">Page: {row.path}</p>
