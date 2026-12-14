@@ -1,188 +1,154 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  Apple, ArrowRight, Award, Bike, BookOpen, Brain, BriefcaseBusiness, BusFront, CalendarDays, Car, Cat, CircleHelp,
-  Coffee, Dog, Droplets, Flower2, Footprints, Gift, House, Leaf, Moon, Phone, Plane, ShoppingBag,
-  Snowflake, TrainFront, TreeDeciduous, Utensils, Waves,
-  Cloud, Frown, Globe2, GraduationCap, Handshake, Heart, ImagePlay, IndianRupee, Lightbulb,
-  Luggage, MapPin, MessageCircle, MessagesSquare, Mic, Mountain, Palette, PencilLine,
-  Presentation, ShieldCheck, Smile, Sparkles, Star, Sun, Target, Ticket, Trophy, Users, X,
-  type LucideIcon,
-} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ImagePlay, X } from "lucide-react";
 import type { ConversationTurn, VisualLesson } from "@/lib/live-visuals";
 import "./live-visual.css";
 
-const pictures: Record<string, LucideIcon> = {
-  confident: Award, opportunity: Sparkles, goal: Target, effort: Mountain, challenge: Mountain,
-  fluent: Mic, interview: MessagesSquare, experience: BriefcaseBusiness, salary: IndianRupee,
-  manager: Users, deadline: CalendarDays, meeting: Users, presentation: Presentation, colleague: Users,
-  responsibility: ShieldCheck, promotion: Trophy, nervous: Frown, excited: Sparkles, proud: Trophy,
-  comfortable: Smile, motivated: Target, grateful: Heart, confused: CircleHelp, brave: ShieldCheck,
-  understand: Lightbulb, remember: Brain, practice: PencilLine, mistake: PencilLine, knowledge: BookOpen,
-  learn: GraduationCap, idea: Lightbulb, decide: Brain, polite: Handshake, opinion: MessageCircle,
-  discuss: MessagesSquare, apologize: Heart, promise: Handshake, ticket: Ticket, luggage: Luggage,
-  abroad: Globe2, schedule: CalendarDays, immediately: ArrowRight, excellent: Star, honest: ShieldCheck,
-  creative: Palette, professional: BriefcaseBusiness, reliable: ShieldCheck, important: Star,
-  useful: Lightbulb, interesting: BookOpen, boring: Frown, simple: Lightbulb, "how much…?": ShoppingBag,
-  tree: TreeDeciduous, leaf: Leaf, nature: TreeDeciduous, plant: Leaf, flower: Flower2, garden: Flower2,
-  fruit: Apple, apple: Apple, hungry: Utensils, food: Utensils, eat: Utensils, lunch: Utensils, dinner: Utensils,
-  walk: Footprints, walking: Footprints, run: Footprints, steps: Footprints, step: Footprints,
-  cat: Cat, dog: Dog, pet: Dog, car: Car, bus: BusFront, train: TrainFront, plane: Plane,
-  flight: Plane, airplane: Plane, fly: Plane, bicycle: Bike, bike: Bike, house: House, home: House,
-  school: GraduationCap, student: GraduationCap, friend: Users, friends: Users, family: Users,
-  book: BookOpen, read: BookOpen, reading: BookOpen, write: PencilLine, writing: PencilLine,
-  call: Phone, phone: Phone, shop: ShoppingBag, bag: ShoppingBag, gift: Gift, money: IndianRupee,
-  lake: Waves, ocean: Waves, river: Waves, sea: Waves, water: Droplets, drink: Coffee, tea: Coffee, coffee: Coffee, cup: Coffee, cold: Snowflake,
-  hot: Sun, sunny: Sun, day: Sun, sleep: Moon, sleepy: Moon, night: Moon, happy: Smile,
-  sad: Frown, smile: Smile, love: Heart, kind: Heart, kindness: Heart, work: BriefcaseBusiness,
-};
-
-function Box({ x }: { x: number }) {
-  return <g transform={`translate(${x} 48)`}>
-    <rect width="34" height="32" rx="4" fill="#0f9486" />
-    <path d="M2 1h30l-5 7H7z" fill="#51cabb" />
-    <path d="M14 0h6v14l-3-2-3 2" fill="#ffe3a6" />
-  </g>;
-}
-
-function Ball({ x, y, motion }: { x: number; y: number; motion: string }) {
-  return <g transform={`translate(${x} ${y})`}>
-    <g className={`lv-motion lv-${motion}`}>
-      <circle r="10" fill="#de4c19" />
-      <circle cy="-1.5" r="9" fill="#ff802f" />
-      <path d="M-6 -3q1 -3 5 -4" fill="none" stroke="#ffdf97" strokeWidth="3" />
+function Person({ x, y, flip = false, coat = "#ea5636" }: { x: number; y: number; flip?: boolean; coat?: string }) {
+  return <g transform={`translate(${x} ${y}) scale(${flip ? -1 : 1} 1)`}>
+    <ellipse cy="2" rx="16" ry="3" fill="#142952" opacity=".18"/>
+    <path d="M-5-23L-7-1h5m5-21L7-1h5" fill="none" stroke="#19294e" strokeWidth="5"/>
+    <path d="M-9-19l1-18q8-8 16 0l2 18z" fill={coat}/>
+    <path d="M-7-35l-6 12" stroke={coat} strokeWidth="5"/>
+    <g className="lv-wave">
+      <path d="M6-34l9 3 5-10" stroke={coat} strokeWidth="5" fill="none"/>
+      <circle cx="21" cy="-42" r="3" fill="#b9613a"/>
     </g>
+    <circle cy="-46" r="9" fill="#cf7448"/>
+    <path d="M-7-39C-20-55 6-64 10-50Q2-52-3-46L-5-39Z" fill="#1e2541"/>
+    <circle cx="5" cy="-46" r="1.3" fill="#291e35"/>
+    <path d="M3-42q2 2 4 0" fill="none" stroke="#fff2de" strokeWidth="1.5"/>
   </g>;
 }
 
 function Artwork({ lesson }: { lesson: VisualLesson }) {
-  const { scene, title } = lesson;
-  switch (scene) {
-    case "over":
-    case "under":
-    case "between":
-    case "into":
-      return <>
-        <ellipse cx="64" cy="81" rx="59" ry="5" fill="#bae4d9" />
-        {scene === "over" && <>
-          <Box x={47} />
-          <path d="M13 70Q64 -29 115 70" fill="none" stroke="#298f87" strokeDasharray="3 5" strokeWidth="2" />
-          <Ball x={64} y={21} motion="over" />
-        </>}
-        {scene === "under" && <>
-          <path d="M30 43v34m68 0V43" stroke="#875037" strokeWidth="8" />
-          <rect x="17" y="30" width="94" height="14" rx="5" fill="#b57242" />
-          <Ball x={64} y={70} motion="slide" />
-        </>}
-        {scene === "between" && <><Box x={8} /><Box x={86} /><Ball x={64} y={70} motion="drop" /></>}
-        {scene === "into" && <>
-          <path d="M35 50l8-14h42l8 14" fill="#116861" />
-          <Ball x={64} y={44} motion="drop" />
-          <path d="M35 50h58v26q0 5-5 5H40q-5 0-5-5z" fill="#0f9486" />
-          <path d="M35 50h58l11 14H24" fill="#5bc9b8" />
-        </>}
-      </>;
-    case "across":
-      return <>
-        <path d="M0 76q16-8 32 0t32 0t32 0t32 0v24H0" fill="#61c1e6" />
-        <path d="M0 53h128v32h-16C105 54 23 54 16 85H0" fill="#a26343" />
-        <path d="M13 25h100m-7-6 7 6-7 6" stroke="#128478" strokeWidth="3" fill="none" />
-        <Ball x={64} y={42} motion="across" />
-      </>;
-    case "request":
-      return <>
-        <ellipse cx="62" cy="81" rx="49" ry="7" fill="#afddd1" />
-        <path d="M87 47h11c16 0 9 23-12 19" fill="none" stroke="#0f766e" strokeWidth="7" />
-        <path d="M29 43h62q0 37-31 37T29 43" fill="#119888" />
-        <ellipse cx="60" cy="44" rx="31" ry="8" fill="white" />
-        <ellipse cx="60" cy="45" rx="26" ry="5" fill="#a76035" />
-        <path d="M40 56q2 7 8 11" stroke="#75d4bf" strokeWidth="4" fill="none" />
-        <path className="lv-motion lv-steam" d="M49 33c7-8-6-9 1-17m10 15c8-8-7-10 1-20m10 22c7-8-6-9 1-17" fill="none" stroke="#399c93" strokeWidth="3" />
-        <MessageCircle x="88" y="8" size="27" fill="#fb8236" stroke="#fb8236" />
-        <path d="M95 21h13" stroke="white" strokeWidth="3" strokeDasharray="0.1 6" />
-      </>;
-    case "rain":
-      return <>
-        <Cloud x="18" y="-7" size="50" fill="#488eb7" stroke="none" />
-        <Cloud x="51" y="-3" size="46" fill="#488eb7" stroke="none" />
-        <path className="lv-motion lv-rain" d="M15 32l-7 25m21-25-14 55m30-55L32 81m26-47L47 73m28-38L65 75m26-42L77 91m28-58L92 84m25-45-12 47" stroke="#279add" strokeDasharray="5 8" strokeWidth="3" />
-        <path d="M68 42v39q0 15-12 4" fill="none" stroke="currentColor" strokeWidth="4" />
-        <path d="M29 70a40 30 0 0 1 78 0q-13-9-26 0-13-9-26 0-13-9-26 0" fill="#f77636" />
-        <path d="M55 70q0-18 13-30 13 12 13 30-13-9-26 0" fill="#ffbf5a" />
-      </>;
-    case "clock":
-      return <>
-        <circle cx="64" cy="50" r="37" fill="white" stroke="#158577" strokeWidth="5" />
-        <path d="M64 20v4m0 52v4M34 50h4m52 0h4" stroke="#77bbae" strokeWidth="4" />
-        <path d="M64 50H45" stroke="currentColor" strokeWidth="6" />
-        <path className="lv-motion lv-clock" d="M64 50V25" stroke="#ed6a25" strokeWidth="4" />
-        <circle cx="64" cy="50" r="4" fill="currentColor" />
-      </>;
-    case "later":
-      return <>
-        {["Mon","Fri"].map((day, i) => <g key={day} transform={`translate(${i ? 80 : 5} 27)`}>
-          <rect width="43" height="46" rx="6" fill="white" stroke="#90c5be" />
-          <path d="M0 13V6Q0 0 6 0h31q6 0 6 6v7" fill={i ? "#ed6a25" : "#148579"} />
-          <path d="M12 -3v8m19-8v8" stroke="currentColor" strokeWidth="4" />
-          <text x="21.5" y="34" fontSize="14" fontWeight="800" textAnchor="middle" fill="currentColor">{day}</text>
-        </g>)}
-        <g className="lv-motion lv-next"><ArrowRight x="51" y="40" size="26" strokeWidth={3} /></g>
-      </>;
-    case "future":
-    case "daily":
-    case "past": {
-      const index = scene === "past" ? 0 : scene === "daily" ? 1 : 2;
-      return <>
-        <path d="M16 45h96" stroke="#68b9ae" strokeWidth="4" />
-        {(scene === "daily" ? ["Mon","Tue","Wed"] : ["Past","Now","Next"]).map((label,i) =>
-          <g key={label} transform={`translate(${20 + i*44} 45)`}>
-            <circle r="6" fill="#117c72" />
-            <text y="26" fontSize="13" fontWeight="700" textAnchor="middle" fill="currentColor">{label}</text>
-          </g>)}
-        <g transform={`translate(${20 + index*44} 45)`}><circle className={`lv-motion lv-${scene}`} r="10" fill="#f77828" stroke="white" strokeWidth="2" /></g>
-      </>;
-    }
-    case "journey":
-    case "place":
-    case "sunrise":
-      return <>
-        <g className={scene === "sunrise" ? "lv-motion lv-sun" : ""}>
-          <Sun x={scene === "sunrise" ? 38 : 9} y="10" size={scene === "sunrise" ? 52 : 32} stroke="#eb8a29" fill="#ffbf45" />
-        </g>
-        <path d="M0 62q31-35 71-3l57-28v69H0" fill="#6cccaa" />
-        <path d="M0 64q47 25 76-3t52-6v45H0" fill="#108577" />
-        {scene === "place" && <g className="lv-motion lv-drop"><MapPin x="42" y="23" size="50" stroke="white" fill="#ea672e" /></g>}
-        {scene === "journey" && <>
-          <path d="M0 80h128" stroke="#ddf6ed" strokeWidth="3" strokeDasharray="12 8" />
-          <g className="lv-motion lv-bus"><BusFront x="37" y="23" size="57" fill="#ffc464" strokeWidth={1.5} /></g>
-        </>}
-      </>;
-    case "progress":
-      return <>
-        <path d="M15 82V67h26V54h26V40h24V25h22v57" fill="#18a08f" />
-        <path className="lv-motion lv-rise" d="M18 52l25-22 13 4L81 12m-13 0h13v13" fill="none" stroke="#ee6d24" strokeWidth="5" />
-      </>;
-    case "talk":
-      return <>
-        <MessageCircle x="13" y="9" size="61" fill="#0e9485" stroke="white" strokeWidth={1} />
-        <path d="M33 38h22" stroke="white" strokeDasharray="0.1 10" strokeWidth="5" />
-        <g className="lv-motion lv-reply">
-          <g transform="translate(116 35) scale(-1 1)"><MessageCircle size="53" fill="#f47730" stroke="white" strokeWidth={1} /></g>
-          <path d="M80 60h20" stroke="white" strokeDasharray="0.1 9" strokeWidth="5" />
-        </g>
-      </>;
-    default: {
-      // Use a concrete object in the teacher's example for new vocabulary when possible.
-      const cues = [title.toLowerCase(), ...(lesson.example?.toLowerCase().match(/[a-z]+/g) ?? [])];
-      const cue = cues.find(word => Object.hasOwn(pictures, word));
-      const Icon = (cue && pictures[cue]) || BookOpen;
-      return <>
-        <circle cx="64" cy="50" r="39" fill="white" />
-        <Icon x="37" y="24" size="54" stroke="#0d766d" fill="#bdf0e0" strokeWidth={1.6} />
-        <g className="lv-motion lv-reply"><Sparkles x="85" y="11" size="24" stroke="#d97122" fill="#ffcb68" /></g>
-      </>;
-    }
-  }
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const { scene } = lesson;
+  const night = scene === "night";
+  const rain = scene === "rain";
+  const city = rain || scene === "bus" || scene === "talk" || night;
+  const water = scene === "boat" || scene === "bridge";
+  const [top, bottom] = night ? ["#171848", "#7c66a8"] : rain ? ["#345078", "#b4dfe2"]
+    : water ? ["#57b7dc", "#fff0c4"] : ["#ff926d", "#ffe9ac"];
+  return <>
+    <defs>
+      <linearGradient id={id} x2="0" y2="1">
+        <stop stopColor={top}/><stop offset=".76" stopColor={bottom}/>
+      </linearGradient>
+    </defs>
+    <path d="M0 0H240V136H0Z" fill={`url(#${id})`}/>
+    {!rain && <g>
+      <circle cx="182" cy="31" r="25" fill="#fff5cf" opacity=".18"/>
+      <circle cx="182" cy="31" r="17" fill="#fff5cf"/>
+      {night && <circle cx="190" cy="25" r="15" fill="#34305d"/>}
+    </g>}
+    {night ? Array.from({ length: 22 }, (_, i) => <circle className="lv-glow" key={i}
+      cx={(i * 53) % 234} cy={6 + (i * 17) % 49} r={i % 3 === 0 ? 1.6 : .8} fill="#ffedae"/>)
+      : <g className="lv-drift" fill={rain ? "#273f66" : "#fff6df"} opacity=".75">
+        <path d="M16 33q0-10 11-9a13 13 0 0 1 25 1q16-2 17 8zM128 17q3-7 10-6q6-14 16 0q9-1 11 6z"/>
+        <path d="M186 54q0-7 12-8q12-24 26 1q10 0 10 7z"/>
+      </g>}
+    {city ? <>
+      {Array.from({ length: 14 }, (_, i) => {
+        const y = 46 + ((i * 23) % 39);
+        return <g key={i} transform={`translate(${i * 18 - 3} ${y})`}>
+          <rect width="20" height="66" fill={night ? "#1a234a" : i % 2 ? "#5e6c8a" : "#758598"}/>
+          {[0, 1, 2, 3, 4, 5].map(w => <rect key={w} x={4 + 7 * (w % 2)} y={6 + 9 * Math.floor(w / 2)} width="4" height="5"
+            fill={night && (w + i) % 3 ? "#ffdc83" : "#b9d4df"} opacity=".8"/>)}
+        </g>;
+      })}
+      <path d="M0 90H240V136H0Z" fill={night ? "#121a35" : rain ? "#355b75" : "#364862"}/>
+      <path d="M0 90H240" stroke="#eee1cd" strokeWidth="4"/>
+    </> : <>
+      <path d="M0 60L35 37L65 64L110 24L165 72L212 47L240 73V136H0Z" fill="#7783a1"/>
+      <path d="M84 52l26-28 30 33-25-12-8 7-7-8z" fill="#fff5df"/>
+      <path d="M0 68Q65 51 140 80T240 65V136H0Z" fill="#1b7b79"/>
+      <path d="M0 94Q100 104 240 67V136H0Z" fill={water ? "#0086a6" : "#0c555c"}/>
+    </>}
+    {scene === "bus" && <>
+      <path d="M0 128H240" stroke="#ffeaba" strokeDasharray="23 14" strokeWidth="3"/>
+      <path d="M22 52V109" stroke="#172848" strokeWidth="4"/>
+      <rect x="6" y="44" width="34" height="16" rx="4" fill="#fff8df"/>
+      <text x="23" y="56" textAnchor="middle" fontSize="11" fontWeight="900" fill="#103456">BUS</text>
+      <Person x={53} y={110} coat="#f9b727"/>
+      <g className="lv-bus">
+        <rect x="95" y="62" rx="10" width="128" height="52" fill="#ef503d"/>
+        <path d="M95 95H223V103H95Z" fill="#ffdb93"/>
+        {[101, 122, 143, 164, 185].map(x => <rect key={x} x={x} y="68" width="18" height="21" rx="3" fill="#223856"/>)}
+        <path d="M208 69h14v20h-14z" fill="#a5e3e9"/>
+        <circle cx="218" cy="105" r="4" fill="#fff6cf"/>
+        {[117, 198].map(x => <g key={x}><circle cx={x} cy="113" r="11" fill="#15213b"/><circle cx={x} cy="113" r="5" fill="#dfdfd4"/></g>)}
+      </g>
+    </>}
+    {rain && <>
+      {[26, 87, 149, 211].map(x => <ellipse key={x} cx={x} cy={x % 2 ? 123 : 105} rx="24" ry="4" fill="#8ddfe3" opacity=".6"/>)}
+      <Person x={111} y={113} coat="#ff9e29"/>
+      <path d="M129 77V32" stroke="#f7eedb" strokeWidth="3"/>
+      <path d="M78 51Q118-9 165 51Q142 43 133 53Q117 42 103 53Q90 45 78 51Z" fill="#ff633e"/>
+      <path d="M103 53Q120-4 133 53Q117 42 103 53" fill="#ffc033"/>
+      <g className="lv-rain" stroke="#d5faff" strokeWidth="1.6" opacity=".8">
+        {Array.from({ length: 76 }, (_, i) => <path key={i} d={`M${(i * 73) % 268} ${(i * 31) % 176 - 40}l-4 11`}/>)}
+      </g>
+    </>}
+    {scene === "summit" && <>
+      <path d="M0 133L106 65L133 66L240 134V136H0Z" fill="#243754"/>
+      <path d="M27 127Q187 114 79 101Q52 96 120 67" stroke="#e2b882" strokeWidth="6" fill="none"/>
+      <path d="M127 66V19" stroke="#163658" strokeWidth="3"/>
+      <path className="lv-flag" d="M128 18L167 23L128 35Z" fill="#e13a34"/>
+      <g className="lv-hike"><g transform="scale(.74)"><Person x={135} y={111} coat="#ffc336"/></g></g>
+    </>}
+    {scene === "talk" && <>
+      <Person x={73} y={112}/><Person x={162} y={112} flip coat="#27baaf"/>
+      {[0,1].map(i => <g key={i} className={i ? "lv-reply" : "lv-hello"} transform={`translate(${i ? 133 : 55} ${i ? 22 : 10})`}>
+        <rect width="53" height="27" rx="13" fill={i ? "#1c4668" : "#fff"}/>
+        <path d={i ? "M22 25l8 8 3-9" : "M14 25l-2 8 13-9"} fill={i ? "#1c4668" : "#fff"}/>
+        {[17,27,37].map(x => <circle key={x} cx={x} cy="14" r="3" fill={i ? "#fff" : "#186659"}/>)}
+      </g>)}
+      <path d="M0 128H240" stroke="#54627d" strokeWidth="10"/>
+    </>}
+    {night && <>
+      <path d="M0 108H240V136H0Z" fill="#ab5b45"/>
+      <path d="M54 106L71 67L51 47" stroke="#f39554" strokeWidth="5" fill="none"/>
+      <path d="M53 44l24 4-15 24-14-18z" fill="#ed6740"/>
+      <path className="lv-glow" d="M77 48L176 109H74L62 72Z" fill="#ffda88" opacity=".52"/>
+      <path d="M78 104q17-9 43 3 22-12 43-3l-4-22q-23-2-39 9-20-9-39-9z" fill="#fff4d9"/>
+      <path d="M121 91v15m-28-16 19 4m-20 3 18 3m23-6 17-4m-17 10 14-3" stroke="#836764" strokeWidth="2"/>
+      <path className="lv-write" d="M137 98l33-43" stroke="#ffc32d" strokeWidth="6"/>
+    </>}
+    {scene === "calendar" && <>
+      {[31,139].map((x,i) => <g key={x} transform={`translate(${x} 38)`}>
+        <rect width="70" height="76" rx="9" fill="#fffbeb"/>
+        <path d="M0 20V8Q0 0 9 0H61Q70 0 70 8V20Z" fill={i ? "#03826f" : "#e45439"}/>
+        <path d="M13 -4V6m44-10V6" strokeWidth="4" stroke="#21304a"/>
+        <text x="35" y="15" textAnchor="middle" fontWeight="bold" fill="white" fontSize="12">{i ? "FRI" : "MON"}</text>
+        <text x="35" y="61" textAnchor="middle" fontWeight="800" fill="#263751" fontSize="38">{i ? "12" : "8"}</text>
+      </g>)}
+      <path className="lv-arrow" d="M103 77h29m-11-11 11 11-11 11" fill="none" stroke="#feae2d" strokeWidth="6"/>
+    </>}
+    {scene === "fork" && <>
+      <path d="M94 136L105 100L35 71Q82 76 120 91L217 69L137 101L148 136Z" fill="#f4cb8e"/>
+      <path d="M119 96V36" stroke="#402b36" strokeWidth="6"/>
+      <path d="M123 39H70L56 49L70 59H123Z" fill="#fff4d9"/>
+      <path className="lv-glow" d="M117 63H167L180 73L167 83H117Z" fill="#ffa930"/>
+      <path d="M98 49H74l6-5m-6 5 6 5m49 19h33l-6-5m6 5-6 5" stroke="#154457" fill="none" strokeWidth="3"/>
+      <Person x={97} y={128} coat="#4e86d6"/>
+    </>}
+    {water && <g className="lv-drift" stroke="#c2f6ec" opacity=".85" strokeWidth="2">
+      {[0,1,2,3,4,5,6,7,8,9].map(i => <path key={i} d={`M${i * 26 - 12} ${106 + i * 11 % 27}h19`}/>)}
+    </g>}
+    {scene === "boat" && <g className="lv-boat">
+      <path d="M67 93H172L152 112H83Z" fill="#853c2d"/><path d="M65 92H171" stroke="#ffd9a2" strokeWidth="6"/>
+      <path d="M113 91V23" stroke="#313d53" strokeWidth="3"/>
+      <path d="M109 30L76 83H109Z" fill="#fc7243"/><path d="M117 31L163 83H117Z" fill="#fff6da"/>
+    </g>}
+    {scene === "bridge" && <>
+      <path d="M0 77H47V136H0ZM195 77H240V136H195Z" fill="#183f4d"/>
+      <path d="M24 80H216M58 107V39M182 107V39M58 40Q119 96 182 40M22 79L58 40M182 40L216 79" fill="none" stroke="#af4938" strokeWidth="5"/>
+      <path d="M78 57V80M99 65V80M141 65V80M162 57V80" stroke="#ae4b3f" strokeWidth="2"/>
+      <g className="lv-cross"><rect x="106" y="68" width="24" height="10" rx="3" fill="#ffd15d"/><path d="M110 68l4-6h9l4 6" fill="#253453"/></g>
+    </>}
+  </>;
 }
+
 
 type OpenVisual = { lesson: VisualLesson; automatic: boolean };
 
@@ -215,7 +181,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
     if (!lesson) return null;
     const expanded = open?.lesson === lesson;
     return (
-      <div className="w-full min-w-0 max-w-xl text-left">
+      <div className="lv-wrap w-full min-w-0 max-w-2xl text-left">
         <button type="button" aria-expanded={expanded}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950 py-1.5"
           onClick={() => setOpen(expanded ? null : { lesson, automatic: false })}>
@@ -225,7 +191,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
         {expanded && (
           <div key={lesson.title} role="region" aria-label="Visual explanation" aria-live="polite"
             className="lv-card relative grid items-center gap-3 rounded-2xl border border-teal-200 bg-white p-2.5 shadow-sm">
-            <svg aria-hidden="true" viewBox="0 0 128 100" strokeLinecap="round" strokeLinejoin="round"
+            <svg aria-hidden="true" viewBox="0 0 240 136" strokeLinecap="round" strokeLinejoin="round"
               className="w-full rounded-xl bg-gradient-to-br from-amber-50 to-teal-100 text-slate-800">
               <Artwork lesson={lesson} />
             </svg>

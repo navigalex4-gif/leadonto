@@ -1,3 +1,4 @@
+import { SpeechTurn, endpointTiming } from "./speech-turn";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Server } from "node:http";
 
@@ -9,6 +10,7 @@ type LiveStartMessage = {
   language?: string;
   helperLanguage?: string;
   mimeType?: string;
+  pauseMs?: number;
 };
 
 const DEEPGRAM_LIVE_LANGUAGES: Record<string, string> = {
@@ -72,8 +74,7 @@ export function attachDeepgramLive(server: Server): void {
     let deepgram: WebSocket | null = null;
     let started = false;
     let closed = false;
-    let sentFinal = false;
-    let latestTranscript = "";
+    const turn = new SpeechTurn();
     const pendingAudio: Buffer[] = [];
 
     const closeBoth = () => {
@@ -101,10 +102,7 @@ export function attachDeepgramLive(server: Server): void {
           interim_results: "true",
           smart_format: "true",
           punctuate: "true",
-          // 180ms catches a real end-of-speech pause briskly while keeping
-          // natural clause pacing intact.
-          endpointing: "180",
-          utterance_end_ms: "550",
+          ...endpointTiming(message.pauseMs),
           vad_events: "true",
           filler_words: "true",
           numerals: "true",
@@ -131,59 +129,21 @@ export function attachDeepgramLive(server: Server): void {
         });
         deepgram.on("message", (providerRaw) => {
           try {
-            const data = JSON.parse(providerRaw.toString()) as {
-              type?: string;
-              is_final?: boolean;
-              speech_final?: boolean;
-              channel?: { alternatives?: Array<{ transcript?: string }> };
-            };
-            const transcript = data.channel?.alternatives?.[0]?.transcript?.trim() ?? "";
-            // Deepgram normally marks the last utterance with speech_final.
-            // On mobile/network interruption it can instead send UtteranceEnd
-            // or close after useful interim text. Preserve that text so the
-            // client can still complete the live turn rather than going silent.
-            if (transcript) latestTranscript = transcript;
-            if (data.type === "UtteranceEnd" && latestTranscript && !sentFinal) {
-              sentFinal = true;
-              sendJson(browser, {
-                type: "final",
-                text: latestTranscript,
-                speechFinal: true,
-              });
-              return;
-            }
-            if (transcript) {
-              sentFinal ||= Boolean(data.speech_final);
-              sendJson(browser, {
-                type: data.speech_final ? "final" : data.is_final ? "interim" : "interim",
-                text: transcript,
-                speechFinal: Boolean(data.speech_final),
-              });
-            }
+            const update = turn.receive(JSON.parse(providerRaw.toString()));
+            if (update) sendJson(browser, update);
           } catch {
-            // Ignore non-transcript provider messages such as KeepAlive/VAD.
+            // Ignore non-transcript messages.
           }
         });
-        deepgram.on("error", () => {
-          if (!sentFinal) {
-            if (latestTranscript) {
-              sentFinal = true;
-              sendJson(browser, { type: "final", text: latestTranscript, speechFinal: true });
-            } else {
-              sendJson(browser, { type: "error", error: "Realtime speech connection failed." });
-            }
-          }
-        });
-        deepgram.on("close", () => {
-          if (!closed && !sentFinal) {
-            if (latestTranscript) {
-              sentFinal = true;
-              sendJson(browser, { type: "final", text: latestTranscript, speechFinal: true });
-            } else {
-              sendJson(browser, { type: "closed" });
-            }
-          }
-        });
+        const handleDisconnect = (failure: boolean) => {
+          if (closed || turn.complete) return;
+          const final = turn.finish();
+          sendJson(browser, final ?? (failure
+            ? { type: "error", error: "Realtime speech connection failed." }
+            : { type: "closed" }));
+        };
+        deepgram.on("error", () => handleDisconnect(true));
+        deepgram.on("close", () => handleDisconnect(false));
         return;
       }
 

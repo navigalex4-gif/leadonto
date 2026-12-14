@@ -1,3 +1,5 @@
+import { preferredJobs, readPractice } from "@/lib/adaptive-practice";
+import { useAuth } from "@/lib/use-auth";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -1049,7 +1051,13 @@ function RozgarSamacharContent() {
   }, [searchInput]);
 
   const enrichedJobs = useMemo(() => allJobs.map(enrichJob), [allJobs]);
-  const filteredJobs = useMemo(() => filterJobs(enrichedJobs, filters, studentProfile).filter(j => !hiddenJobIds.has(j.jobId)), [enrichedJobs, filters, studentProfile, hiddenJobIds]);
+  const { user, isLoading: loadingAccount } = useAuth();
+  const filteredJobs = useMemo(() => {
+    const visible = filterJobs(enrichedJobs, filters, studentProfile).filter(j => !hiddenJobIds.has(j.jobId));
+    if (loadingAccount || !savedJobs.length || filters.sort !== "relevance" || filters.keyword.trim()
+      || !readPractice(user?.id).learn) return visible;
+    return preferredJobs(visible, savedJobs);
+  }, [enrichedJobs, filters, studentProfile, hiddenJobIds, savedJobs, user?.id, loadingAccount]);
 
   // Source breakdown for the "X verified listings · Y from Adzuna · Z from news" summary
   const sourceCounts = useMemo(() => {

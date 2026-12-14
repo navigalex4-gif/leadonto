@@ -1,3 +1,4 @@
+import { adaptTurn, practiceFocus, readPractice } from "@/lib/adaptive-practice";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { Link, useLocation } from "wouter";
 import { Navbar } from "@/components/navbar";
@@ -989,7 +990,7 @@ function InterviewAceContent() {
   const handleUnclearSpeechRef = useRef<(() => void) | null>(null);
   const speech = useSpeechRecognition("English", {
     realtime: true,
-    silenceMs: 420,
+    silenceMs: 850,
     helperLanguage: "English",
     onUnclearSpeech: () => handleUnclearSpeechRef.current?.(),
   });
@@ -1763,7 +1764,12 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         filters: { role: questionRole, roleLabel: spokenInterviewRoleLabel, level: experience, round, difficulty, companyType },
-        roleContext: domainExpertise.slice(0, 5000),
+        roleContext: (({
+          scaffold: "Use concise single-part questions with concrete situations. ",
+          example: "Invite examples of personal actions and outcomes. ",
+          tradeoff: "Include realistic constraints and decisions between alternatives. ",
+          standard: "",
+        })[practiceFocus(readPractice(user?.id))] + domainExpertise).slice(0, 5000),
       }),
     }).then(async response => {
       if (!response.ok) return;
@@ -1884,6 +1890,8 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     // isStreaming=false all at once (which would make it restart the mic mid-processing).
     setCoachSpeaking(true);
     const recordedAnswer = userAnswer.trim();
+    const focus = practiceFocus(adaptTurn(user?.id, recordedAnswer, "interview",
+      /\b(?:not sure|no idea|don['’]?t know|do not know)\b/i.test(recordedAnswer)));
     // Keep the candidate's spoken words visible inside the input box while
     // Ananya/Priya processes the reply; line 2101 clears it on the next question.
     setAnswer(recordedAnswer);
@@ -2010,6 +2018,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
               competency: area.key,
             },
             conversationHistory: historyForApi.slice(-30).map(item => ({ ...item, text: item.text.slice(0, 2000) })),
+            practiceFocus: focus,
             lastAnswer: recordedAnswer.slice(0, 4000),
             askedQuestions: askedQuestions.slice(-50).map(question => question.slice(0, 500)),
             targetCompetency: area.key,
@@ -2131,7 +2140,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     }
     if (endingRef.current || phaseRef.current !== "interview" || turnGeneration !== turnGenerationRef.current) return;
     const standby = standbyQuestion.current;
-    if (!willRetry && standby?.ready && standby.index === currentIdx && standby.area === area.key &&
+    if (!willRetry && focus === "standard" && standby?.ready && standby.index === currentIdx && standby.area === area.key &&
         standby.settings === `${langSettings.questionLang}:${langSettings.helpLang}` && standby.text !== nextQuestion) {
       // A role-specific question is ready to play. Prefer an answer-specific
       // follow-up when its audio can also start within the live turn budget.
@@ -2153,7 +2162,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     setIsRecording(false);
     const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
     speakCoach(nextQuestion, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
-  }, [currentQ, currentIdx, experience, duration, elapsedSeconds, coach, stream, resetStream, synth, typeMeta, interviewRoleLabel, domainExpertise, buildProfileSummary, buildTranscript, clearAutoSubmitTimer, speech, profile, rewardCompletedAnswer]);
+  }, [currentQ, currentIdx, experience, duration, elapsedSeconds, coach, stream, resetStream, synth, typeMeta, interviewRoleLabel, domainExpertise, buildProfileSummary, buildTranscript, clearAutoSubmitTimer, speech, profile, rewardCompletedAnswer, user?.id]);
 
   /**
    * submitCurrentAnswerRef — always points to the latest submitCurrentAnswer.

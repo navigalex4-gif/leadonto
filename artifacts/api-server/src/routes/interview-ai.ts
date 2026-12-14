@@ -39,6 +39,7 @@ const NextTurnBodySchema = z.object({
     )
     .max(30)
     .default([]),
+  practiceFocus: z.enum(["standard", "scaffold", "example", "tradeoff"]).optional(),
   lastAnswer: z.string().max(4000).optional(),
   askedQuestions: z.array(z.string().max(500)).max(50).default([]),
   askedQuestionIds: z.array(z.string().max(80)).max(50).optional(),

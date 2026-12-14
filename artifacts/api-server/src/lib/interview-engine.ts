@@ -18,6 +18,7 @@ export type InterviewTurnRequest = {
   filters: InterviewFiltersV2;
   resumeSummary?: string;
   conversationHistory: Array<{ role: "interviewer" | "candidate"; text: string }>;
+  practiceFocus?: "standard" | "scaffold" | "example" | "tradeoff";
   lastAnswer?: string;
   askedQuestions: string[];
   askedQuestionIds?: string[];
@@ -282,6 +283,9 @@ export function buildInterviewTurnPrompt(
       : "",
     `Already asked (do NOT repeat):\n${req.askedQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n") || "(None)"}`,
     `Adaptation instruction for this turn (${diagnosis.mode}): ${diagnosis.guidance}`,
+    req.practiceFocus === "scaffold" ? "Keep this question short. Offer one specific situation, with one action to describe." :
+      req.practiceFocus === "example" ? "Where appropriate, invite one concrete example or outcome the candidate personally influenced." :
+      req.practiceFocus === "tradeoff" ? "When appropriate, test a choice between two plausible alternatives. Keep the selected role and difficulty." : "",
     `Optional question-bank inspiration (use a new topic when the answer is unclear): ${candidateEntry.competency}, ${candidateEntry.difficulty}.`,
     `- Possible new topic only if a follow-up is not more useful: "${candidateEntry.question}"`,
     `- Follow-up probes you may adapt if probing their last answer: ${candidateEntry.followUpProbes.map((p) => `"${p}"`).join(" | ")}`,

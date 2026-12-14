@@ -1,3 +1,4 @@
+import { readPractice } from "@/lib/adaptive-practice";
 import { useState, useCallback, useEffect, useRef, useMemo, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -248,8 +249,14 @@ function ResumeIntelligenceContent() {
       { source: "Formatting fix", items: stringArrayProp(analysis, "formattingIssues") },
       { source: "Content improvement", items: stringArrayProp(analysis, "suggestions") },
     ];
-    return groups.flatMap(group => group.items.slice(0, 2).map(item => ({ ...group, item }))).slice(0, 5);
-  }, [analysis]);
+    const actions = groups.flatMap(group => group.items.slice(0, 2).map(item => ({ ...group, item })));
+    // Emphasise existing evidence-related feedback without changing the assessment.
+    if (readPractice(user?.id).evidence <= -2) {
+      const evidence = (item: string) => Number(/\b(?:quantify|metrics?|outcomes?|results?|achievements?|impact|measurable)\b/i.test(item));
+      actions.sort((a, b) => evidence(b.item) - evidence(a.item));
+    }
+    return actions.slice(0, 5);
+  }, [analysis, user?.id]);
 
   const handleFileChange = useCallback(async (file: File) => {
     if (!file) return;

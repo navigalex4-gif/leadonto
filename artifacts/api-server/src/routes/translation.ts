@@ -25,6 +25,7 @@ type TranslationLanguage = (typeof TRANSLATION_LANGUAGES)[number];
 const TranslationBody = z.object({
   sourceText: z.string().trim().min(1).max(2_000),
   targetLanguage: z.enum(TRANSLATION_LANGUAGES),
+  learnerForm: z.enum(["masculine", "feminine", "neutral"]).optional(),
   operation: z.enum(["translate", "explain"]).default("translate"),
 }).strict();
 
@@ -82,11 +83,13 @@ async function requestTranslation(
   sourceText: string,
   targetLanguage: TranslationLanguage,
   operation: "translate" | "explain",
+  learnerForm?: "masculine" | "feminine" | "neutral",
 ): Promise<string> {
   // This is deliberately the only model input for translation: no conversation
   // history, tutor prompt, native-language policy, or coaching instructions.
   const prompt = [
     `Target language: ${targetLanguage}`,
+    learnerForm ? `When the learner is the speaker or addressee, use ${learnerForm} agreement where natural. Preserve explicit gender and other people in the source.` : "",
     operation === "explain"
       ? "Explain the meaning of the source text clearly and faithfully in the target language. Explain what the source means; do not answer the source question and do not add a new coaching question."
       : "Translate the source text faithfully and naturally.",
@@ -117,7 +120,7 @@ router.post("/ai/translate", async (req, res: Response) => {
 
   const { sourceText, targetLanguage, operation } = parsed.data;
   try {
-    const translation = await requestTranslation(req, sourceText, targetLanguage, operation);
+    const translation = await requestTranslation(req, sourceText, targetLanguage, operation, parsed.data.learnerForm);
     res.json({ translation });
   } catch (error) {
     req.log.error({ err: error, targetLanguage, operation }, "Language operation failed");

@@ -106,7 +106,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
   const silenceMs = options?.silenceMs ?? SILENCE_MS;
   const realtime = options?.realtime ?? false;
   const helperLanguage = options?.helperLanguage ?? "English";
-  const effectiveSilenceMs = realtime ? Math.min(silenceMs, 900) : silenceMs;
+  const effectiveSilenceMs = realtime ? Math.min(2200, Math.max(600, silenceMs)) : silenceMs;
   const [status, setStatus] = useState<SpeechRecognitionStatus>("idle");
   const [transcript, setTranscript] = useState("");
   const [interimTranscript, setInterimTranscript] = useState("");
@@ -237,7 +237,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         socket.close();
         return;
       }
-      socket.send(JSON.stringify({ type: "start", language, helperLanguage, mimeType }));
+      socket.send(JSON.stringify({ type: "start", language, helperLanguage, mimeType, pauseMs: effectiveSilenceMs }));
       for (const chunk of livePendingAudioRef.current) socket.send(chunk);
       livePendingAudioRef.current = [];
       console.info("[voice-latency] realtime-stt-ready");
@@ -295,7 +295,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     socket.onclose = () => {
       if (liveSocketRef.current === socket) liveSocketRef.current = null;
     };
-  }, [discardUtteranceRecorder, helperLanguage, language, realtime, stopMonitoring]);
+  }, [discardUtteranceRecorder, helperLanguage, language, realtime, stopMonitoring, effectiveSilenceMs]);
 
   const transcribe = useCallback(async (blob: Blob, generation: number) => {
     // Very short but valid answers are common in an interview (for example,
@@ -618,7 +618,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
               utteranceIdRef.current,
             );
           }
-            const quietLongEnough = now - lastVoiceRef.current >= silenceMs;
+          const quietLongEnough = now - lastVoiceRef.current >= effectiveSilenceMs;
           const maxLength = now - utteranceStartedRef.current >= MAX_UTTERANCE_MS;
            if (
              (
@@ -859,6 +859,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     isSupported,
     isListening: status === "listening" || status === "warming",
     isContinuous: shouldContinueRef.current,
+    hasPendingSpeech: () => utteranceActiveRef.current || transcribingRef.current || liveFinalizingRef.current,
     start,
     startContinuous,
     prepareMicrophone,

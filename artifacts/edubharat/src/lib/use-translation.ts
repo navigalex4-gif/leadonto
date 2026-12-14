@@ -31,13 +31,14 @@ export async function requestTranslation(
   sourceText: string,
   targetLanguage: TranslationLanguage,
   operation: LanguageOperation = "translate",
+  learnerForm?: "masculine" | "feminine" | "neutral",
 ): Promise<string> {
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
   const response = await fetch(`${base}/api/ai/translate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ sourceText, targetLanguage, operation }),
+    body: JSON.stringify({ sourceText, targetLanguage, operation, learnerForm }),
     signal: AbortSignal.timeout(8_000),
   });
 

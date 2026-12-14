@@ -1,3 +1,4 @@
+import { adaptTurn } from "@/lib/adaptive-practice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, Loader2, Mic, MicOff, Sparkles, Target } from "lucide-react";
 import { Link } from "wouter";
@@ -433,6 +434,12 @@ export default function CommunicationCheck() {
     setIsSubmitting(true);
     setIsThinking(true);
     const fallback = localFallback(finalAnswers);
+    // Learn from completed responses only, never from timeouts or a failed request.
+    for (const item of finalAnswers) {
+      if (item.answer.trim() && !/^(?:no (?:answer|response)|skipped)/i.test(item.answer)) {
+        adaptTurn(user?.id, item.answer, "check");
+      }
+    }
     try {
       const response = await fetch(`${BASE}/api/communication-checks`, {
         method: "POST",

@@ -1,3 +1,5 @@
+import { readPractice, recordDrill } from "@/lib/adaptive-practice";
+import { useAuth } from "@/lib/use-auth";
 import { AnimatedAvatar } from "@/components/avatar";
 import { getTutorById, TUTORS } from "@/lib/tutors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -162,7 +164,15 @@ export default function EnglishGuruPractice() {
   const { profile } = useStudentProfile();
   const tts = useGoogleTTS();
   const tutor = getTutorById(profile.preferredTutor || "priya") ?? TUTORS[0]!;
+  const { user, isLoading } = useAuth();
   const [index, setIndex] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  useEffect(() => {
+    if (isLoading) return;
+    const retry = readPractice(user?.id).review.find(i => i >= 0 && i < DRILLS.length);
+    setIndex(retry ?? 0);
+    setReviewing(retry !== undefined);
+  }, [user?.id, isLoading]);
   const [openWord, setOpenWord] = useState<string | null>(null);
   const [result, setResult] = useState<WordResult[] | null>(null);
   const [heard, setHeard] = useState("");
@@ -195,6 +205,7 @@ export default function EnglishGuruPractice() {
       return { word: target, correct: false };
     });
     const correct = scored.filter((w) => w.correct).length;
+    if (spokenWords.length && !isLoading) recordDrill(user?.id, index, correct === targetWords.length);
     setResult(scored);
     setHeard(spoken);
     trackFirstValue("english_guru_practice", { index, correct });
@@ -202,7 +213,7 @@ export default function EnglishGuruPractice() {
       gam.award("message");
       setAwarded(true);
     }
-  }, [targetWords, awarded, gam]);
+  }, [targetWords, awarded, gam, user?.id, index, isLoading]);
 
   const startListening = useCallback(() => {
     if (!sessionTrackedRef.current) {
@@ -244,6 +255,7 @@ export default function EnglishGuruPractice() {
     setHeard("");
     setOpenWord(null);
     setAwarded(false);
+    setReviewing(false);
     setIndex((i) => (i + 1) % total);
   }, [mic, tts, total]);
 
@@ -285,7 +297,7 @@ export default function EnglishGuruPractice() {
       <main className="mx-auto max-w-2xl px-4">
         <div className="mt-2">
           <h1 className="text-xl font-extrabold">इस वाक्य को बोलिए</h1>
-          <p className="text-sm font-semibold text-slate-500">Say this sentence · {index + 1} / {total}</p>
+          <p className="text-sm font-semibold text-slate-500">{reviewing ? "Try this again" : "Say this sentence"} · {index + 1} / {total}</p>
         </div>
 
         <section className="mt-4 rounded-3xl border border-[#e6e1da] bg-white p-5 shadow-sm">

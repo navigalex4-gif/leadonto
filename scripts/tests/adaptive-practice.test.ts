@@ -1,0 +1,128 @@
+// From scripts run node --import tsx --test tests/adaptive-practice.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { adaptTurn, coachingMove, incompleteEnding, practiceFocus, preferredJobs, readPractice, recordDrill, resolveAddress, spokenAddress, turnTiming, updatePractice, weakReply } from "../../artifacts/edubharat/src/lib/adaptive-practice";
+import { teacherTurn, lessonForReply } from "../../artifacts/edubharat/src/lib/live-visuals";
+import { SpeechTurn, endpointTiming } from "../../artifacts/api-server/src/lib/speech-turn";
+
+function storage() {
+  const items = new Map<string, string>();
+  return { items, getItem: (key: string) => items.get(key), setItem: (key: string, value: string) => items.set(key, value) };
+}
+const local = storage();
+Object.defineProperty(globalThis, "localStorage", { value: local, configurable: true });
+Object.defineProperty(globalThis, "sessionStorage", { value: storage(), configurable: true });
+
+test("basic phrases, ordinary questions and the reported fragment get no popup", () => {
+  for (const text of ["My name is Ravi.", "Try saying “My name is Ravi.”", "I am from Delhi.", "Could you bring me some tea?",
+    "What would you like to practise today?", "You have a deadline tomorrow.", "What is your name?",
+    "Could you tell me a bit more about what you mean by Everything is bus. Everything is? What happened next?",
+    "Hello means a friendly greeting. For example, hello to my colleague.", "I’m running late. Where are you?"]) {
+    assert.equal(teacherTurn(text, true).visual, undefined, text);
+  }
+  assert(incompleteEnding("What happened next? Everything is bus. Everything is"));
+  assert(!incompleteEnding("Everything is fine. Everything is ready."));
+  assert(weakReply("Could you tell me a bit more about what you mean by Everything is bus?"));
+  assert(weakReply("That’s interesting. What happened next?"));
+  assert(!weakReply("What made the early bus worth catching?"));
+});
+
+test("each animation opens only in a live teaching context", () => {
+  const cases = {
+    "Commute": "bus", "Raining cats and dogs": "rain", "Perseverance": "summit",
+    "Break the ice": "talk", "Burn the midnight oil": "night", "Postpone": "calendar",
+    "At a crossroads": "fork", "In the same boat": "boat", "Bridge the gap": "bridge",
+  };
+  for (const [phrase, scene] of Object.entries(cases)) {
+    const line = `“${phrase}” means something useful.`;
+    assert.equal(lessonForReply(line)?.scene, scene, line);
+    assert.equal(teacherTurn(line, false).visual, undefined);
+    assert.equal(lessonForReply(phrase), undefined);
+  }
+  assert.equal(lessonForReply("We can break the ice with a joke.", "Explain break the ice.")?.scene, "talk");
+  assert.equal(lessonForReply("Opportunity means a chance.")?.word?.hindi, "अवसर / मौका");
+});
+
+test("stated forms override a profile, never a name or a quoted example", () => {
+  assert.equal(resolveAddress(readPractice(101), "Female"), "feminine");
+  assert.equal(resolveAddress(readPractice(101)), "neutral");
+  assert.equal(spokenAddress("I am a man."), "masculine");
+  assert.equal(spokenAddress("I am a man.", true), undefined);
+  assert.equal(spokenAddress("Use neutral language.", true), "neutral");
+  assert.equal(spokenAddress("Please use she/her pronouns."), "feminine");
+  assert.equal(spokenAddress("Use he, him."), "masculine");
+  assert.equal(spokenAddress("Use neutral language."), "neutral");
+  assert.equal(spokenAddress("मैं एक महिला हूँ।"), "feminine");
+  assert.equal(spokenAddress("Main ladka hoon"), "masculine");
+  assert.equal(spokenAddress("I’m Priya."), undefined);
+  assert.equal(spokenAddress("My sister said I am a girl"), undefined);
+  assert.equal(spokenAddress("I am not a male."), undefined);
+  assert.equal(resolveAddress(updatePractice(101, { address: "neutral" }), "male"), "neutral");
+});
+
+test("rehearsal, beginner and extra time reach the provider with bounded pauses", () => {
+  const normal = readPractice(25);
+  const standard = turnTiming(false, "What is your favourite dish?", normal);
+  const repeat = turnTiming(false, "Repeat after me. I enjoyed it.", normal);
+  assert.equal(standard.hintMs, 35000);
+  assert.equal(repeat.hintMs, 50000);
+  assert.deepEqual(turnTiming(true, "", normal), repeat);
+  const extra = turnTiming(false, "", { ...normal, extraTime: true });
+  assert.equal(extra.hintMs, 75000);
+  assert(standard.pauseMs < repeat.pauseMs && repeat.pauseMs < extra.pauseMs);
+  for (const ms of [standard.pauseMs, repeat.pauseMs, extra.pauseMs]) {
+    assert.equal(endpointTiming(ms).endpointing, String(ms));
+    assert(Number(endpointTiming(ms).utterance_end_ms) > ms);
+  }
+  assert.equal(endpointTiming(50000).endpointing, "2200");
+  assert.equal(endpointTiming(-1).endpointing, "600");
+  assert.equal(endpointTiming("abcd").endpointing, "1000");
+});
+
+test("multiple clauses, revised interims, empty final boundaries and disconnections", () => {
+  const chunk = (text: string, final = false) => ({ is_final: final, channel: { alternatives: [{ transcript: text }] } });
+  const turn = new SpeechTurn();
+  turn.receive(chunk("I waited", true));
+  turn.receive(chunk("for an"));
+  assert.equal(turn.receive(chunk("for a bus", true))?.text, "I waited for a bus");
+  assert.equal(turn.receive(chunk("in the rain."))?.text, "I waited for a bus in the rain.");
+  assert.deepEqual(turn.receive({ speech_final: true }), { type: "final", text: "I waited for a bus in the rain.", speechFinal: true });
+  assert.equal(turn.receive({ type: "UtteranceEnd" }), undefined);
+  assert.equal(turn.finish(), undefined);
+  const second = new SpeechTurn();
+  second.receive(chunk("My next answer"));
+  assert.equal(second.finish()?.text, "My next answer");
+  assert.equal(new SpeechTurn().finish(), undefined);
+});
+
+test("repeated mistakes change coaching and correct use retires the prompt", () => {
+  adaptTurn(7, "Yesterday I go to work by bus", "coach");
+  const p = adaptTurn(7, "Yesterday I buy a ticket", "coach");
+  assert.match(coachingMove(p, 3), /past-tense/);
+  assert.doesNotMatch(coachingMove(adaptTurn(7, "Yesterday I bought a ticket", "coach"), 4), /past-tense/);
+  assert.equal(readPractice(8).past, 0);
+  assert.equal(readPractice(undefined).past, 0);
+  assert.equal([...local.items.values()].some(s => s.includes("ticket")), false);
+});
+
+test("checks influence later interviews and strong examples increase challenge without changing scores", () => {
+  adaptTurn(8, "I usually work with a team", "check");
+  assert.equal(practiceFocus(adaptTurn(8, "I also give presentations", "interview")), "example");
+  for (let i = 0; i < 8; i++) adaptTurn(8, "I saved 12 hours by automating reports", "interview");
+  assert.equal(practiceFocus(readPractice(8)), "tradeoff");
+  recordDrill(8, 4, false);
+  recordDrill(8, 4, false);
+  assert.deepEqual(readPractice(8).review, [4]);
+  recordDrill(8, 4, true);
+  assert.deepEqual(readPractice(8).review, []);
+  updatePractice(8, { learn: false });
+  adaptTurn(8, "I improved revenue by 20%", "interview");
+  assert.equal(practiceFocus(readPractice(8)), "standard");
+  assert.equal(readPractice(8).turns, 0);
+});
+
+test("saved roles break ties without removing or editing jobs", () => {
+  const roles = [{ title: "Sales executive" }, { title: "Credit analyst" }, { title: "Operations executive" }];
+  assert.deepEqual(preferredJobs(roles, [{ title: "Credit manager" }]), [roles[1], roles[0], roles[2]]);
+  assert.deepEqual(preferredJobs(roles, []), roles);
+});

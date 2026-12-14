@@ -1,116 +1,74 @@
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
-export type Scene = "over" | "under" | "between" | "into" | "across" | "later" | "clock"
-  | "journey" | "rain" | "progress" | "request" | "place" | "past" | "future" | "daily"
-  | "talk" | "sunrise" | "vocabulary";
-
+export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge";
 export type VisualLesson = {
   title: string;
   meaning: string;
-  example?: string;
+  example: string;
   scene: Scene;
   word?: WordPowerEntry;
 };
+export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: VisualLesson };
 
-export type ConversationTurn = {
-  role: "user" | "ai";
-  text: string;
-  visual?: VisualLesson;
-};
-
-type Pattern = [RegExp, Scene, string, string, string];
-
-// Match whole expressions before individual words. The artwork depicts the short example.
-const expressions: Pattern[] = [
-  [/\b(?:put (?:it |the meeting )?off|postpon(?:e|es|ing|ed))\b/i, "later", "Postpone", "Move something to a later time.", "We postponed the meeting from Monday to Friday."],
-  [/\b(?:raining cats and dogs|pouring rain|heavy rain)\b/i, "rain", "Heavy rain", "A lot of rain falls in a short time.", "It’s raining cats and dogs. Take an umbrella!"],
-  [/\bbreak the ice\b/i, "talk", "Break the ice", "Help people feel relaxed when they first meet.", "I told a joke to break the ice."],
-  [/\b(?:on time|punctual)\b/i, "clock", "On time", "At the planned time, without being late.", "Class starts at nine. I arrive at nine."],
-  [/\bwhat would you like to practi[cs]e\b/i, "request", "I’d like to…", "Use this to say what you want to practise.", "I’d like to practise ordering tea."],
-  [/\b(?:would you like to|i would like to|i'd like to)\b/i, "request", "I’d like to…", "A polite way to say what you want to do.", "I’d like to order a cup of tea."],
-  [/\b(?:could you|would you please)\b(?! (?:repeat|say (?:it|that|this)|try again|speak up|tell me more))/i, "request", "Could you…?", "Ask someone for help politely.", "Could you bring me some tea?"],
-  [/\b(?:where are you from|where do you live|i am from|i'm from)\b/i, "place", "Where…?", "Give the name of a place.", "I’m from Jaipur."],
-  [/\b(?:what is your name|what's your name|my name is|introduce yourself)\b/i, "talk", "My name is…", "Tell someone what to call you.", "My name is Ravi."],
-  [/\b(?:look forward to|looking forward to)\b/i, "future", "Look forward to", "Feel happy about something coming up.", "I’m looking forward to the trip."],
-  [/\b(?:used to|use to)\s+(?:go|work|play|live|walk|study|read|travel)\b/i, "past", "Used to", "A past habit or situation that has changed.", "I used to walk to school."],
-  [/\b(?:free time|favourite hobby|favorite hobby|my hobby|hobbies)\b/i, "vocabulary", "I enjoy…", "Use a verb ending in “-ing” after “enjoy”.", "I enjoy reading in my free time."],
-  [/\b(?:shopping|looking to buy|how much does (?:it|this) cost)\b/i, "vocabulary", "How much…?", "Ask about the price of something.", "How much does this bag cost?"],
-  [/\b(?:past tense|yesterday|what did you|where did you|last week)\b/i, "past", "Talking about the past", "Use a past verb for a finished action.", "I walked to school yesterday."],
-  [/\b(?:future tense|tomorrow|next week|what will you)\b/i, "future", "Talking about the future", "Use “will” with the basic verb.", "I will call you tomorrow."],
-  [/\b(?:every day|daily routine|each day|every morning)\b/i, "daily", "Every day", "Something happens again each day.", "I read for ten minutes every day."],
-  [/\b(?:wake up|woke up|breakfast|early morning)\b/i, "sunrise", "Morning routine", "Things you usually do at the start of the day.", "I wake up at six and have breakfast at seven."],
-  [/\b(?:commute|commuting|travel to work)\b/i, "journey", "Commute", "Travel regularly between home and work.", "I commute by bus."],
-  [/\b(?:rain|rains|raining|rainy|umbrella)\b/i, "rain", "Rainy", "When rain falls from the clouds.", "On rainy days I carry an umbrella."],
-  [/\b(?:what time|when do you|when does)\b/i, "clock", "What time…?", "Answer with “at” and a time.", "My class starts at nine."],
-  [/\b(?:interesting|fascinating)\b/i, "vocabulary", "Interesting", "Something that makes you want to know more.", "This book is interesting. I want to keep reading."],
-  [/\bboring\b/i, "vocabulary", "Boring", "Something that does not hold your attention.", "The story was boring. I stopped reading."],
+type Lesson = [RegExp, Scene, string, string, string];
+// A scene illustrates the actual sense of the phrase, never a random noun from the example.
+const lessons: Lesson[] = [
+  [/\b(?:resilien(?:t|ce)|bounce back)\b/i, "summit", "Resilience", "The ability to recover after something difficult.", "She showed resilience by training again after a setback."],
+  [/\b(?:serene|tranquill?ity|tranquil)\b/i, "boat", "Serene", "Calm and peaceful.", "The lake looked serene at sunrise."],
+  [/\b(?:see eye to eye)\b/i, "talk", "See eye to eye", "Agree with someone about something.", "We don’t see eye to eye on the budget."],
+  [/\b(?:miss(?:ed|ing)? the bus)\b/i, "bus", "Miss the bus", "Arrive after the bus has left.", "I missed the bus by a minute."],
+  [/\b(?:run(?:ning)?|ran) late\b/i, "bus", "Running late", "Be behind schedule.", "I’m running late. Please start without me."],
+  [/\bcommut(?:e|ing)\b/i, "bus", "Commute", "Travel regularly between home and work or college.", "My morning commute takes forty minutes."],
+  [/\b(?:rain(?:ing|s|ed)? cats and dogs|pouring down|downpour|torrential rain)\b/i, "rain", "A downpour", "Very heavy rain. People also say “It’s raining cats and dogs.”", "We waited for the downpour to stop."],
+  [/\b(?:weather(?:ed|ing)? the storm)\b/i, "rain", "Weather the storm", "Get through a difficult period.", "Our savings helped us weather the storm."],
+  [/\b(?:burn(?:ed|ing)?|burnt) the midnight oil\b/i, "night", "Burn the midnight oil", "Stay up late working or studying.", "I burned the midnight oil before my exam."],
+  [/\b(?:pull(?:ed|ing)? an all[- ]nighter)\b/i, "night", "Pull an all-nighter", "Stay awake all night to get something done.", "We pulled an all-nighter to finish the report."],
+  [/\b(?:break|broke|breaking|broken) the ice\b/i, "talk", "Break the ice", "Help people feel comfortable when they first meet.", "I asked about the music to break the ice."],
+  [/\b(?:on the same page)\b/i, "talk", "On the same page", "Share the same understanding.", "Let’s check we’re on the same page before we start."],
+  [/\b(?:bring|brought|bringing) up (?:a |the |an )?(?:topic|issue|subject|concern|idea)\b/i, "talk", "Bring up", "Start talking about a subject.", "She brought up the issue at lunch."],
+  [/\b(?:put(?:ting)? (?:it |the meeting )?off|postpon(?:e|es|ing|ed))\b/i, "calendar", "Postpone", "Move a plan to a later time.", "We put off the meeting until Friday."],
+  [/\bdeadline\b/i, "calendar", "Deadline", "The last time or date for finishing something.", "Friday is the deadline. I’ll submit it on Thursday."],
+  [/\b(?:go|goes|went|going|gone) the extra mile\b/i, "summit", "Go the extra mile", "Do more than people expect.", "She went the extra mile and delivered the order herself."],
+  [/\b(?:uphill battle|uphill struggle)\b/i, "summit", "An uphill battle", "Something that takes a lot of effort.", "Getting our first client was an uphill battle."],
+  [/\b(?:perseverance|persevere|persevered)\b/i, "summit", "Perseverance", "Continuing even when progress is difficult.", "It took perseverance to reach the summit."],
+  [/\b(?:at a crossroads|at a crossroad)\b/i, "fork", "At a crossroads", "At a point where you must make an important choice.", "After graduation I was at a crossroads."],
+  [/\b(?:weigh(?:ing|ed)? (?:up )?(?:the |my |your |our )?options|weigh the pros and cons)\b/i, "fork", "Weigh your options", "Compare choices before deciding.", "I weighed my options before accepting the offer."],
+  [/\b(?:in the same boat)\b/i, "boat", "In the same boat", "Facing the same problem as someone else.", "We’re in the same boat. Our flight was cancelled too."],
+  [/\b(?:smooth sailing|plain sailing)\b/i, "boat", "Smooth sailing", "Progress with few difficulties.", "Once the permit arrived, it was smooth sailing."],
+  [/\b(?:bridge|bridging|bridged) the gap\b/i, "bridge", "Bridge the gap", "Connect two things that are far apart.", "An internship can bridge the gap between college and work."],
+  [/\b(?:cross|crossing) that bridge when (?:we|i|you) (?:come|get) to it\b/i, "bridge", "Cross that bridge later", "Deal with a problem only when it actually happens.", "If we run out of space, we’ll cross that bridge when we come to it."],
 ];
 
-const positions: Pattern[] = [
-  [/\bover\b/i, "over", "Over", "Moving above something to the other side.", "The ball bounced over the box."],
-  [/\bunder\b/i, "under", "Under", "In a lower position than something else.", "The ball rolled under the table."],
-  [/\bbetween\b/i, "between", "Between", "In the space separating two things.", "The ball is between two boxes."],
-  [/\binto\b/i, "into", "Into", "From outside to inside.", "The ball fell into the box."],
-  [/\bacross\b/i, "across", "Across", "From one side to the other.", "The ball rolled across the bridge."],
-];
-
-function matchingLesson(patterns: Pattern[], text: string): VisualLesson | undefined {
-  const match = patterns.find(([pattern]) => pattern.test(text));
-  if (!match) return;
-  const [, scene, title, meaning, example] = match;
-  return { scene, title, meaning, example };
-}
-
-const wordScenes: Record<string, Scene> = {
-  improve: "progress", progress: "progress", achieve: "progress", succeed: "progress",
-  postpone: "later", punctual: "clock", journey: "journey", destination: "place",
-  daily: "daily", conversation: "talk", introduce: "talk", greet: "talk",
+const vocabulary: Record<string, Scene> = {
+  presentation: "talk", colleague: "talk", responsibility: "talk", opportunity: "fork",
+  destination: "bus", punctual: "calendar", schedule: "calendar", promotion: "summit",
+  motivated: "summit", challenge: "summit", professional: "talk", reliable: "bus",
 };
 
-function vocabulary(word: WordPowerEntry): VisualLesson {
-  return { title: word.word, word, scene: wordScenes[word.word] ?? "vocabulary",
-    meaning: word.meaning, example: word.example };
-}
-
-const quotedDefinition = /["“‘]([^"”’\n]{1,80})["”’] (?:means|refers to) (.{2,130}?)(?:[.!?;।]|$)/i;
-const definition = /(?:^|[.!?]\s+)(?:the (?:word|phrase) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})["”’']? (?:means|is the English word for|refers to) (.{2,130}?)(?:[.!?;।]|$)/i;
-
-export function lessonForReply(reply: string): VisualLesson | undefined {
+export function lessonForReply(reply: string, student = ""): VisualLesson | undefined {
   const text = reply.replace(/’/g, "'").replace(/\s+/g, " ").trim();
-  const defined = reply.match(quotedDefinition) ?? text.match(definition);
-  if (defined && !/^(?:it|this|that|which|this word|that word)$/i.test(defined[1]!)) {
-    const title = defined[1]!.trim();
+  if (!text || /\b(?:i (?:missed|didn't catch) (?:that|the end)|what you mean by|say (?:that|it) (?:again|once more)|finish (?:just )?(?:your|the) (?:thought|last part))\b/i.test(text)) return;
+  const definition = text.match(/(?:^|[.!?]\s+)(?:the (?:word|phrase|idiom) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,7})["”']?\s+(?:means|refers to|is (?:an idiom|a phrase) (?:for|meaning))\s+/i);
+  const target = definition?.[1]?.trim().toLowerCase();
+  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase)\b/i.test(text);
+  const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
+  if (!teaching && !requested) return;
+  // A simple self-introduction or an unrelated example must not open a card.
+  if (!target && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
+  for (const [pattern, scene, title, meaning, example] of lessons) {
+    if (!pattern.test(target || text)) continue;
+    if (!target && !teaching && !pattern.test(student)) continue;
+    if (title === "Miss the bus" && /\b(?:chance|opportunity)\b/i.test(text)) continue;
     const word = WORD_MAP.get(title.toLowerCase());
-    const meaning = defined[2]!.trim();
-    const position = /\b(?:position|above|below|beneath|space|side|inside|outside|lower|higher|middle|underneath|in the air)\b/i.test(meaning)
-      ? matchingLesson(positions, title) : undefined;
-    const known = position ?? matchingLesson(expressions, title) ?? (word && vocabulary(word));
-    const example = text.match(/(?:for example|you (?:can|could) say)[,:]?\s*["“‘']?([^"”’!?।.]{4,100}[.!?।]?)/i)?.[1];
-    return { title, meaning, scene: known?.scene ?? "vocabulary", word, example: example ?? known?.example };
+    return { title: target ? target.charAt(0).toUpperCase() + target.slice(1) : title, scene, meaning, example, word };
   }
-  // Avoid reading idiomatic uses such as "under pressure" as spatial instructions.
-  if (!/\b(?:under pressure|over time|over the phone|look into|turn into)\b/i.test(text)
-    && /\b(?:balls?|box(?:es)?|bridge|table|fence|cats?|dogs?|chair|wall|road|river|shelf)\b/i.test(text)) {
-    const position = matchingLesson(positions, text);
-    if (position) return position;
-  }
-  const correction = text.match(/\b(?:try saying|you (?:can|could) say|a better way to say (?:it|that) is|instead, say)[,:]?\s*["“]([^"”]{4,110})["”]/i);
-  if (correction) {
-    const example = correction[1]!;
-    const pattern = matchingLesson(expressions, example);
-    return { title: pattern?.title ?? "Try saying this", meaning: pattern?.meaning ?? "Practise this sentence aloud.", example,
-      scene: pattern?.scene ?? "talk" };
-  }
-  const expression = matchingLesson(expressions, text);
-  if (expression) return expression;
-  const tokens = text.toLowerCase().match(/[a-z]+/g) ?? [];
-  for (const token of tokens) {
-    const word = WORD_MAP.get(token);
-    if (word) return vocabulary(word);
-  }
+  if (!target) return;
+  const word = WORD_MAP.get(target);
+  const scene = vocabulary[target];
+  if (word && scene) return { title: word.word, meaning: word.meaning, example: word.example, scene, word };
   return undefined;
 }
 
-export function teacherTurn(text: string, live: boolean): ConversationTurn {
-  return { role: "ai", text, visual: live ? lessonForReply(text) : undefined };
+export function teacherTurn(text: string, live: boolean, student = ""): ConversationTurn {
+  return { role: "ai", text, visual: live ? lessonForReply(text, student) : undefined };
 }
