@@ -1,3 +1,4 @@
+import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { readPractice, recordDrill } from "@/lib/adaptive-practice";
 import { useAuth } from "@/lib/use-auth";
 import { AnimatedAvatar } from "@/components/avatar";
@@ -165,14 +166,16 @@ export default function EnglishGuruPractice() {
   const tts = useGoogleTTS();
   const tutor = getTutorById(profile.preferredTutor || "priya") ?? TUTORS[0]!;
   const { user, isLoading } = useAuth();
+  const accountPractice = usePracticeMemory(user?.id);
+  const sessionTrackedRef = useRef(false);
   const [index, setIndex] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || sessionTrackedRef.current || (user && accountPractice.synced == null)) return;
     const retry = readPractice(user?.id).review.find(i => i >= 0 && i < DRILLS.length);
     setIndex(retry ?? 0);
     setReviewing(retry !== undefined);
-  }, [user?.id, isLoading]);
+  }, [user?.id, isLoading, accountPractice.synced]);
   const [openWord, setOpenWord] = useState<string | null>(null);
   const [result, setResult] = useState<WordResult[] | null>(null);
   const [heard, setHeard] = useState("");
@@ -186,7 +189,6 @@ export default function EnglishGuruPractice() {
   );
 
   const recognizedRef = useRef(false);
-  const sessionTrackedRef = useRef(false);
 
   const mic = useSpeechRecognition("English", { silenceMs: 1_400 });
 

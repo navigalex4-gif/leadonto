@@ -1,4 +1,4 @@
-import { pgTable, serial, text, timestamp, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, jsonb, timestamp, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -49,6 +49,13 @@ export const usersTable = pgTable("users", {
   credits: integer("credits").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const practiceMemoryTable = pgTable("practice_memory", {
+  userId: integer("user_id").primaryKey().references(() => usersTable.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  resetRevision: integer("reset_revision").notNull(),
+  stats: jsonb("stats").notNull(),
 });
 
 export const otpsTable = pgTable("otps", {

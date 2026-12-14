@@ -1,5 +1,7 @@
+import { usePracticeMemory } from "@/lib/use-practice-memory";
+import { VoiceWording } from "@/lib/voice-wording";
 import { CoachingControls } from "@/components/english/coaching-controls";
-import { adaptTurn, addressInstruction, coachingMove, incompleteEnding, readPractice, rehearsal, resolveAddress, spokenAddress, turnTiming, updatePractice, weakReply, type Practice } from "@/lib/adaptive-practice";
+import { adaptTurn, pickMove, rateMove, addressInstruction, coachingMove, incompleteEnding, readPractice, rehearsal, resolveAddress, spokenAddress, turnTiming, updatePractice, weakReply, type Practice } from "@/lib/adaptive-practice";
 import { WORD_MAP as practiceWords } from "@/lib/word-power";
 import { lazy, Suspense, useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { Link } from "wouter";
@@ -909,11 +911,23 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const { text: aiText, isStreaming, error: aiError, stream, reset: resetAI } = useGeminiStream();
   const synth = useGoogleTTS();
   const { profile, updateProfile } = useStudentProfile();
+  const accountPractice = usePracticeMemory(user?.id);
+  const lastMove = useRef<number | undefined>(undefined);
   const [practiceVersion, refreshPractice] = useState(0);
-  const prefs = useMemo(() => readPractice(user?.id), [user?.id, practiceVersion]);
+  const prefs = useMemo(() => readPractice(user?.id), [user?.id, practiceVersion, accountPractice.version]);
   const profileForm = user ? profile.gender : "";
-  const form = resolveAddress(prefs, profileForm);
+  const [voiceWording] = useState(() => new VoiceWording());
+  const [sessionForm, setSessionForm] = useState<ReturnType<typeof resolveAddress>>("neutral");
+  const resetVoiceWording = useCallback(() => {
+    voiceWording.reset();
+    lastMove.current = undefined;
+    setSessionForm("neutral");
+  }, [voiceWording]);
+  useEffect(resetVoiceWording, [resetVoiceWording, user?.id, prefs.address, profileForm]);
+  const form = prefs.address === "voice" || (prefs.address === "profile" && !profileForm)
+    ? sessionForm : resolveAddress(prefs, profileForm);
   const changePractice = useCallback((patch: Partial<Practice>, reset = false) => {
+    if (reset || patch.learn === false) lastMove.current = undefined;
     updatePractice(user?.id, patch, reset);
     refreshPractice(i => i + 1);
   }, [user?.id]);
@@ -943,6 +957,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const [practiceStyle, setPracticeStyle] = useState<PracticeStyle>("coaching");
   const [convInput, setConvInput] = useState("");
   const [liveChat, setLiveChat] = useState(false);
+  useEffect(() => { if (!liveChat) resetVoiceWording(); }, [liveChat, resetVoiceWording]);
   const [showCreditGate, setShowCreditGate] = useState(false);
   const [livePaused, setLivePaused] = useState(false);
   const [liveElapsedSeconds, setLiveElapsedSeconds] = useState(0);
@@ -1001,6 +1016,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speech = useSpeechRecognition(recognitionLang, {
     realtime: true,
     silenceMs: pauseMs,
+    onVoicedFrame: liveChat && prefs.address === "voice" && !livePaused
+      ? (data, rate, now) => voiceWording.sample(data, rate, now) : undefined,
     helperLanguage: uiLang,
     onUnclearSpeech: () => handleUnclearSpeechRef.current?.(),
   });
@@ -1696,8 +1713,16 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const nativeInputDetected = Boolean(nativeInputLanguage);
         const clipped = practiceTurn && incompleteEnding(userMsg);
         const inputLooksUnclear = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && !preference && !practisingLine && (clipped || isUnclearLearnerInput(userMsg));
-        const memory = readPractice(user?.id);
-        const guidance = addressInstruction(preference ?? resolveAddress(memory, profileForm));
+        const memory = practiceTurn && !preference && !inputLooksUnclear && liveChatRef.current
+          ? rateMove(user?.id, lastMove.current, userMsg, lastAiSpeechRef.current)
+          : readPractice(user?.id);
+        const selectedMove = pickMove(memory, historySlice.length, lastMove.current);
+        lastMove.current = undefined;
+        let guidedResponse = "";
+        const learnerForm = preference ?? voiceWording.resolve(memory, profileForm, userMsg,
+          liveChatRef.current && !typed && practiceTurn && !practisingLine && !inputLooksUnclear && practiceStyle !== "roleplay");
+        if (liveChatRef.current) setSessionForm(learnerForm);
+        const guidance = addressInstruction(learnerForm);
         if (practiceTurn && !preference && memory.learn && !practisingLine && !userMsg.includes("?")) {
           adaptTurn(user?.id, userMsg, "coach", inputLooksUnclear);
           refreshPractice(i => i + 1);
@@ -1779,7 +1804,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
               translationSource,
               translationLanguage as TranslationLanguage,
               explanationRequested ? "explain" : "translate",
-              resolveAddress(memory, profileForm),
+              learnerForm,
             ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current ? 1400 : 8000))]);
             structuredLanguageSucceeded = response.trim().length > 0;
           } catch (error) {
@@ -1816,7 +1841,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
 The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.${!isEnglishNative ? `\nWhen using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}` : ""}
 
 ${guidance} The teacher uses ${tutor.voiceGender === "female" ? "feminine" : "masculine"} grammar for the teacher’s own actions only.
-${practiceTurn ? coachingMove(memory, historySlice.length) : ""}
+${practiceTurn ? coachingMove(memory, historySlice.length, selectedMove) : ""}
 Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
@@ -1880,6 +1905,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               nativeInputDetected,
             },
           );
+          guidedResponse = response;
           streamComplete = true;
         // Attach early-stream state to closure variables checked right below after cleanResponse is formatted.
           (handleConvPhrase as unknown as { __early?: { firstSentenceStarted: boolean; spokenFirstText: string; firstSentenceDonePlaying: () => boolean; markTailPlanned: () => void; setRelease: (fn: () => void) => void } }).__early = {
@@ -2059,6 +2085,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             };
             explicitQuestionReferentRef.current = null;
           }
+          if (liveChatRef.current && practiceTurn && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
+            lastMove.current = selectedMove;
+          }
           const teacherReply = teacherTurn(cleanResponse, liveChatRef.current && practiceTurn && !preference && !inputLooksUnclear, userMsg);
           if (teacherReply.visual && convHistoryRef.current.slice(-8).some(t => t.visual?.title === teacherReply.visual?.title)) {
             delete teacherReply.visual;
@@ -2169,7 +2198,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
   // speechRef/speakRef so the callback isn't re-created on every render.
   // `level` and `uiLang` ARE deps so a filter change is picked up on the very
   // next turn (handleConvPhraseRef is refreshed by the effect below).
-  }, [stream, resetAI, track, isStreaming, profile.name, profileForm, user?.id, changePractice, tutor, uiLang, level, teacherShort, practiceStyle, levelCheckQuestionIdx]);
+  }, [stream, resetAI, track, isStreaming, profile.name, profileForm, user?.id, changePractice, voiceWording, tutor, uiLang, level, teacherShort, practiceStyle, levelCheckQuestionIdx]);
 
   useEffect(() => { handleConvPhraseRef.current = handleConvPhrase; }, [handleConvPhrase]);
 
@@ -2819,7 +2848,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               ))}
             </select>
           </label>
-          <CoachingControls prefs={prefs} change={changePractice} signedIn={Boolean(user)} />
+          <CoachingControls synced={accountPractice.synced} activeForm={form} prefs={prefs} change={changePractice} signedIn={Boolean(user)} />
           <Select value={level} onValueChange={(v) => {
             if (v === level) return;
             setLevel(v);

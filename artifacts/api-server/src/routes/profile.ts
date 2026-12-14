@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
-import { db, usersTable, learningProgressTable, interviewSessionsTable } from "@workspace/db";
+import { PracticeWrite, setupPractice, readPracticeSql, writePracticeSql } from "../lib/practice-memory.js";
+import { db, pool, usersTable, learningProgressTable, interviewSessionsTable } from "@workspace/db";
 import { eq, count, avg, desc, sum, sql } from "drizzle-orm";
 
 export const router: IRouter = Router();
@@ -11,6 +12,49 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
   next();
 }
+
+// Independent of ordinary profile reads. Schema initialization retries on
+// failure and never blocks sign-in, lessons or the server health check.
+let practiceReady: Promise<unknown> | undefined;
+function ensurePractice() {
+  return practiceReady ??= pool.query(setupPractice).catch((err: unknown) => {
+    practiceReady = undefined;
+    throw err;
+  });
+}
+async function loadPractice(accountId: number) {
+  const result = await pool.query(readPracticeSql, [accountId]);
+  return { accountId, ...(result.rows[0] ?? { revision: 0, resetRevision: 0, stats: null }) };
+}
+router.get("/profile/practice", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    await ensurePractice();
+    res.json(await loadPractice(req.session.userId!));
+  } catch {
+    res.status(503).json({ error: "Practice sync unavailable" });
+  }
+});
+router.put("/profile/practice", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const parsed = PracticeWrite.safeParse(req.body);
+  const accountId = req.session.userId!;
+  if (!parsed.success || parsed.data.accountId !== accountId) {
+    res.status(400).json({ error: "Invalid practice update" });
+    return;
+  }
+  try {
+    await ensurePractice();
+    const { rows } = await pool.query(writePracticeSql(parsed.data, accountId));
+    if (!rows.length) {
+      res.status(409).json(await loadPractice(accountId));
+      return;
+    }
+    res.json({ accountId, ...rows[0] });
+  } catch {
+    res.status(503).json({ error: "Practice sync unavailable" });
+  }
+});
 
 function parseSkills(value: string | null): string[] {
   if (!value) return [];

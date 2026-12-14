@@ -1,3 +1,4 @@
+import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { readPractice } from "@/lib/adaptive-practice";
 import { useState, useCallback, useEffect, useRef, useMemo, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -242,6 +243,7 @@ function ResumeIntelligenceContent() {
     () => historyItems.filter(item => item.tool === "Rozgar Samachar" && item.title.startsWith("Resume Analysis —")),
     [historyItems],
   );
+  const accountPractice = usePracticeMemory(user?.id);
   const priorityActions = useMemo(() => {
     if (!analysis) return [];
     const groups = [
@@ -256,7 +258,7 @@ function ResumeIntelligenceContent() {
       actions.sort((a, b) => evidence(b.item) - evidence(a.item));
     }
     return actions.slice(0, 5);
-  }, [analysis, user?.id]);
+  }, [analysis, user?.id, accountPractice.version]);
 
   const handleFileChange = useCallback(async (file: File) => {
     if (!file) return;

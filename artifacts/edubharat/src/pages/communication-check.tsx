@@ -1,3 +1,4 @@
+import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { adaptTurn } from "@/lib/adaptive-practice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, Loader2, Mic, MicOff, Sparkles, Target } from "lucide-react";
@@ -292,6 +293,7 @@ function scoreTone(score: number): { card: string; bar: string; text: string } {
 
 export default function CommunicationCheck() {
   const { user } = useAuth();
+  usePracticeMemory(user?.id);
   const { toast } = useToast();
   // A shorter end-of-speech window is appropriate for this bounded check;
   // the final server transcript remains authoritative.

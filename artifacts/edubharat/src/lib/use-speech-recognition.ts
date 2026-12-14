@@ -36,6 +36,7 @@ type SpeechRecognitionOptions = {
   realtime?: boolean;
   helperLanguage?: string;
   onUnclearSpeech?: () => void;
+  onVoicedFrame?: (data: Float32Array, sampleRate: number, now: number) => void;
 };
 
 function getMimeType(): string {
@@ -103,6 +104,8 @@ function formatMicError(err: unknown): string {
  * utterance is sent to the server for transcription.
  */
 export function useSpeechRecognition(language = "English", options?: SpeechRecognitionOptions) {
+  const voicedFrameRef = useRef(options?.onVoicedFrame);
+  voicedFrameRef.current = options?.onVoicedFrame;
   const silenceMs = options?.silenceMs ?? SILENCE_MS;
   const realtime = options?.realtime ?? false;
   const helperLanguage = options?.helperLanguage ?? "English";
@@ -426,7 +429,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         }
         const source = contextRef.current.createMediaStreamSource(streamRef.current);
         const analyser = contextRef.current.createAnalyser();
-        analyser.fftSize = 1024;
+        analyser.fftSize = voicedFrameRef.current ? 2048 : 1024;
         analyser.smoothingTimeConstant = 0.2;
         source.connect(analyser);
         analyserRef.current = analyser;
@@ -509,7 +512,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         }
         const source = contextRef.current.createMediaStreamSource(streamRef.current);
         const analyser = contextRef.current.createAnalyser();
-        analyser.fftSize = 1024;
+        analyser.fftSize = voicedFrameRef.current ? 2048 : 1024;
         analyser.smoothingTimeConstant = 0.2;
         source.connect(analyser);
         analyserRef.current = analyser;
@@ -557,11 +560,18 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       }
       openRealtimeSocket(generation, recorderRef.current?.mimeType || getMimeType() || "audio/webm");
        if (monitorTimerRef.current !== null) return;
-      const data = new Float32Array(analyserRef.current!.fftSize);
+      const captureRate = contextRef.current!.sampleRate;
+      const size = captureRate > 64000 ? 4096 : 2048;
+      if (voicedFrameRef.current) analyserRef.current!.fftSize = size;
+      let data = new Float32Array(analyserRef.current!.fftSize);
       const monitor = () => {
         if (!shouldContinueRef.current || generation !== generationRef.current) return;
         const analyser = analyserRef.current;
         if (!analyser) return;
+        if (voicedFrameRef.current && data.length < size) {
+          analyser.fftSize = size;
+          data = new Float32Array(size);
+        }
         analyser.getFloatTimeDomainData(data);
         let sum = 0;
         for (const sample of data) sum += sample * sample;
@@ -577,6 +587,11 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
           MAX_VAD_THRESHOLD,
           Math.max(MIN_VAD_THRESHOLD, noiseFloorRef.current * 1.7 + 0.003),
         );
+        if (voicedFrameRef.current && recorder?.state === "recording" && utteranceActiveRef.current
+            && now >= blockedUntilRef.current && now >= externalSuppressUntilRef.current
+            && rms >= threshold && !transcribingRef.current) {
+          voicedFrameRef.current(data, captureRate, now);
+        }
         if (!utteranceActiveRef.current && rms < threshold) {
           noiseFloorRef.current = noiseFloorRef.current * 0.96 + rms * 0.04;
         }

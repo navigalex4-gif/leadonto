@@ -1,3 +1,4 @@
+import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { adaptTurn, practiceFocus, readPractice } from "@/lib/adaptive-practice";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { Link, useLocation } from "wouter";
@@ -1088,6 +1089,7 @@ function InterviewAceContent() {
     }
   }, [helperLanguage, questionTranslation]);
   const { user, isLoading: authLoading } = useAuth();
+  usePracticeMemory(user?.id);
   const { toast } = useToast();
   const gam = useGamification(0);
   const { balance } = useCredits();

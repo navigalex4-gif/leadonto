@@ -1,43 +1,9 @@
-// Only coarse, bounded practice signals live here. Never store learner text or audio.
+import { bound, readPractice, updatePractice, type Practice, type Address } from "./practice-memory";
+export { readPractice, updatePractice, type Practice, type Address };
 type Account = number | undefined;
-export type Address = "masculine" | "feminine" | "neutral";
-export type Practice = {
-  address: Address | "profile";
-  extraTime: boolean;
-  learn: boolean;
-  fluency: number;
-  evidence: number;
-  past: number;
-  agreement: number;
-  turns: number;
-  review: number[];
-};
-const empty = (): Practice => ({ address: "profile", extraTime: false, learn: true, fluency: 0, evidence: 0, past: 0, agreement: 0, turns: 0, review: [] });
-const key = (user: Account) => "leadonto.practice.v1." + (user ?? "guest");
-const store = (user: Account) => user == null ? sessionStorage : localStorage;
-const validAddress = (v: unknown): v is Address => v === "masculine" || v === "feminine" || v === "neutral";
-const bound = (n: number) => Number.isInteger(n) ? Math.min(4, Math.max(-4, n)) : 0;
-
-export function readPractice(user: Account): Practice {
-  try {
-    const data = JSON.parse(store(user).getItem(key(user)) || "{}");
-    const prefs = { ...empty(), address: validAddress(data.address) ? data.address : "profile" as const,
-      extraTime: data.extraTime === true, learn: data.learn !== false };
-    if (!prefs.learn) return prefs;
-    return { ...prefs, fluency: bound(data.fluency), evidence: bound(data.evidence), past: bound(data.past), agreement: bound(data.agreement),
-      turns: Number.isSafeInteger(data.turns) && data.turns > 0 ? data.turns % 120 : 0,
-      review: Array.isArray(data.review) ? data.review.filter((i: unknown) => Number.isInteger(i)).slice(0, 6) : [] };
-  } catch { return empty(); }
-}
-
-export function updatePractice(user: Account, change: Partial<Practice>, reset = false) {
-  const next = { ...readPractice(user), ...change };
-  if (reset || !next.learn) Object.assign(next, { fluency: 0, evidence: 0, past: 0, agreement: 0, turns: 0, review: [] });
-  try { store(user).setItem(key(user), JSON.stringify(next)); } catch { /* private browsing */ }
-  return next;
-}
 
 export function resolveAddress(prefs: Practice, gender = ""): Address {
+  if (prefs.address === "voice") return "neutral";
   if (prefs.address !== "profile") return prefs.address;
   if (/^(?:male|man|m)$/i.test(gender.trim())) return "masculine";
   if (/^(?:female|woman|f)$/i.test(gender.trim())) return "feminine";
@@ -109,7 +75,31 @@ export function practiceFocus(p: Practice) {
   return "standard";
 }
 
-export function coachingMove(p: Practice, index: number) {
+// Try another technique periodically and avoid consecutive identical moves.
+// The reward measures completed exercises and explicit learner feedback.
+export function pickMove(p: Practice, index: number, previous?: number) {
+  const start = (index + p.turns) % 4;
+  const order = [0, 1, 2, 3].map(i => (start + i) % 4).filter(i => i !== previous);
+  if (p.learn && p.turns % 4 !== 0) order.sort((a, b) => p.moves[b]! - p.moves[a]!);
+  return order[0]!;
+}
+
+export function rateMove(id: Account, move: number | undefined, answer: string, task: string) {
+  const p = readPractice(id);
+  if (!p.learn || move === undefined || move < 0 || move > 3) return p;
+  const negative = /\b(?:boring|too (?:hard|easy|difficult)|not helpful|change (?:the )?topic|something else|i (?:do not|don['’]?t) (?:get|understand)|skip)\b/i.test(answer);
+  const positive = /\b(?:that helped|that helps|much clearer|more like this|i get it now|let['’]?s try another)\b/i.test(answer);
+  const exercise = task.match(/(?:say|repeat|try saying|repeat after me)[ ,:.]*["“]([^"”]+)["”]/i)?.[1];
+  const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const completed = Boolean(exercise && normalize(answer) === normalize(exercise));
+  const developed = !answer.includes("?") && answer.trim().split(/\s+/).length >= 7
+    && /\b(?:because|for example|instead|although|so that)\b/i.test(answer);
+  const reward = negative ? -2 : positive || completed ? 2 : developed ? 1 : 0;
+  if (!reward) return p;
+  return updatePractice(id, { moves: p.moves.map((score, i) => i === move ? bound(score + reward) : score) });
+}
+
+export function coachingMove(p: Practice, index: number, selected = pickMove(p, index)) {
   const moves = [
     "Act as the listener in their situation and let them choose what to say next.",
     "Use one specific detail from their reply to build a realistic small surprise.",
@@ -121,7 +111,7 @@ export function coachingMove(p: Practice, index: number) {
     : p.fluency >= 2 ? "Stretch them with a new audience or a more nuanced alternative." : "";
   const revisit = p.past >= 2 ? "When it fits, practise a past-tense verb in a story about yesterday."
     : p.agreement >= 2 ? "When relevant, model one third-person singular verb and invite one example." : "";
-  return `${revisit} When it fits an ordinary practice turn: ${moves[(index + p.turns) % moves.length]} ${focus}
+  return `${revisit} When it fits an ordinary practice turn: ${moves[selected]} ${focus}
 Answer direct questions first. If you asked them to repeat a line, compare their attempt with that line and let them retry one small part. Never judge pronunciation from text. Do not stack questions or use filler praise, generic follow-ups or invented details. Let them stop or change topic freely.`;
 }
 
