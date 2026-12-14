@@ -4,6 +4,7 @@ import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import crypto from "crypto";
 import { db, usersTable, otpsTable } from "@workspace/db";
 import { eq, and, gt, sql } from "drizzle-orm";
+import { embeddedBrowserName, googleCallbackError, loginDestination } from "../lib/google-browser.js";
 import { mergeGuestProgress } from "./journey";
 import { ensureSignupGrant } from "../lib/credits";
 import { geolocateIp } from "../lib/geo";
@@ -281,13 +282,15 @@ setupPassport();
  * - The exact callback URL that must be registered in Google Console
  * - Whether email (Resend) is configured for OTP sending
  */
-router.get("/auth/config", (_req, res) => {
+router.get("/auth/config", (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
   const hasGoogleId = !!(process.env["GOOGLE_CLIENT_ID"] ?? process.env["GOOGLE CLIENT ID"]);
   const hasGoogleSecret = !!(process.env["GOOGLE_CLIENT_SECRET"] ?? process.env["GOOGLE CLIENT SECRET"]);
   const emailReady = isEmailConfigured();
 
   res.json({
-    googleConfigured: hasGoogleId && hasGoogleSecret,
+    googleConfigured: hasGoogleId && hasGoogleSecret && googleStrategyRegistered,
+    embeddedBrowser: embeddedBrowserName(req.get("user-agent")),
     googleCallbackUrl: getCallbackURL(),
     otpEmailConfigured: emailReady,
     // When email isn't configured (e.g. off-Replit dev), the OTP code is returned
@@ -299,28 +302,41 @@ router.get("/auth/config", (_req, res) => {
 // Pass callbackURL dynamically so both dev-preview and production domains work
 // without requiring a server restart when REPLIT_DOMAINS changes.
 router.get("/auth/google", async (req, res, next) => {
-  // Guard: if the Google strategy was never registered (missing/invalid env),
-  // passport.authenticate("google") throws "Unknown authentication strategy"
-  // and the learner lands on a raw 500 with no way back and no tracking.
-  // Redirect to the login page with a tracked, user-friendly error instead.
+  res.setHeader("Cache-Control", "no-store");
+  const returnTo = loginDestination(req.query["returnTo"]);
   if (!googleStrategyRegistered) {
-    res.redirect("/login?error=google_unavailable");
+    res.redirect(buildGoogleFailureRedirect("google_unavailable", returnTo));
+    return;
+  }
+
+  // Some apps intercept even a new-window link. Never start a Google session in
+  // that WebView or forward its state to a different browser.
+  if (embeddedBrowserName(req.get("user-agent"))) {
+    const params = new URLSearchParams({ returnTo, openBrowser: "1" });
+    res.redirect("/login?" + params.toString());
     return;
   }
   const callbackURL = getCallbackURL();
-  // Stash any guest ID so we can merge progress after OAuth completes.
-  const guestId = req.query["guestId"] as string | undefined;
-  if (guestId) req.session.pendingGuestId = guestId;
-  const returnTo = req.query["returnTo"] as string | undefined;
-  if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
-    req.session.pendingReturnTo = returnTo;
+  const guestId = typeof req.query["guestId"] === "string" ? req.query["guestId"] : undefined;
+  const callbackOrigin = new URL(callbackURL).origin;
+  // A session cookie issued for www or a Railway alias won't follow an OAuth
+  // callback to the apex host. Start the entire exchange on the configured host.
+  if (process.env["NODE_ENV"] === "production" && callbackOrigin.startsWith("https://")
+    && req.get("host")?.toLowerCase() !== new URL(callbackOrigin).host) {
+    const canonical = new URL("/api/auth/google", callbackOrigin);
+    canonical.searchParams.set("returnTo", returnTo);
+    if (guestId) canonical.searchParams.set("guestId", guestId);
+    res.redirect(canonical.href);
+    return;
   }
-  if (guestId || returnTo) {
-    try {
-      await saveSession(req);
-    } catch (err) {
-      logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Failed to pre-save session before Google OAuth");
-    }
+  req.session.pendingGuestId = guestId;
+  req.session.pendingReturnTo = returnTo;
+  try {
+    await saveSession(req);
+  } catch {
+    logger.warn("Could not save the session before Google OAuth");
+    res.redirect(buildGoogleFailureRedirect("server_error", returnTo));
+    return;
   }
   passport.authenticate("google", {
     scope: ["profile", "email"],
@@ -328,12 +344,7 @@ router.get("/auth/google", async (req, res, next) => {
   } as any)(req, res, (err: unknown) => {
     if (err) {
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Google OAuth start error");
-      const loginUrl = new URL("/login", "https://leadonto.local");
-      loginUrl.searchParams.set("error", "google_failed");
-      if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
-        loginUrl.searchParams.set("returnTo", returnTo);
-      }
-      res.redirect(`${loginUrl.pathname}${loginUrl.search}`);
+      res.redirect(buildGoogleFailureRedirect("google_failed", returnTo));
       return;
     }
     next();
@@ -343,23 +354,20 @@ router.get("/auth/google", async (req, res, next) => {
 function buildGoogleFailureRedirect(code: string, returnTo?: string): string {
   const loginUrl = new URL("/login", "https://leadonto.local");
   loginUrl.searchParams.set("error", code);
-  if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
-    loginUrl.searchParams.set("returnTo", returnTo);
-  }
+  loginUrl.searchParams.set("returnTo", loginDestination(returnTo));
   return `${loginUrl.pathname}${loginUrl.search}`;
 }
 
 router.get(
   "/auth/google/callback",
   (req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
     const returnTo = req.session?.pendingReturnTo;
     const providerError = typeof req.query["error"] === "string" ? req.query["error"] : "";
     if (providerError) {
       const description = typeof req.query["error_description"] === "string" ? req.query["error_description"] : undefined;
       logger.warn({ googleError: providerError, description }, "Google OAuth returned error on callback");
-      const code = providerError === "access_denied" || providerError === "org_internal"
-        ? "google_access_denied"
-        : "google_failed";
+      const code = googleCallbackError(providerError);
       res.redirect(buildGoogleFailureRedirect(code, returnTo));
       return;
     }
@@ -408,10 +416,7 @@ router.get(
 
           await saveSession(req);
           void recordLogin(u.id, req);
-          const safeReturn =
-            pendingReturnTo && pendingReturnTo.startsWith("/") && !pendingReturnTo.startsWith("//")
-              ? pendingReturnTo
-              : "/";
+          const safeReturn = loginDestination(pendingReturnTo);
           if (u._isNewSignup) {
             const redirectUrl = new URL(safeReturn, "https://leadonto.local");
             redirectUrl.searchParams.set("signup", "google");

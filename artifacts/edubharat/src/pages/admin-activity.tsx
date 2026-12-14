@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { PageMeta } from "@/components/page-meta";
+import { FunnelDiagnostics, type FunnelDiagnostic } from "@/components/funnel-diagnostics";
 import { AdminNav } from "@/components/admin-nav";
 import { useAuth } from "@/lib/use-auth";
 import { downloadCsv } from "@/lib/export-data";
@@ -35,6 +36,7 @@ type FunnelSummary = {
   adminExcludedActors?: number;
   stages: { stage: string; events: number; uniqueVisitors: number; conversionFromLanding: number }[];
   errors: Record<string, number>;
+  diagnostics?: FunnelDiagnostic[];
   breakdowns: Record<string, { label: string; uniqueVisitors: number }[]>;
 };
 
@@ -321,7 +323,8 @@ export default function AdminActivity() {
     ? [
         ...funnelSummary.stages.map((stage) => ({ type: "stage", ...stage })),
         ...Object.entries(funnelSummary.breakdowns).flatMap(([type, items]) => items.map((item) => ({ type, stage: item.label, events: "", uniqueVisitors: item.uniqueVisitors, conversionFromLanding: "" }))),
-        ...Object.entries(funnelSummary.errors).map(([error, count]) => ({ type: "error", stage: error, events: count, uniqueVisitors: "", conversionFromLanding: "" })),
+        ...(funnelSummary.diagnostics?.map(({ kind, event, ...details }) => ({ type: kind, stage: event, ...details }))
+          ?? Object.entries(funnelSummary.errors).map(([stage, events]) => ({ type: "error", stage, events }))),
       ]
     : [];
 
@@ -490,18 +493,7 @@ export default function AdminActivity() {
                         </div>
                       ))}
                     </div>
-                    {Object.keys(funnelSummary.errors).length > 0 && (
-                      <div className="rounded-lg border border-red-200 bg-red-50/60 p-3">
-                        <h4 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-red-800">Funnel errors</h4>
-                        <div className="flex flex-wrap gap-2">
-                          {Object.entries(funnelSummary.errors).map(([error, count]) => (
-                            <span key={error} className="rounded-full border border-red-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-red-700">
-                              {funnelLabel(error)} · {count}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    <FunnelDiagnostics summary={funnelSummary} />
                   </div>
                 ) : <p className="py-4 text-sm text-muted-foreground">Loading acquisition funnel…</p>}
             </CardContent>

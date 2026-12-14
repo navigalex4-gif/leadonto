@@ -4,6 +4,8 @@ import { db, analyticsEventsTable, webVitalsTable, usersTable } from "@workspace
 import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
 import { requireAdmin } from "../lib/guards.js";
 import { logger } from "../lib/logger.js";
+import { embeddedBrowserName } from "../lib/google-browser.js";
+import { funnelDiagnostics } from "../lib/funnel-diagnostics.js";
 import { geolocateIp } from "../lib/geo.js";
 
 const eventSchema = z.object({
@@ -133,9 +135,8 @@ function parseProperties(raw: string | null): Record<string, unknown> {
 
 function browserFromUserAgent(userAgent: string | null): string {
   if (!userAgent) return "Unknown";
-  if (/GSA\/|GoogleApp/i.test(userAgent)) return "Google App";
-  if (/Instagram/i.test(userAgent)) return "Instagram";
-  if (/FBAN|FBAV|FB_IAB/i.test(userAgent)) return "Facebook";
+  const embedded = embeddedBrowserName(userAgent);
+  if (embedded) return embedded;
   if (/CriOS/i.test(userAgent)) return "Chrome iOS";
   if (/FxiOS/i.test(userAgent)) return "Firefox iOS";
   if (/Edg/i.test(userAgent)) return "Edge";
@@ -320,12 +321,7 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
       const matching = usable.filter((row) => row.event === `funnel_${stage}`);
       return { stage, events: matching.length, uniqueVisitors: unique(matching) };
     });
-    const errors = usable
-      .filter((row) => row.event.startsWith("funnel_") && /failed|expired|blocked/.test(row.event.replace("funnel_", "")))
-      .reduce<Record<string, number>>((counts, row) => {
-        counts[row.event] = (counts[row.event] ?? 0) + 1;
-        return counts;
-      }, {});
+    const { errors, diagnostics } = funnelDiagnostics(usable, parseProperties, browserFromUserAgent, deviceFromUserAgent);
     const breakdown = (key: "browser" | "device" | "source") => {
       const map = new Map<string, Set<string>>();
       for (const row of usable) {
@@ -355,6 +351,7 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
         conversionFromLanding: landing ? Math.round((stage.uniqueVisitors / landing) * 1000) / 10 : 0,
       })),
       errors,
+      diagnostics,
       breakdowns: { browser: breakdown("browser"), device: breakdown("device"), source: breakdown("source") },
     });
   } catch (err) {

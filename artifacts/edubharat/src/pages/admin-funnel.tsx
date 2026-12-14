@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageMeta } from "@/components/page-meta";
+import { FunnelDiagnostics, type FunnelDiagnostic } from "@/components/funnel-diagnostics";
 import { AdminNav } from "@/components/admin-nav";
 import { useAuth } from "@/lib/use-auth";
 import { useToast } from "@/hooks/use-toast";
@@ -17,6 +18,7 @@ type Summary = {
   adminExcludedEvents?: number;
   stages: { stage: string; events: number; uniqueVisitors: number; conversionFromLanding: number }[];
   errors: Record<string, number>;
+  diagnostics?: FunnelDiagnostic[];
   breakdowns: Record<string, { label: string; uniqueVisitors: number }[]>;
 };
 
@@ -79,7 +81,7 @@ export default function AdminFunnel() {
               </button>
             </div>
             <select aria-label="Funnel date range" className="rounded-md border border-border bg-background px-3 py-2 text-sm" value={days} onChange={(event) => setDays(event.target.value)}>
-              <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option>
+              <option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option>
             </select>
             <Button variant="outline" size="sm" onClick={() => void fetchSummary()} disabled={fetching}><RefreshCw className={`mr-1.5 h-4 w-4 ${fetching ? "animate-spin" : ""}`} />Refresh</Button>
             <Button variant="outline" size="sm" disabled={!summary} onClick={() => summary && downloadCsv(summary.stages, sourceScope === "google" ? "leadonto-google-ads-funnel-stages" : "leadonto-funnel-stages")}><Download className="mr-1.5 h-4 w-4" />Export</Button>
@@ -99,7 +101,7 @@ export default function AdminFunnel() {
             <div className="grid gap-5 lg:grid-cols-3">
               {(["browser", "device", "source"] as const).map((kind) => <Card key={kind}><CardHeader><CardTitle className="capitalize">{kind}</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">{(summary.breakdowns[kind] ?? []).length ? summary.breakdowns[kind]!.map((item) => <div key={item.label} className="flex justify-between gap-3"><span className="truncate text-secondary">{item.label}</span><span className="font-bold text-muted-foreground">{item.uniqueVisitors}</span></div>) : <p className="text-muted-foreground">No data yet.</p>}</CardContent></Card>)}
             </div>
-            <Card><CardHeader><CardTitle>Funnel errors</CardTitle></CardHeader><CardContent>{Object.keys(summary.errors).length ? <div className="flex flex-wrap gap-2">{Object.entries(summary.errors).map(([error, count]) => <span key={error} className="rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-700">{label(error)} · {count}</span>)}</div> : <p className="text-sm text-muted-foreground">No classified funnel errors in this period.</p>}</CardContent></Card>
+            <FunnelDiagnostics summary={summary} />
           </div>
         ) : null}
       </main>

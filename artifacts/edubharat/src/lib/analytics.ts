@@ -15,7 +15,7 @@ const META_PIXEL_ID = import.meta.env.VITE_META_PIXEL_ID?.trim() ?? "";
 type MetaPixelFunction = ((...args: unknown[]) => void) & { queue?: unknown[] };
 declare global { interface Window { gtag?: (...args: unknown[]) => void; fbq?: MetaPixelFunction; _fbq?: unknown; } }
 export type Consent = "granted" | "denied" | "pending";
-export type FunnelEvent = "landing_viewed" | "cta_clicked" | "communication_check_opened" | "communication_check_started" | "communication_check_completed" | "first_session_started" | "first_value_received" | "payment_page_viewed" | "payment_started" | "payment_submitted" | "payment_pending" | "payment_approved" | "payment_succeeded" | "payment_rejected" | "signup_opened" | "signup_started" | "otp_requested" | "otp_verified" | "account_created" | "signup_completed" | "oauth_failed" | "otp_failed" | "otp_expired" | "validation_failed" | "api_failed" | "webview_blocked";
+export type FunnelEvent = "landing_viewed" | "cta_clicked" | "communication_check_opened" | "communication_check_started" | "communication_check_completed" | "first_session_started" | "first_value_received" | "payment_page_viewed" | "payment_started" | "payment_submitted" | "payment_pending" | "payment_approved" | "payment_succeeded" | "payment_rejected" | "signup_opened" | "signup_started" | "otp_requested" | "otp_verified" | "account_created" | "signup_completed" | "oauth_failed" | "otp_failed" | "otp_expired" | "validation_failed" | "api_failed";
 function getAnonId(): string { try { let id = localStorage.getItem(ANON_ID_KEY); if (!id) { id = crypto.randomUUID(); localStorage.setItem(ANON_ID_KEY, id); } return id; } catch { return "anon-unknown"; } }
 type AcquisitionContext = Partial<Record<(typeof ACQUISITION_FIELDS)[number], string>> & { landingPath?: string };
 function readSavedAcquisition(): AcquisitionContext { try { const saved = localStorage.getItem(ACQUISITION_KEY); if (!saved) return {}; const parsed = JSON.parse(saved) as AcquisitionContext; return parsed && typeof parsed === "object" ? parsed : {}; } catch { return {}; } }
@@ -238,7 +238,7 @@ function sendEvent(event: string, properties?: Record<string, unknown>, path = w
   const payload = {
     anonymousId: getAnonId(),
     event,
-    path,
+    path: path.slice(0, 512),
     properties: {
       ...(properties ?? {}),
       acquisition: getAcquisitionContext(),
