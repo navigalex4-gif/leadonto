@@ -33,6 +33,8 @@ import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
+import { teacherTurn, type ConversationTurn } from "@/lib/live-visuals";
+import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
 import {
@@ -923,7 +925,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
 
   const tutor = getTutorById(tutorId) ?? TUTORS[0]!;
 
-  const [convHistory, setConvHistory] = useState<{ role: "user" | "ai"; text: string }[]>([]);
+  const [convHistory, setConvHistory] = useState<ConversationTurn[]>([]);
   const [practiceStyle, setPracticeStyle] = useState<PracticeStyle>("coaching");
   const [convInput, setConvInput] = useState("");
   const [liveChat, setLiveChat] = useState(false);
@@ -993,6 +995,9 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
    */
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
+  const renderVisual = useLiveVisuals(
+    convHistory.at(-1), liveChat, livePaused, Boolean(speech.interimTranscript), uiLang,
+  );
   const convHistoryRef = useRef(convHistory);
   const liveChatRef = useRef(liveChat);
   const liveIdRef = useRef<string | null>(null);
@@ -1205,7 +1210,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     const question = last?.role === "ai" && last.text.trim().endsWith("?") && last.text.length <= 240
       ? last.text.trim() : "";
     const intro = `Hi, I’m ${t.name}. Let’s continue where you left off.${question ? " " + question : ""}`;
-    setConvHistory(h => [...h, { role: "ai", text: intro }]);
+    const greeting = teacherTurn(intro, liveChatRef.current);
+    setConvHistory(h => [...h, greeting]);
     lastAiSpeechRef.current = intro;
     if (livePausedRef.current) { setConvFlowState("idle"); return; }
     aiBusyRef.current = true;
@@ -1781,6 +1787,7 @@ Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
+- When explaining a word or phrase in English, name it, say "means" and give a simple definition. Follow with "For example" and one concrete sentence. Respect the learner's requested language.
 - Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
 ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n")}
@@ -2010,7 +2017,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
             };
             explicitQuestionReferentRef.current = null;
           }
-          setConvHistory(h => [...h, { role: "ai", text: cleanResponse }]);
+          const teacherReply = teacherTurn(cleanResponse, liveChatRef.current && !isSilenceProbe && levelCheckQuestionIdx === null);
+          setConvHistory(h => [...h, teacherReply]);
           if (levelCheckQuestionIdx !== null) {
             if (levelCheckQuestionIdx < 3) {
               setLevelCheckQuestionIdx(levelCheckQuestionIdx + 1);
@@ -2207,7 +2215,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     const generation = liveTurnGenerationRef.current;
     aiBusyRef.current = true;
     speechRef.current.pause();
-    setConvHistory(h => [...h, { role: "ai", text: intro }]);
+    const greeting = teacherTurn(intro, liveChatRef.current);
+    setConvHistory(h => [...h, greeting]);
     lastAiSpeechRef.current = intro;
     setConvFlowState("ai-speaking");
     let released = false;
@@ -2529,12 +2538,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
     const localizedReplies = getScenarioRepliesForLanguage(scenario.id, scenario.replies, uiLang);
     const hasUserReplies = convHistoryRef.current.some(m => m.role === "user");
     if (!hasUserReplies) {
-      setConvHistory([{ role: "ai", text: scenario.firstLine }]);
+      setConvHistory([teacherTurn(scenario.firstLine, liveChatRef.current)]);
       setShowNativeFor({});
       setMessageTranslations({});
       askedQuestionsRef.current = [scenario.firstLine];
     } else {
-      setConvHistory(h => [...h, { role: "ai", text: scenario.firstLine }]);
+      const opening = teacherTurn(scenario.firstLine, liveChatRef.current);
+      setConvHistory(h => [...h, opening]);
       askedQuestionsRef.current.push(scenario.firstLine);
     }
     setSuggestions(localizedReplies);
@@ -2598,6 +2608,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
   }, [tutor.voiceGender, tutor.voiceStyle, uiLang]);
 
   if (embedded) {
+    const currentTeacher = convHistory.map(turn => turn.role).lastIndexOf("ai");
+    const earlierVisuals = convHistory.slice(0, Math.max(0, currentTeacher))
+      .map((turn, i) => turn.visual ? <div key={i}>{renderVisual(turn)}</div> : null)
+      .filter(Boolean).reverse();
     return (
       <>
         <GuruLiveMission
@@ -2616,6 +2630,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
           synth={synth}
           speak={speak}
           convHistory={convHistory}
+          visuals={<>
+            {currentTeacher >= 0 && renderVisual(convHistory[currentTeacher]!)}
+            {earlierVisuals.length > 0 && (
+              <details className="text-sm text-teal-800">
+                <summary className="cursor-pointer py-1 font-semibold">Earlier visuals ({earlierVisuals.length})</summary>
+                {earlierVisuals}
+              </details>
+            )}
+          </>}
           convFlowState={convFlowState}
           liveChat={liveChat}
           onToggleLive={toggleLiveChat}
@@ -3156,6 +3179,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                             learnedWords={gam.wordsLearned}
                           />
 
+                          {renderVisual(latestMsg)}
+
                           {/* Guided suggestions are available outside live voice calls only. */}
                           {!liveChat && suggestions.length > 0 && !isStreaming && (
                             <SuggestedReplyChips
@@ -3232,7 +3257,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                           ? messageTranslations[idx]!.text
                           : INSTANT_QUESTION_MEANINGS[cleanText]?.[uiLang];
                         return (
-                          <div key={idx} className="flex justify-start">
+                          <div key={idx} className="flex flex-col items-start gap-1">
                             <TutorBubble
                               compact
                               text={cleanText}
@@ -3251,6 +3276,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q}`).join("\n"
                               onWordClick={openWordCard}
                               learnedWords={gam.wordsLearned}
                             />
+                            {renderVisual(msg)}
                           </div>
                         );
                       })}

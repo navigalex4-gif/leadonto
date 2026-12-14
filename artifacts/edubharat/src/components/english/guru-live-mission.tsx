@@ -51,6 +51,7 @@ export interface GuruLiveMissionProps {
     opts?: { rate?: number; voiceGender?: "male" | "female"; voiceStyle?: string }
   ) => void;
   convHistory: { role: "user" | "ai"; text: string }[];
+  visuals?: React.ReactNode;
   convFlowState: "idle" | "user-speaking" | "ai-thinking" | "ai-speaking";
   liveChat: boolean;
   onToggleLive: () => void;
@@ -170,6 +171,7 @@ export function GuruLiveMission({
   synth,
   speak,
   convHistory,
+  visuals,
   convFlowState,
   liveChat,
   onToggleLive,
@@ -668,6 +670,8 @@ export function GuruLiveMission({
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#12163A] leading-tight">
               {displayQuestionEn}
             </h2>
+
+            {visuals}
 
             {/* Phonetic Pronunciation */}
             <p className="text-sm sm:text-base font-semibold text-slate-500 mt-1.5">
