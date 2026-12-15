@@ -33,6 +33,11 @@ const reasons = new Map([
 
 function classify(event: string, properties: Record<string, unknown>): Pick<Issue, "kind" | "reason"> {
   const code = typeof properties.code === "string" ? properties.code : "";
+  if (event === "oauth_handoff_still_visible") {
+    return { kind: "handoff", reason: "Sign-in page remained visible after browser request" };
+  }
+  if (event === "oauth_link_copied") return { kind: "handoff", reason: "Google sign-in link copied" };
+  if (event === "oauth_google_clicked") return { kind: "handoff", reason: "Continue with Google tapped" };
   if (event === "oauth_external_browser_clicked") {
     return { kind: "handoff", reason: "Open browser for Google tapped" };
   }
@@ -68,7 +73,8 @@ export function funnelDiagnostics(
   for (const row of rows) {
     const { event, userAgent, createdAt } = row;
     if (!/^funnel_.*(?:failed|expired|blocked)/.test(event) && event !== "oauth_access_denied"
-      && event !== "oauth_external_browser_clicked" && event !== "oauth_google_rejected_serverside") continue;
+      && !["oauth_external_browser_clicked", "oauth_handoff_still_visible", "oauth_link_copied",
+        "oauth_google_clicked", "oauth_google_rejected_serverside"].includes(event)) continue;
     const props = parse(row.properties);
     const { kind, reason } = classify(event, props);
     if (kind === "error") errors[event] = (errors[event] ?? 0) + 1;

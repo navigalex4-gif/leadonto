@@ -7,6 +7,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import crypto from "node:crypto";
 import { db, b2bCompaniesTable } from "@workspace/db";
 import { eq, or, sql } from "drizzle-orm";
+import { analyticsId, recordAuthActivity } from "../lib/activity-store.js";
 import { geolocateIp } from "../lib/geo.js";
 import { logger } from "../lib/logger.js";
 
@@ -205,6 +206,7 @@ router.post("/b2b/auth/register", async (req: Request, res: Response) => {
     delete req.session.userId;
     delete req.session.userEmail;
     delete req.session.userName;
+    recordAuthActivity(req, analyticsId(req.body?.visitorId), "b2b", "created");
 
     res.json({
       success: true,

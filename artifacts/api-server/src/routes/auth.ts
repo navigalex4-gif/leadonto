@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { db, usersTable, otpsTable } from "@workspace/db";
 import { eq, and, gt, sql } from "drizzle-orm";
 import { embeddedBrowserName, googleCallbackError, loginDestination } from "../lib/google-browser.js";
+import { analyticsId, recordAuthActivity } from "../lib/activity-store.js";
 import { mergeGuestProgress } from "./journey";
 import { ensureSignupGrant } from "../lib/credits";
 import { geolocateIp } from "../lib/geo";
@@ -22,6 +23,8 @@ declare module "express-session" {
     pendingGuestId?: string;
     /** Safe same-origin route to restore after OAuth completes. */
     pendingReturnTo?: string;
+    pendingGoogleFlow?: string;
+    googleSignupAt?: number;
     /**
      * Server-authoritative meter for the in-progress mock interview. `id` is a
      * server-minted token (never sent by the client) used as the idempotent ledger
@@ -299,11 +302,25 @@ router.get("/auth/config", (req, res) => {
   });
 });
 
+// Conversion tags require a new account in this session. A URL flag alone is insufficient.
+router.post("/auth/signup-receipt", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const at = req.session.googleSignupAt;
+  if (!req.session.userId || !at || Date.now() - at > 300_000) {
+    res.json({ created: false });
+    return;
+  }
+  delete req.session.googleSignupAt;
+  await saveSession(req);
+  res.json({ created: true });
+});
+
 // Pass callbackURL dynamically so both dev-preview and production domains work
 // without requiring a server restart when REPLIT_DOMAINS changes.
 router.get("/auth/google", async (req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   const returnTo = loginDestination(req.query["returnTo"]);
+  const flowId = analyticsId(req.query["flow"]);
   if (!googleStrategyRegistered) {
     res.redirect(buildGoogleFailureRedirect("google_unavailable", returnTo));
     return;
@@ -325,10 +342,12 @@ router.get("/auth/google", async (req, res, next) => {
     && req.get("host")?.toLowerCase() !== new URL(callbackOrigin).host) {
     const canonical = new URL("/api/auth/google", callbackOrigin);
     canonical.searchParams.set("returnTo", returnTo);
+    canonical.searchParams.set("flow", flowId);
     if (guestId) canonical.searchParams.set("guestId", guestId);
     res.redirect(canonical.href);
     return;
   }
+  req.session.pendingGoogleFlow = "oauth:" + flowId;
   req.session.pendingGuestId = guestId;
   req.session.pendingReturnTo = returnTo;
   try {
@@ -338,6 +357,7 @@ router.get("/auth/google", async (req, res, next) => {
     res.redirect(buildGoogleFailureRedirect("server_error", returnTo));
     return;
   }
+  recordAuthActivity(req, req.session.pendingGoogleFlow, "google", "start", returnTo);
   passport.authenticate("google", {
     scope: ["profile", "email"],
     callbackURL,
@@ -402,12 +422,14 @@ router.get(
           const u = user as { id: number; email: string; name?: string; _isNewSignup?: boolean };
           const pendingGuestId = req.session.pendingGuestId;
           const pendingReturnTo = req.session.pendingReturnTo;
+          const visitor = req.session.pendingGoogleFlow ?? "oauth:" + crypto.randomUUID();
           // A successful student identity change gets a fresh session. This clears
           // any prior user's admin/B2B authority and active paid-product meters.
           await regenerateSession(req);
           req.session.userId = u.id;
           req.session.userEmail = u.email;
           req.session.userName = u.name ?? undefined;
+          if (u._isNewSignup) req.session.googleSignupAt = Date.now();
 
           // Merge any guest progress that was saved before login
           if (pendingGuestId) {
@@ -417,6 +439,7 @@ router.get(
           await saveSession(req);
           void recordLogin(u.id, req);
           const safeReturn = loginDestination(pendingReturnTo);
+          recordAuthActivity(req, visitor, "google", u._isNewSignup ? "created" : "returning", safeReturn);
           if (u._isNewSignup) {
             const redirectUrl = new URL(safeReturn, "https://leadonto.local");
             redirectUrl.searchParams.set("signup", "google");
@@ -546,6 +569,7 @@ router.post("/auth/otp/verify", async (req, res) => {
 
     await saveSession(req);
     void recordLogin(user[0].id, req);
+    recordAuthActivity(req, analyticsId(req.body?.visitorId), "email_otp", isNewUser ? "created" : "returning");
 
     res.json({ success: true, isNewUser, user: { id: user[0].id, email: user[0].email, name: user[0].name } });
   } catch (err) {

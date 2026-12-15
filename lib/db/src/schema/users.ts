@@ -125,6 +125,7 @@ export const historyItemsTable = pgTable("history_items", {
 });
 
 export const analyticsEventsTable = pgTable("analytics_events", {
+  deliveryId: text("delivery_id").unique(),
   id: serial("id").primaryKey(),
   userId: integer("user_id").references(() => usersTable.id),
   anonymousId: text("anonymous_id").notNull(),

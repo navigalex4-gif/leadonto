@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Layout } from "@/components/layout";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { reportWebVitals } from "@/lib/web-vitals";
-import { getAcquisitionContext, initEngagementTracking, track, trackFunnel, trackGoogleAdsSignup, trackPageView } from "@/lib/analytics";
+import { getAcquisitionContext, initEngagementTracking, trackFunnel, trackGoogleAdsSignup, trackPageView } from "@/lib/analytics";
 
 const queryClient = new QueryClient();
 
@@ -71,10 +71,11 @@ function Analytics() {
       const qs = params.toString();
       const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
       window.history.replaceState(null, "", cleanUrl);
-      track("account_created", { auth_method: "google" });
-      trackFunnel("account_created", { method: "google" });
-      trackFunnel("signup_completed", { method: "google" });
-      trackGoogleAdsSignup("google");
+      void fetch(import.meta.env.BASE_URL + "api/auth/signup-receipt", {
+        method: "POST", credentials: "include", cache: "no-store",
+      }).then(response => response.ok ? response.json() : null).then(result => {
+        if (result?.created === true) trackGoogleAdsSignup("google");
+      }).catch(() => { /* Server-side registration is independent of ad delivery. */ });
     }
     trackPageView(location);
     if (location === "/") trackFunnel("landing_viewed", { placement: "homepage" });

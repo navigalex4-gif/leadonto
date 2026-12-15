@@ -26,10 +26,13 @@ export function browserLinks(googleUrl: URL, userAgent: string, base: string) {
   fallback.searchParams.set("openBrowser", "1");
   if (/Android/i.test(userAgent)) {
     const target = googleUrl.host + googleUrl.pathname + googleUrl.search;
+    const intent = (app: string) => "intent://" + target + "#Intent;scheme=https;action=android.intent.action.VIEW;"
+      + "category=android.intent.category.BROWSABLE;" + app
+      + "S.browser_fallback_url=" + encodeURIComponent(fallback.href) + ";end";
     return {
-      href: "intent://" + target + "#Intent;scheme=https;action=android.intent.action.VIEW;"
-        + "category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(fallback.href) + ";end",
-      label: "Open browser for Google",
+      href: intent("package=com.android.chrome;"),
+      alternate: intent(""),
+      label: "Open Chrome for Google",
     };
   }
   if (/(iPhone|iPad|iPod)/i.test(userAgent) && googleUrl.protocol === "https:") {

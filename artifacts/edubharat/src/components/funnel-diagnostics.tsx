@@ -11,6 +11,7 @@ export type FunnelDiagnostic = {
 
 type Summary = {
   days: number;
+  automationExcludedEvents?: number;
   errors: Record<string, number>;
   diagnostics?: FunnelDiagnostic[];
 };
@@ -56,6 +57,10 @@ export function FunnelDiagnostics({ summary }: { summary: Summary }) {
           </span>
         )}
       </div>
+      <p className="text-xs text-slate-600">
+        {summary.automationExcludedEvents ?? 0} suspected automated events excluded.
+        Google starts count when the sign-in server accepts the browser. Taps are listed separately.
+      </p>
       {failures.length ? <DiagnosticList rows={failures} /> : count > 0 ? (
         Object.entries(summary.errors).map(([event, total]) => (
           <p className="text-sm" key={event}>{event.replace(/_/g, " ")} · {total}</p>

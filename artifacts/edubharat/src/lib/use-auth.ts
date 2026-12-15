@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { trackFunnel, markAdminDevice } from "./analytics";
+import { getAnonId, markAdminDevice } from "./analytics";
 
 export type AuthUser = {
   id: number;
@@ -23,12 +23,6 @@ export function useAuth() {
       setUser(data.user);
       if (data.user) {
         if (data.user.isAdmin) markAdminDevice();
-        try {
-          if (sessionStorage.getItem("leadonto_google_signup_pending")) {
-            sessionStorage.removeItem("leadonto_google_signup_pending");
-            trackFunnel("signup_completed", { method: "google" });
-          }
-        } catch { /* private browsing may block sessionStorage */ }
       }
     } catch {
       setUser(null);
@@ -56,8 +50,9 @@ export function useAuth() {
     }
   }, []);
 
-  const loginWithGoogle = useCallback((guestId?: string, returnTo?: string) => {
+  const loginWithGoogle = useCallback((guestId?: string, returnTo?: string, flowId?: string) => {
     const url = new URL(`${BASE}/api/auth/google`, window.location.href);
+    if (flowId) url.searchParams.set("flow", flowId);
     if (guestId) url.searchParams.set("guestId", guestId);
     if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
       url.searchParams.set("returnTo", returnTo);
@@ -85,7 +80,7 @@ export function useAuth() {
       const res = await fetch(`${BASE}/api/auth/otp/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code, ...(guestId ? { guestId } : {}) }),
+        body: JSON.stringify({ email, code, visitorId: getAnonId(), ...(guestId ? { guestId } : {}) }),
         credentials: "include",
       });
       const data = (await res.json()) as { success?: boolean; isNewUser?: boolean; user?: AuthUser; error?: string };

@@ -16,7 +16,29 @@ type MetaPixelFunction = ((...args: unknown[]) => void) & { queue?: unknown[] };
 declare global { interface Window { gtag?: (...args: unknown[]) => void; fbq?: MetaPixelFunction; _fbq?: unknown; } }
 export type Consent = "granted" | "denied" | "pending";
 export type FunnelEvent = "landing_viewed" | "cta_clicked" | "communication_check_opened" | "communication_check_started" | "communication_check_completed" | "first_session_started" | "first_value_received" | "payment_page_viewed" | "payment_started" | "payment_submitted" | "payment_pending" | "payment_approved" | "payment_succeeded" | "payment_rejected" | "signup_opened" | "signup_started" | "otp_requested" | "otp_verified" | "account_created" | "signup_completed" | "oauth_failed" | "otp_failed" | "otp_expired" | "validation_failed" | "api_failed";
-function getAnonId(): string { try { let id = localStorage.getItem(ANON_ID_KEY); if (!id) { id = crypto.randomUUID(); localStorage.setItem(ANON_ID_KEY, id); } return id; } catch { return "anon-unknown"; } }
+// Older embedded browsers expose getRandomValues before randomUUID.
+export function newActivityId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+let pageVisitor: string | undefined;
+export function getAnonId(): string {
+  if (getConsent() === "denied") return newActivityId();
+  if (pageVisitor) return pageVisitor;
+  const id = newActivityId();
+  try {
+    pageVisitor = localStorage.getItem(ANON_ID_KEY) || id;
+    if (pageVisitor === id) localStorage.setItem(ANON_ID_KEY, id);
+  } catch {
+    pageVisitor = id;
+  }
+  return pageVisitor;
+}
 type AcquisitionContext = Partial<Record<(typeof ACQUISITION_FIELDS)[number], string>> & { landingPath?: string };
 function readSavedAcquisition(): AcquisitionContext { try { const saved = localStorage.getItem(ACQUISITION_KEY); if (!saved) return {}; const parsed = JSON.parse(saved) as AcquisitionContext; return parsed && typeof parsed === "object" ? parsed : {}; } catch { return {}; } }
 export function getAcquisitionContext(): AcquisitionContext { try { const params = new URLSearchParams(window.location.search); const current: AcquisitionContext = {}; for (const field of ACQUISITION_FIELDS) { const value = params.get(field)?.trim(); if (value) current[field] = value.slice(0, 180); } if (Object.keys(current).length) { const saved = readSavedAcquisition(); const merged = { ...saved, ...current, landingPath: saved.landingPath ?? window.location.pathname.slice(0, 240) }; localStorage.setItem(ACQUISITION_KEY, JSON.stringify(merged)); return merged; } return readSavedAcquisition(); } catch { return {}; } }
@@ -234,8 +256,10 @@ export function trackFunnel(event: FunnelEvent, properties?: Record<string, unkn
 }
 export function trackFirstValue(feature: string, properties?: Record<string, unknown>): boolean { try { if (localStorage.getItem(FIRST_VALUE_KEY)) return false; localStorage.setItem(FIRST_VALUE_KEY, feature); } catch { /* continue */ } trackFunnel("first_value_received", { feature, ...properties }); return true; }
 function sendEvent(event: string, properties?: Record<string, unknown>, path = window.location.pathname + window.location.search) {
+  if (getConsent() === "denied") return;
   const adminActor = isAdminDevice();
   const payload = {
+    deliveryId: newActivityId(),
     anonymousId: getAnonId(),
     event,
     path: path.slice(0, 512),
@@ -246,41 +270,84 @@ function sendEvent(event: string, properties?: Record<string, unknown>, path = w
     },
   };
   const body = JSON.stringify(payload);
-  const blob = new Blob([body], { type: "application/json" });
-  const sent = navigator.sendBeacon?.(`${ANALYTICS_BASE}/events`, blob);
-  if (!sent) fetch(`${ANALYTICS_BASE}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "include", keepalive: true }).catch(() => { /* ignore */ });
-}
-// Keep time on the outgoing route even when SPA navigation has already changed the URL.
-function measureForegroundTime(path: string) {
-  const shouldCount = () => document.visibilityState === "visible" && document.hasFocus();
-  let started = shouldCount() ? performance.now() : null;
-  const pause = () => {
-    if (started === null) return;
-    const durationMs = Math.round(performance.now() - started);
-    started = null;
-    if (durationMs > 0 && getConsent() !== "denied") {
-      sendEvent("service_time", { durationMs }, path);
+  const endpoint = ANALYTICS_BASE + "/events";
+  const deliver = async (attempt = 0) => {
+    if (getConsent() === "denied") return;
+    if (document.visibilityState === "hidden") {
+      try {
+        if (navigator.sendBeacon?.(endpoint, new Blob([body], { type: "application/json" }))) return;
+      } catch { /* Try keepalive instead. */ }
     }
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body,
+        credentials: "include", keepalive: true,
+      });
+      if (response.status === 200 && (await response.json()).ok === true) return;
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) return;
+    } catch { /* A lost acknowledgement can be retried with this same delivery ID. */ }
+    if (attempt < 2) window.setTimeout(() => void deliver(attempt + 1), attempt ? 3500 : 1000);
+  };
+  void deliver();
+}
+
+// Focus time includes passive reading. Keep a separate lower-bound indication of
+// recent input. We never store keys, pointer coordinates or speech in analytics.
+function measureForegroundTime(path: string) {
+  const shouldCount = () => document.visibilityState === "visible" && document.hasFocus() && getConsent() !== "denied";
+  let started: number | null = null;
+  let activeUntil = 0;
+  let activeMs = 0;
+  let timer: number | undefined;
+  let first = true;
+  const account = (now: number) => {
+    if (started === null) return;
+    activeMs += Math.max(0, Math.min(activeUntil, now) - started);
+    started = now;
+  };
+  let intervalStart = 0;
+  const input = (event: Event) => {
+    if (!event.isTrusted || started === null || !shouldCount()) return;
+    const now = performance.now();
+    account(now);
+    activeUntil = now + 30_000;
+  };
+  const pause = () => {
+    window.clearTimeout(timer);
+    if (started === null) return;
+    const now = performance.now();
+    account(now);
+    started = null;
+    const durationMs = Math.round(now - intervalStart);
+    if (durationMs > 0 && durationMs <= 120_000 && getConsent() !== "denied") {
+      sendEvent("service_time", { durationMs, activeMs: Math.min(durationMs, Math.round(activeMs)) }, path);
+    }
+    activeMs = 0;
   };
   const resume = () => {
-    if (started === null && shouldCount()) started = performance.now();
+    if (started !== null || !shouldCount()) return;
+    intervalStart = started = performance.now();
+    timer = window.setTimeout(() => {
+      first = false;
+      pause();
+      resume();
+    }, first ? 2000 : 30_000);
   };
-  const onVisibility = () => shouldCount() ? resume() : pause();
-  window.addEventListener("blur", pause);
+  const hide = () => { pause(); activeUntil = 0; };
+  const onVisibility = () => shouldCount() ? resume() : hide();
+  const signals = ["pointerdown", "keydown", "wheel", "touchstart"];
+  for (const type of signals) window.addEventListener(type, input, { passive: true, capture: true });
+  window.addEventListener("blur", hide);
   window.addEventListener("focus", resume);
-  window.addEventListener("pagehide", pause);
+  window.addEventListener("pagehide", hide);
   window.addEventListener("pageshow", resume);
   document.addEventListener("visibilitychange", onVisibility);
-  // Bound lost time if the browser kills a tab without delivering pagehide.
-  const timer = window.setInterval(() => {
-    pause();
-    resume();
-  }, 60_000);
+  resume();
   return () => {
-    clearInterval(timer);
-    window.removeEventListener("blur", pause);
+    for (const type of signals) window.removeEventListener(type, input, true);
+    window.removeEventListener("blur", hide);
     window.removeEventListener("focus", resume);
-    window.removeEventListener("pagehide", pause);
+    window.removeEventListener("pagehide", hide);
     window.removeEventListener("pageshow", resume);
     document.removeEventListener("visibilitychange", onVisibility);
     pause();

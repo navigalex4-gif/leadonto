@@ -6,9 +6,12 @@ import { requireAdmin } from "../lib/guards.js";
 import { logger } from "../lib/logger.js";
 import { embeddedBrowserName } from "../lib/google-browser.js";
 import { funnelDiagnostics } from "../lib/funnel-diagnostics.js";
+import { reportActivityFailure, saveActivity } from "../lib/activity-store.js";
+import { automationSignal, linkGoogleFlows } from "../lib/visitor-traffic.js";
 import { geolocateIp } from "../lib/geo.js";
 
 const eventSchema = z.object({
+  deliveryId: z.uuid().optional(),
   anonymousId: z.string().max(64),
   event: z.string().max(64),
   path: z.string().max(512),
@@ -64,39 +67,29 @@ router.post("/analytics/events", async (req, res) => {
     res.status(400).json({ error: "Invalid event payload" });
     return;
   }
-  const userId = req.session?.userId ?? (req.user ? (req.user as { id: number }).id : null);
-  const { anonymousId, event, path, properties } = parse.data;
-  const sessionIsAdmin =
-    req.session?.isAdmin === true ||
-    req.session?.userEmail?.toLowerCase() === "admin@edubharat.in" ||
-    Boolean(req.headers.cookie?.includes("leadonto_admin_actor=1"));
-  const mergedProperties =
-    properties || sessionIsAdmin
-      ? { ...(properties ?? {}), ...(sessionIsAdmin ? { isAdmin: true } : {}) }
-      : null;
-  const forwarded = req.headers["x-forwarded-for"];
-  const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(",")[0];
-  const ipAddress =
-    (req.headers["cf-connecting-ip"] as string | undefined)?.trim() ||
-    (req.headers["x-real-ip"] as string | undefined)?.trim() ||
-    forwardedIp?.trim() ||
-    req.ip ||
-    null;
-  const userAgent = req.get("user-agent") || null;
+  const { event, properties } = parse.data;
+  // Completions and Google redirects are recorded only by the auth routes.
+  if (["account_created", "funnel_account_created", "funnel_signup_completed", "login_completed"].includes(event)
+    || (event === "funnel_signup_started" && properties?.method === "google")) {
+    res.status(400).json({ error: "Server event only" });
+    return;
+  }
+  if (event === "service_time") {
+    const duration = properties?.durationMs;
+    const active = properties?.activeMs;
+    if (typeof duration !== "number" || !Number.isInteger(duration) || duration < 1 || duration > 120000
+      || (active !== undefined && (typeof active !== "number" || !Number.isInteger(active) || active < 0 || active > duration))) {
+      res.status(400).json({ error: "Invalid timing interval" });
+      return;
+    }
+  }
   try {
-    await db.insert(analyticsEventsTable).values({
-      userId,
-      anonymousId,
-      event,
-      path,
-      properties: mergedProperties ? JSON.stringify(mergedProperties) : null,
-      ipAddress,
-      userAgent,
-    });
+    await saveActivity(req, [parse.data]);
     res.json({ ok: true });
-  } catch (err) {
-    logger.warn({ err: err instanceof Error ? err.message : String(err) }, "Failed to insert analytics event (fallback skipped)");
-    res.status(202).json({ ok: false });
+  } catch (error) {
+    reportActivityFailure(error);
+    res.setHeader("Retry-After", "1");
+    res.status(503).json({ ok: false });
   }
 });
 
@@ -296,6 +289,7 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
       fetchKnownAdminActorSets(),
     ]);
 
+    linkGoogleFlows(rows);
     const externalRows: typeof rows = [];
     const adminRows: typeof rows = [];
     for (const row of rows) {
@@ -312,13 +306,19 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
     }
 
     const visitorSourceMap = buildCanonicalSourceMap(externalRows);
-    const usable = sourceFilter === "google"
+    const scoped = sourceFilter === "google"
       ? externalRows.filter((row) => visitorSourceMap.get(row.anonymousId) === "google")
       : externalRows;
 
+    const usable = scoped.filter(row => !automationSignal(row.userAgent));
     const unique = (items: typeof usable) => new Set(items.map((row) => row.anonymousId)).size;
     const stageRows = FUNNEL_STAGES.map((stage) => {
-      const matching = usable.filter((row) => row.event === `funnel_${stage}`);
+      const matching = usable.filter(row => {
+        if (row.event !== `funnel_${stage}`) return false;
+        if (stage !== "signup_started") return true;
+        const method = parseProperties(row.properties).method;
+        return method !== "lead_email" && method !== "account_cta";
+      });
       return { stage, events: matching.length, uniqueVisitors: unique(matching) };
     });
     const { errors, diagnostics } = funnelDiagnostics(usable, parseProperties, browserFromUserAgent, deviceFromUserAgent);
@@ -344,6 +344,7 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
       source: sourceFilter,
       generatedAt: new Date().toISOString(),
       uniqueVisitors: unique(usable),
+      automationExcludedEvents: scoped.length - usable.length,
       adminExcludedEvents: adminRows.length,
       adminExcludedActors: new Set(adminRows.map((row) => row.anonymousId)).size,
       stages: stageRows.map((stage) => ({
@@ -364,6 +365,7 @@ router.get("/admin/funnel", requireAdmin, async (req, res) => {
 router.get("/admin/visitor-activity", requireAdmin, async (req, res) => {
   try {
     const scope =
+      req.query.scope === "automation" ||
       req.query.scope === "admin" ||
       req.query.scope === "google" ||
       req.query.scope === "mobile" ||
@@ -394,6 +396,7 @@ router.get("/admin/visitor-activity", requireAdmin, async (req, res) => {
       fetchKnownAdminActorSets(),
     ]);
 
+    linkGoogleFlows(activities);
     const isAdminRow = (activity: (typeof activities)[number]) => {
       const props = parseProperties(activity.properties);
       return (
@@ -403,10 +406,13 @@ router.get("/admin/visitor-activity", requireAdmin, async (req, res) => {
       );
     };
 
-    const externalActivities = activities.filter((activity) => !isAdminRow(activity));
+    const nonAdmin = activities.filter(activity => !isAdminRow(activity));
+    const externalActivities = nonAdmin.filter(activity => !automationSignal(activity.userAgent));
     const visitorSourceMap = buildCanonicalSourceMap(externalActivities);
 
-    const scopedActivities = scope === "admin"
+    const scopedActivities = scope === "automation"
+      ? nonAdmin.filter(activity => automationSignal(activity.userAgent))
+      : scope === "admin"
       ? activities.filter((activity) => isAdminRow(activity))
       : scope === "google"
         ? externalActivities.filter((activity) => visitorSourceMap.get(activity.anonymousId) === "google")
@@ -428,6 +434,7 @@ router.get("/admin/visitor-activity", requireAdmin, async (req, res) => {
     const ipLocations = await resolveActivityLocations(activityIps);
     const enrichedActivities = limitedActivities.map(({ signupLocation, lastLoginLocation, ...activity }) => ({
       ...activity,
+      automationSignal: automationSignal(activity.userAgent),
       location: lastLoginLocation || signupLocation || (activity.ipAddress ? ipLocations.get(activity.ipAddress) ?? null : null),
     }));
     res.setHeader("Cache-Control", "no-store");

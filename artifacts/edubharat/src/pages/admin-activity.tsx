@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, BarChart3, CheckSquare, Clock3, Download, Globe2, Loader2, MapPin, RefreshCw, Search, Trash2, UserRound, Users } from "lucide-react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { downloadCsv } from "@/lib/export-data";
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 
 type ActivityRow = {
+  automationSignal?: string | null;
   id: number;
   event: string;
   path: string;
@@ -40,7 +41,7 @@ type FunnelSummary = {
   breakdowns: Record<string, { label: string; uniqueVisitors: number }[]>;
 };
 
-type ActivityTab = "visitors" | "admin";
+type ActivityTab = "visitors" | "automation" | "admin";
 
 type ActivitySession = {
   key: string;
@@ -104,7 +105,25 @@ function measuredMs(row: ActivityRow) {
   }
 }
 
+// First production release with foreground measurement, 14 December 2026 IST.
+const TIMING_START = Date.parse("2026-12-14T05:28:00Z");
+
+function recentInputMs(row: ActivityRow): number | null {
+  const duration = measuredMs(row);
+  if (!duration) return null;
+  const ms = JSON.parse(row.properties!)?.activeMs;
+  return Number.isSafeInteger(ms) && ms >= 0 && ms <= duration ? ms : null;
+}
+
+function timeStatus(row: ActivityRow) {
+  if (measuredMs(row)) return "Measured";
+  if (row.path.startsWith("/admin")) return "Admin page excluded";
+  if (Date.parse(row.createdAt) < TIMING_START) return "Before tracking began";
+  return "No timing sample received";
+}
+
 function durationLabel(ms: number) {
+  if (ms === 0) return "0s";
   if (ms < 1000) return "<1s";
   const seconds = Math.floor(ms / 1000);
   const hours = Math.floor(seconds / 3600);
@@ -115,16 +134,24 @@ function durationLabel(ms: number) {
 function usageSummary(rows: ActivityRow[]) {
   const services = new Map<string, number>();
   let total = 0;
+  let input = 0;
+  let coverage = 0;
   for (const row of rows) {
     const ms = measuredMs(row);
     if (!ms) continue;
     const service = serviceName(row.path);
     services.set(service, (services.get(service) ?? 0) + ms);
     total += ms;
+    const recent = recentInputMs(row);
+    if (recent !== null) { input += recent; coverage += ms; }
   }
   const breakdown = [...services].sort((a, b) => b[1] - a[1])
     .map(([service, ms]) => `${service} ${durationLabel(ms)}`).join(" · ");
-  return total ? `${durationLabel(total)} total · ${breakdown}` : "";
+  if (!total) return "";
+  const activity = coverage
+    ? " · Recent input " + durationLabel(input) + (coverage < total ? " of " + durationLabel(coverage) + " sampled" : "")
+    : " · Input data unavailable";
+  return durationLabel(total) + " focused" + activity + " · " + breakdown;
 }
 
 function visitorKey(session: ActivitySession) {
@@ -202,31 +229,36 @@ export default function AdminActivity() {
   const [deleting, setDeleting] = useState(false);
   const isAdmin = user?.isAdmin === true;
 
+  const requestNumber = useRef(0);
   const fetchActivity = useCallback(async () => {
+    const request = ++requestNumber.current;
     setFetching(true);
     try {
-      const scope = activityTab === "admin" ? "admin" : sourceScope === "google" ? "google" : "visitor";
+      const scope = activityTab !== "visitors" ? activityTab : sourceScope === "google" ? "google" : "visitor";
       const res = await fetch(`${BASE}/api/admin/visitor-activity?scope=${scope}`, { credentials: "include" });
       if (!res.ok) {
         toast({ title: "Failed to load activity", variant: "destructive" });
         return;
       }
       const data = (await res.json()) as { activities?: ActivityRow[] };
+      if (request !== requestNumber.current) return;
       setRows(data.activities ?? []);
       setSelectedIds([]);
     } catch {
       toast({ title: "Network error", variant: "destructive" });
     } finally {
-      setFetching(false);
+      if (request === requestNumber.current) setFetching(false);
     }
   }, [activityTab, sourceScope, toast]);
 
+  const funnelRequest = useRef(0);
   const fetchFunnel = useCallback(async () => {
+    const request = ++funnelRequest.current;
     try {
       const response = await fetch(`${BASE}/api/admin/funnel?days=${funnelDays}&source=${sourceScope}`, { credentials: "include" });
       const data = await response.json() as FunnelSummary & { error?: string };
       if (!response.ok) throw new Error(data.error || "Could not load acquisition funnel");
-      setFunnelSummary(data);
+      if (request === funnelRequest.current) setFunnelSummary(data);
     } catch (error) {
       toast({ title: "Could not load acquisition funnel", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
     }
@@ -312,13 +344,23 @@ export default function AdminActivity() {
     [rows],
   );
   const allLocationsSelected = locationFilters.length === 0;
+  const timingByEvent = useMemo(() => {
+    const result = new Map<number, string>();
+    for (const session of sessions) {
+      const status = session.usage || timeStatus(session.allRows[session.allRows.length - 1]!);
+      for (const row of session.rows) result.set(row.id, status);
+    }
+    return result;
+  }, [sessions]);
   const allVisibleSelected = sessions.length > 0 && sessions.every((session) => session.rows.every((row) => selectedIds.includes(row.id)));
-  const scopeLabel = activityTab === "admin" ? "Admin Activity" : sourceScope === "google" ? "Google Ads Visitors" : "Unique Visitors";
-  const scopeDescription = activityTab === "admin"
+  const scopeLabel = activityTab === "automation" ? "Suspected automation" : activityTab === "admin" ? "Admin Activity" : sourceScope === "google" ? "Google Ads Visitors" : "Unique Visitors";
+  const scopeDescription = activityTab === "automation"
+    ? "These browsers identify as scripts, crawlers or automated tools. They are excluded from visitor and conversion totals."
+    : activityTab === "admin"
     ? "Admin logins, /admin pages, and all testing sessions from admin PC or mobile devices are isolated here — never counted in Unique Visitors or Google Ads funnel reports."
     : sourceScope === "google"
       ? "Showing only Google Ads (utm_source=google / gclid) external visitors. Admin and internal test sessions are automatically moved to the Admin Activity tab."
-      : "Real external visitor activity with captured IP addresses and location details. Admin and internal test sessions are automatically moved to the Admin Activity tab.";
+      : "Visitor activity excludes recognised automation and admin tests. Unflagged visits can still include bots.";
   const funnelExportRows = funnelSummary
     ? [
         ...funnelSummary.stages.map((stage) => ({ type: "stage", ...stage })),
@@ -363,13 +405,17 @@ export default function AdminActivity() {
             userId: row.userId, userName: row.userName, userEmail: row.userEmail,
              ipAddress: row.ipAddress, location: row.location, userAgent: row.userAgent, createdAt: row.createdAt,
             service: serviceName(row.path), foregroundSeconds: measuredMs(row) / 1000 || "",
+            recentInputSeconds: recentInputMs(row) === null ? "" : recentInputMs(row)! / 1000,
+            timingStatus: row.event === "service_time" ? timeStatus(row) : "See session timing",
+            sessionTiming: timingByEvent.get(row.id),
+            traffic: row.automationSignal || (activityTab === "admin" ? "Admin or test" : "Unflagged"),
             properties: row.properties,
           })), "edubharat-activity")}
             disabled={!filtered.length}
           >
             <Download className="mr-1.5 h-4 w-4" />Download CSV
           </Button>
-          <Button variant="outline" size="sm" onClick={() => void fetchActivity()} disabled={fetching}>
+          <Button variant="outline" size="sm" onClick={() => { void fetchActivity(); if (activityTab === "visitors") void fetchFunnel(); }} disabled={fetching}>
             <RefreshCw className={`mr-1.5 h-4 w-4 ${fetching ? "animate-spin" : ""}`} />Refresh
           </Button>
            <Button variant="outline" size="sm" onClick={() => void deleteSelected()} disabled={!selectedIds.length || deleting || activityTab !== "admin"}>
@@ -382,6 +428,7 @@ export default function AdminActivity() {
         <div className="mb-4 flex flex-wrap gap-2 rounded-xl border border-border bg-card p-2" role="tablist" aria-label="Activity type">
          {([
             ["visitors", "Unique Visitors"],
+            ["automation", "Suspected automation"],
             ["admin", "Admin Activity"],
          ] as const).map(([scope, label]) => (
            <button
@@ -390,6 +437,9 @@ export default function AdminActivity() {
              role="tab"
               aria-selected={activityTab === scope}
              onClick={() => {
+                if (scope === activityTab) return;
+                setRows([]);
+                setSelectedIds([]);
                 setActivityTab(scope);
                setEventFilter("all");
                setVisitorFilter("all");
@@ -407,6 +457,14 @@ export default function AdminActivity() {
        </div>
         <p className="mb-4 text-sm text-muted-foreground">{scopeDescription} Select a row to view its full data.</p>
 
+        {activityTab !== "admin" && (
+          <div className="mb-4 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+            <strong className="text-secondary">{sessions.filter(session => session.usage).length} of {sessions.length} sessions with measured time</strong>
+            <p className="mt-1">Focus time includes reading and idle time. Recent input counts up to 30 seconds after a tap, click, keypress or wheel movement. Voice-only practice can show zero input.</p>
+            <p>Tracking began 14 Dec 2026. Background tabs, interrupted exits and missed reports can leave gaps. Missing time is unknown.</p>
+          </div>
+        )}
+
         {activityTab === "visitors" && (
           <Card className="mb-5">
             <CardContent className="p-4">
@@ -418,7 +476,7 @@ export default function AdminActivity() {
                         {sourceScope === "google" ? "Google Ads acquisition funnel" : "Acquisition funnel"}
                       </h2>
                       <p className="text-xs text-muted-foreground">
-                        Clean external visitor conversion ({sourceScope === "google" ? "Google Ads traffic only" : "all external sources"}).
+                        Visitor conversion ({sourceScope === "google" ? "Google Ads traffic only" : "all external sources"}).
                         {funnelSummary?.adminExcludedEvents ? ` ${funnelSummary.adminExcludedEvents} admin/test events isolated in Admin Activity tab.` : ""}
                       </p>
                     </div>
@@ -614,10 +672,15 @@ export default function AdminActivity() {
                           <span><MapPin className="mr-1 inline h-3 w-3" />{session.location || "Location unavailable"}</span>
                           <span className="truncate" title={session.userAgent || undefined}>Device: {session.userAgent || "User agent not recorded"}</span>
                         </div>
-                        {session.usage && (
+                        {session.allRows[0]?.automationSignal && (
+                          <p className="mt-2 text-xs font-semibold text-orange-800">{session.allRows[0].automationSignal}</p>
+                        )}
+                        {session.usage ? (
                           <p className="mt-2 text-sm text-emerald-800">
                             <strong>Time in app</strong> · {session.usage}
                           </p>
+                        ) : (
+                          <p className="mt-2 text-xs text-muted-foreground">Time unavailable · {timeStatus(session.allRows[session.allRows.length - 1]!)}</p>
                         )}
                         <p className="mt-2 truncate text-xs font-semibold text-secondary" title={session.paths.join(", ")}>Activity: {session.paths.slice(0, 3).join(" · ")}{session.paths.length > 3 ? ` +${session.paths.length - 3} more` : ""}</p>
                      </summary>

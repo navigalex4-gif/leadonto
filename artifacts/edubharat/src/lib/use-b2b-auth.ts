@@ -1,3 +1,4 @@
+import { getAnonId } from "./analytics";
 import { useCallback, useEffect, useState } from "react";
 
 const BASE = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
@@ -52,7 +53,7 @@ export function useB2BAuth() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(fields),
+        body: JSON.stringify({ ...fields, visitorId: getAnonId() }),
       });
       const data = (await res.json()) as { success?: boolean; company?: B2BCompany; error?: string };
       if (!res.ok || !data.success) throw new Error(data.error ?? "Registration failed");
