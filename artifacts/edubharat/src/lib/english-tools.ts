@@ -2,7 +2,7 @@ import {
   SpellCheck, PenLine, BookOpen, Volume2, GraduationCap, Briefcase,
 } from "lucide-react";
 
-/** The six English practice tools shown on the Tools Pro page. */
+/** The six English practice tools shown on the Pro English tools page. */
 export const MODES = [
   { value: "grammar", label: "Grammar Fix", icon: SpellCheck, desc: "Correct grammar with clear explanations" },
   { value: "write", label: "Write Better", icon: PenLine, desc: "Polish your writing to sound professional" },

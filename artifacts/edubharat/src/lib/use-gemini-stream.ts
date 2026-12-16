@@ -101,10 +101,17 @@ export function useGeminiStream() {
           setText(fullText);
           onChunk?.(chunk, fullText);
         }
+        if (!fullText.trim()) throw new Error("AI returned no content");
         return fullText;
       } catch (err) {
         // AbortError is intentional (user cancelled / language change) — don't surface as error
-        if (err instanceof Error && err.name === "AbortError") return "";
+        if (err instanceof Error && err.name === "AbortError") {
+          if (requestId === requestIdRef.current && options?.endpoint === "/api/ai/english-tools") {
+            setError("The AI response timed out. Please try again.");
+          }
+          return "";
+        }
+        if (requestId !== requestIdRef.current) return "";
         const raw = err instanceof Error ? err.message : "AI request failed";
         // Surface friendly quota/rate messages directly
         const friendly = raw.includes("quota") || raw.includes("wait") || raw.includes("busy")

@@ -9,10 +9,10 @@ const PRODUCT_LINKS = [
   { href: "/english-guru/app", label: "English Guru Live" },
   { href: "/interview-ace", label: "Mock Interview" },
   { href: "/rozgar-samachar", label: "Jobs (Rozgar Samachar)" },
-  { href: "/tools-pro", label: "Tools Pro" },
+  { href: "/tools-pro", label: "Pro English tools" },
   { href: "/resume-intelligence", label: "Resume Intelligence" },
   { href: "/communication-check", label: "Communication Check" },
-  { href: "/learning-journey", label: "Learning Journey" },
+  { href: "/learning-journey", label: "Self learning journey" },
 ] as const;
 
 const FOR_LINKS = [

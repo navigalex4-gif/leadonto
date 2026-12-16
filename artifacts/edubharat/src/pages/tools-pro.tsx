@@ -82,7 +82,7 @@ export default function ToolsPro() {
   return (
     <>
       <PageMeta
-        title="Tools Pro"
+        title="Pro English tools"
         description="Pro English practice tools — fix grammar, write better, build vocabulary, master pronunciation, get a daily lesson, and learn interview phrases in Hindi and 11 Indian languages."
       />
       <ToolsProContent />
@@ -199,7 +199,9 @@ function ToolsProContent() {
     synth.stop();
     const full = await stream(
       `${prompt}\n\nCandidate context (use only to tailor examples; never invent missing facts): ${candidateContext}`,
-      `${system}\nCandidate context: ${candidateContext}`,
+      `${system}\nCandidate context: ${candidateContext}. Produce the requested exercise and concrete examples, not a conversational acknowledgement.`,
+      undefined,
+      { endpoint: "/api/ai/english-tools", maxTokens: 2200, timeoutMs: 90000 },
     );
     setResult(full);
     if (full) {
@@ -288,7 +290,7 @@ function ToolsProContent() {
       {/* Header */}
       <div className="mb-4">
         <div className="flex items-center gap-2 flex-wrap">
-          <h1 className="text-2xl font-display font-bold text-secondary">Tools Pro</h1>
+          <h1 className="text-2xl font-display font-bold text-secondary">Pro English tools</h1>
           <span className="text-[10px] font-bold uppercase tracking-wider bg-orange-500 text-white rounded-full px-2 py-0.5">Pro</span>
         </div>
         <p className="text-sm text-muted-foreground mt-1">
@@ -398,6 +400,7 @@ function ToolsProContent() {
           </div>
 
           {activeMode && <p className="text-xs text-muted-foreground">{activeMode.desc}</p>}
+          {aiError && <p role="alert" className="text-sm text-destructive">{aiError}</p>}
 
           {/* ── GRAMMAR FIX ── */}
           {mode === "grammar" && (
@@ -420,7 +423,6 @@ function ToolsProContent() {
                     Fix Grammar
                   </Button>
                 </div>
-                {aiError && <p className="text-sm text-destructive">{aiError}</p>}
                 {displayed && <ToolResultPanel {...resultContext} title="Corrections:" content={displayed} isSpeaking={synth.isSpeaking}
                   onSpeak={() => speak(displayed)} onStop={synth.stop}
                   onSave={() => saveResult("grammar", `Grammar: "${grammarInput.slice(0, 50)}"`, displayed)} saved={!!savedMap["grammar"]}

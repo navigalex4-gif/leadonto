@@ -33,7 +33,7 @@ export default function ToolsProScreen() {
   };
   return (
     <Screen>
-      <Header title="Tools Pro" subtitle="Six focused tools for everyday English" showBack />
+      <Header title="Pro English tools" subtitle="Six focused tools for everyday English" showBack />
       <View style={styles.modes}>{MODES.map((item) => <TouchableOpacity key={item.id} onPress={() => { setMode(item); setResult(''); }} style={[styles.mode, { backgroundColor: mode.id === item.id ? colors.primary : colors.card, borderColor: colors.border }]}><Text style={{ color: mode.id === item.id ? colors.primaryForeground : colors.foreground, fontFamily: 'Inter_500Medium', fontSize: 13 }}>{item.title}</Text></TouchableOpacity>)}</View>
       <View style={styles.form}>
         <TextInput value={input} onChangeText={setInput} placeholder={mode.placeholder} placeholderTextColor={colors.mutedForeground} multiline style={[styles.input, { color: colors.foreground, backgroundColor: colors.card, borderColor: colors.border }]} />

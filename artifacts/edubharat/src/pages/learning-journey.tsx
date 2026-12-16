@@ -384,6 +384,7 @@ export default function LearningJourneyPage() {
   const [levelStatus,     setLevelStatus]     = useState<LevelStatus[]>([]);
   const [currentLevelAPI, setCurrentLevelAPI] = useState<string>("A1");
   const [loading,         setLoading]         = useState(true);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [loadError,       setLoadError]       = useState<string | null>(null);
   const [scores,          setScores]          = useState<Record<string, number>>({});
   const [submitting,      setSubmitting]      = useState<Record<string, boolean>>({});
@@ -404,7 +405,7 @@ export default function LearningJourneyPage() {
   const synth = useGoogleTTS();
   const { save } = useHistory();
   const gamification = useGamification(summary?.streak ?? 0);
-  const { text: planText, isStreaming: planStreaming, stream: streamPlan } = useGeminiStream();
+  const { text: planText, isStreaming: planStreaming, error: planError, stream: streamPlan } = useGeminiStream();
   const [planSaved, setPlanSaved] = useState(false);
   const level        = mapEnglishLevel(profile.englishLevel);
   const currentStage = LEVEL_TO_STAGE[level] ?? "A1";
@@ -466,7 +467,7 @@ End each week with:
 Keep every task specific, time-boxed, and India-relevant (job interviews, office talk, interviews on YouTube, etc.).`,
       `You are an experienced English teacher for India's job market. Use only headings, bullet points, and bold — never markdown tables or pipe characters. Be specific and actionable.`,
       undefined,
-      { maxTokens: 4000 },
+      { maxTokens: 5500, endpoint: "/api/ai/english-tools", timeoutMs: 120000 },
     );
   }, [streamPlan, level, effectiveStage]);
 
@@ -523,6 +524,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
   const handleSubmit = useCallback(async (lessonId: string) => {
     if (completionsInFlight.current.has(lessonId)) return;
     completionsInFlight.current.add(lessonId);
+    setSubmitError(null);
     const score = scores[lessonId] ?? 0;
     const lesson = lessons.find(l => l.id === lessonId);
     setSubmitting(s => ({ ...s, [lessonId]: true }));
@@ -534,7 +536,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
       });
       // Only advance the session when the server actually saved the result —
       // otherwise client and backend would silently diverge for the session.
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Progress could not be saved. Please try again.");
       const result = await res.json() as { next_review?: string };
       trackFirstValue("learning_lesson", { lessonId, score });
       // Advance the focus session in place — no full reload, so the next
@@ -566,6 +568,8 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
         studied: isReview ? prev.studied : prev.studied + 1,
         overdue: isReview ? Math.max(0, prev.overdue - 1) : prev.overdue,
       } : prev);
+    } catch {
+      setSubmitError("Progress could not be saved. Please try again.");
     } finally {
       completionsInFlight.current.delete(lessonId);
       setSubmitting(s => ({ ...s, [lessonId]: false }));
@@ -621,7 +625,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
   return (
     <>
       <PageMeta
-        title="Learning Journey — Lead Onto"
+        title="Self learning journey — Lead Onto"
         description="Personalised English lessons with SM-2 spaced repetition. Your lessons adapt to what you know."
       />
 
@@ -631,8 +635,9 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h1 className="font-display text-3xl font-extrabold text-secondary tracking-tight">
-              My Learning Journey
+              Self learning journey
             </h1>
+              {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
             <p className="text-muted-foreground text-sm mt-1">
               CEFR A1 → C2 path · SM-2 spaced repetition · personalised for you
             </p>
@@ -1353,6 +1358,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
                     ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Generating your plan…</>
                     : <><Zap className="w-4 h-4 mr-2" />Generate My 30-Day Plan</>}
                 </Button>
+                {planError && <p role="alert" className="text-sm text-destructive">{planError}</p>}
                 {planText && (
                   <div className="rounded-xl border bg-white p-4">
                     <PlanRenderer text={planText} />
@@ -1376,7 +1382,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
                         disabled={planStreaming || planSaved}
                         onClick={() => {
                           save({
-                            tool: "Learning Journey",
+                            tool: "Self learning journey",
                             title: `30-Day ${effectiveStage} English Plan`,
                             content: formatGeneratedText(planText),
                           });

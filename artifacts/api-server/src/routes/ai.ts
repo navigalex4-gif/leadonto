@@ -1135,6 +1135,28 @@ export async function generateTextWithFallback(opts: {
   return full;
 }
 
+// Written learning exercises use a separate route: no conversational language-switch shortcuts.
+router.post("/ai/english-tools", async (req, res) => {
+  const parsed = parseAiRequest(req, res);
+  if (!parsed) return;
+  const { prompt, system, maxTokens } = parsed;
+  setSseHeaders(res);
+  try {
+    const text = await generateTextWithFallback({
+      prompt, system, maxTokens: Math.min(maxTokens ?? 1800, 6000),
+      log: req.log, applyCoachingLanguagePolicy: false,
+    });
+    if (!text.trim()) throw new Error("No AI provider returned exercise content");
+    res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+  } catch (err) {
+    req.log.error({ err }, "English exercise generation failed");
+    res.write(`data: ${JSON.stringify({ error: userFriendlyError(err) })}\n\n`);
+  } finally {
+    res.end();
+  }
+});
+
 // Provider configuration diagnostics intentionally expose only whether a
 // credential exists, never the credential value. This lets deployment checks
 // distinguish missing Railway variables from provider-side model failures.

@@ -44,10 +44,10 @@ const PRODUCT_LINKS = [
   { href: "/english-guru/roadmap", label: "Lessons & 7 Activities", icon: BookOpen },
   { href: "/interview-ace", label: "Interview Ace", icon: MessageCircle },
   { href: "/rozgar-samachar", label: "Rozgar Samachar (Jobs)", icon: Newspaper },
-  { href: "/tools-pro", label: "Tools Pro", icon: Sparkles },
+  { href: "/tools-pro", label: "Pro English tools", icon: Sparkles },
   { href: "/resume-intelligence", label: "Resume Intelligence", icon: FileText },
   { href: "/communication-check", label: "Communication Check", icon: MessageCircle },
-  { href: "/learning-journey", label: "Learning Journey", icon: Route },
+  { href: "/learning-journey", label: "Self learning journey", icon: Route },
 ] as const;
 
 const SECONDARY_LINKS = [

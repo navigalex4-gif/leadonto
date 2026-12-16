@@ -40,7 +40,7 @@ export default function ToolsScreen() {
 
   const FLUENCY_TOOLS: ToolInfo[] = [
     { id: 'english-guru',       title: 'English Guru', subtitle: 'AI conversation & speaking practice',   icon: 'message-circle', color: colors.tools.english },
-    { id: 'tools-pro',          title: 'Tools Pro',    subtitle: 'Grammar, writing, vocab & pronunciation',icon: 'tool',           color: colors.tools.english },
+    { id: 'tools-pro',          title: 'Pro English tools',    subtitle: 'Grammar, writing, vocab & pronunciation',icon: 'tool',           color: colors.tools.english },
     { id: 'my-journey',         title: 'My Journey',   subtitle: 'CEFR roadmap, streaks & mastery badges', icon: 'compass',        color: colors.tools.english },
   ];
 
