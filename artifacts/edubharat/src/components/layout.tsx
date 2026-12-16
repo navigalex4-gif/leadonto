@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { Sparkles, FileText, MessageCircle, Route } from "lucide-react";
 import { Navbar } from "./navbar";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 import { MobileStickyCTA, shouldShowMobileStickyCTA } from "./mobile-sticky-cta";
@@ -14,6 +15,39 @@ const PRODUCT_LINKS = [
   { href: "/communication-check", label: "Communication Check" },
   { href: "/learning-journey", label: "Self learning journey" },
 ] as const;
+
+// The primary three products remain in the existing header. Expose the
+// remaining four directly below it, without changing the Navbar.
+const DISCOVERY_LINKS = [
+  { ...PRODUCT_LINKS[3], icon: Sparkles },
+  { ...PRODUCT_LINKS[4], icon: FileText },
+  { ...PRODUCT_LINKS[5], icon: MessageCircle },
+  { ...PRODUCT_LINKS[6], icon: Route },
+] as const;
+
+function ProductDiscovery({ path }: { path: string }) {
+  return (
+    <nav aria-label="More learning and career products" className="w-full shrink-0 border-b border-orange-200/70 bg-orange-50/70">
+      <div className="container mx-auto px-3 py-2 sm:px-4">
+        <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-4">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-orange-800 lg:shrink-0">Explore more</span>
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5 md:grid-cols-4">
+            {DISCOVERY_LINKS.map(({ href, label, icon: Icon }) => {
+              const active = path === href || path.startsWith(href + "/");
+              return (
+                <Link key={href} href={withAcquisition(href)} aria-current={active ? "page" : undefined}
+                  className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-center text-xs font-semibold leading-tight transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary md:text-sm ${active ? "border-orange-400 bg-orange-100 text-orange-950" : "border-orange-200 bg-white text-secondary hover:border-orange-400 hover:bg-orange-100"}`}>
+                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-orange-600" />
+                  <span>{label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </nav>
+  );
+}
 
 const FOR_LINKS = [
   { href: "/for-colleges", label: "For Colleges" },
@@ -169,6 +203,7 @@ export function Layout({
         Skip to main content
       </a>
       <Navbar />
+      {!compact && hasBottomNav && <ProductDiscovery path={pathOnly} />}
       <main
         id="main-content"
         className={
