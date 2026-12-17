@@ -1,12 +1,12 @@
 .lv-wrap { container-type: inline-size; }
 .lv-card {
-  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 56%) minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
 .lv-card svg { display: block; overflow: hidden; }
 @container (max-width: 394px) {
   .lv-card { grid-template-columns: 1fr; gap: .45rem; }
-  .lv-card > svg { width: min(76%, 186px); margin-inline: auto; }
+  .lv-card > svg { width: 100%; max-width: 340px; margin-inline: auto; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -56,3 +56,10 @@
   50% { transform: translate(9px, -4px) rotate(5deg); }
 }
 @keyframes lv-cross { from { transform: translateX(-145px); } to { transform: translateX(145px); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lv-card > svg { animation: lv-enter .45s ease-out; }
+  .lv-word-art { animation: lv-enter .4s ease-out; }
+  .lv-word-art > g { transform-box: fill-box; transform-origin: center; animation: lv-word-motion 3s ease-in-out 3; }
+}
+@keyframes lv-word-motion { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.07) translateY(-4px); } }

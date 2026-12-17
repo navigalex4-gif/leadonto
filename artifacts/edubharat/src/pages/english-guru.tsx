@@ -1029,7 +1029,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
   const renderVisual = useLiveVisuals(
-    convHistory.at(-1), liveChat, livePaused, Boolean(speech.interimTranscript), uiLang,
+    convHistory.at(-1), true, livePaused, Boolean(speech.interimTranscript) || synth.isSpeaking || convFlowState === "ai-speaking", uiLang,
   );
   const convHistoryRef = useRef(convHistory);
   const liveChatRef = useRef(liveChat);
@@ -1467,7 +1467,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         .filter((x: unknown): x is SuggestedReply => Boolean(x && typeof (x as SuggestedReply).en === "string" && (x as SuggestedReply).en.trim()))
         .slice(0, 3)
         .map((x: SuggestedReply) => ({ en: x.en.trim(), phonetic: (x.phonetic ?? "").trim(), native: (x.native ?? "").trim() }));
-      if (clean.length) setSuggestions(clean);
+      if (clean.length && convHistoryRef.current.at(-1)?.role === "ai" && convHistoryRef.current.at(-1)?.text === tutorReply) setSuggestions(clean);
     }
 
     const coachJson = await parse(coachRes);
@@ -1846,6 +1846,9 @@ Rules for spoken replies:
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
+- Make the exchange worth continuing: use a concrete detail the learner actually shared, introduce a realistic choice, small surprise, useful workplace situation, or short imaginative scene only when relevant. Vary the format instead of asking a generic question every time. Never invent facts about the learner.
+- For rehearsal, model one useful phrase at a time. Stop after asking the learner to try it; do not immediately answer for them or switch topics. On their next attempt, respond to the actual attempt, then advance or offer one small correction. No unsolicited explanations of obvious greetings or simple introductions.
+- If the learner is comfortable, gradually challenge them with authentic decisions, idioms or phrasing they can use in real life; explain an unfamiliar expression with its meaning and a relevant example. If they want to change topic or stop, respect that immediately.
 - When explaining a word or phrase in English, name it, say "means" and give a simple definition. Follow with "For example" and one concrete sentence. Respect the learner's requested language.
 - Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
@@ -1899,8 +1902,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           },
             {
               endpoint: "/api/ai/conversation?fast=1",
-              maxTokens: nativeInputDetected ? 150 : 110,
-              timeoutMs: liveChatRef.current ? 4_500 : nativeInputDetected ? 8_500 : 8_000,
+              maxTokens: nativeInputDetected ? 200 : 180,
+              timeoutMs: liveChatRef.current ? 7_000 : 10_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -2088,7 +2091,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           if (liveChatRef.current && practiceTurn && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
             lastMove.current = selectedMove;
           }
-          const teacherReply = teacherTurn(cleanResponse, liveChatRef.current && practiceTurn && !preference && !inputLooksUnclear, userMsg);
+          const teacherReply = teacherTurn(cleanResponse, practiceTurn && !preference && !inputLooksUnclear, userMsg);
           if (teacherReply.visual && convHistoryRef.current.slice(-8).some(t => t.visual?.title === teacherReply.visual?.title)) {
             delete teacherReply.visual;
           }
@@ -2109,7 +2112,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           // Refresh beginner aids for the newest tutor turn. Both are quiet,
           // non-blocking calls: the conversation never waits on them.
           const repliedIndex = convHistoryRef.current.length;
-          if (!liveChatRef.current) void buildTurnAids(cleanResponse, userMsg, replyNativeLanguage, repliedIndex);
+          if (!liveChatRef.current) {
+            setSuggestions([]);
+            void buildTurnAids(cleanResponse, userMsg, replyNativeLanguage, repliedIndex);
+          }
           track("English Guru", "Live Conversation");
           trackFirstValue(
             structuredLanguageSucceeded ? "english_guru_language_help" : "english_guru_reply",
@@ -3275,8 +3281,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 
                           {renderVisual(latestMsg)}
 
-                          {/* Guided suggestions are available outside live voice calls only. */}
+                          {/* Keep practice learner-led: answer suggestions open only on request. */}
                           {!liveChat && suggestions.length > 0 && !isStreaming && (
+                            <details key={latestIdx} className="rounded-xl border border-emerald-200 bg-emerald-50/40">
+                              <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-emerald-900">
+                                {uiLang === "Hindi" ? "मदद चाहिए? · Show example answers" : "Need help? Show example answers"}
+                              </summary>
+                              <div className="px-2 pb-2">
                             <SuggestedReplyChips
                               replies={suggestions}
                               nativeLanguage={uiLang}
@@ -3287,6 +3298,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                               onPick={(text) => void handleConvSend(text)}
                               onListen={(text) => speakRef.current(text, "English", undefined, { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, rate: 0.9 })}
                             />
+                              </div>
+                            </details>
                           )}
                         </div>
                       ) : (

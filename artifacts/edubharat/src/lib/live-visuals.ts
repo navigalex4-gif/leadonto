@@ -39,6 +39,12 @@ const lessons: Lesson[] = [
   [/\b(?:cross|crossing) that bridge when (?:we|i|you) (?:come|get) to it\b/i, "bridge", "Cross that bridge later", "Deal with a problem only when it actually happens.", "If we run out of space, we’ll cross that bridge when we come to it."],
 ];
 
+// Common greetings, introductions and elementary words never need an illustration.
+export function isBasicVisualTarget(text: string) {
+  const normalized = text.toLowerCase().replace(/[’']/g, "").replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  return /^(?:hello|hi|hey|good morning|good afternoon|good evening|good night|thank you|thanks|sorry|please|yes|no|name|my name|my name is(?: .*)?|what is your name|where are you from|i am(?: a)? (?:student|teacher|fine|happy|from .+)|im(?: a)? (?:student|teacher|fine|happy|from .+)|how are you|i live in .+|water|food|school|home|book|pen|friend|family|student|teacher)$/.test(normalized);
+}
+
 const vocabulary: Record<string, Scene> = {
   presentation: "talk", colleague: "talk", responsibility: "talk", opportunity: "fork",
   destination: "bus", punctual: "calendar", schedule: "calendar", promotion: "summit",
@@ -50,6 +56,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   if (!text || /\b(?:i (?:missed|didn't catch) (?:that|the end)|what you mean by|say (?:that|it) (?:again|once more)|finish (?:just )?(?:your|the) (?:thought|last part))\b/i.test(text)) return;
   const definition = text.match(/(?:^|[.!?]\s+)(?:the (?:word|phrase|idiom) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,7})["”']?\s+(?:means|refers to|is (?:an idiom|a phrase) (?:for|meaning))\s+/i);
   const target = definition?.[1]?.trim().toLowerCase();
+  if (target && isBasicVisualTarget(target)) return;
   const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
   if (!teaching && !requested) return;

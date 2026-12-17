@@ -17,7 +17,7 @@ test("basic phrases, ordinary questions and the reported fragment get no popup",
   for (const text of ["My name is Ravi.", "Try saying “My name is Ravi.”", "I am from Delhi.", "Could you bring me some tea?",
     "What would you like to practise today?", "You have a deadline tomorrow.", "What is your name?",
     "Could you tell me a bit more about what you mean by Everything is bus. Everything is? What happened next?",
-    "Hello means a friendly greeting. For example, hello to my colleague.", "I’m running late. Where are you?"]) {
+    "Hello means a friendly greeting. For example, hello to my colleague.", "My name is Ravi means a self-introduction. For example, I have an opportunity.", "I’m running late. Where are you?"]) {
     assert.equal(teacherTurn(text, true).visual, undefined, text);
   }
   assert(incompleteEnding("What happened next? Everything is bus. Everything is"));
@@ -64,11 +64,11 @@ test("rehearsal, beginner and extra time reach the provider with bounded pauses"
   const normal = readPractice(25);
   const standard = turnTiming(false, "What is your favourite dish?", normal);
   const repeat = turnTiming(false, "Repeat after me. I enjoyed it.", normal);
-  assert.equal(standard.hintMs, 35000);
-  assert.equal(repeat.hintMs, 50000);
-  assert.deepEqual(turnTiming(true, "", normal), repeat);
+  assert.equal(standard.hintMs, 45000);
+  assert.equal(repeat.hintMs, 75000);
+  assert.equal(turnTiming(true, "", normal).hintMs, 65000);
   const extra = turnTiming(false, "", { ...normal, extraTime: true });
-  assert.equal(extra.hintMs, 75000);
+  assert.equal(extra.hintMs, 90000);
   assert(standard.pauseMs < repeat.pauseMs && repeat.pauseMs < extra.pauseMs);
   for (const ms of [standard.pauseMs, repeat.pauseMs, extra.pauseMs]) {
     assert.equal(endpointTiming(ms).endpointing, String(ms));

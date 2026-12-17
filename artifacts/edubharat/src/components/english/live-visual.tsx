@@ -20,7 +20,7 @@ function Person({ x, y, flip = false, coat = "#ea5636" }: { x: number; y: number
   </g>;
 }
 
-function Artwork({ lesson }: { lesson: VisualLesson }) {
+export function Artwork({ lesson }: { lesson: VisualLesson }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const { scene } = lesson;
   const night = scene === "night";
@@ -156,11 +156,14 @@ type OpenVisual = { lesson: VisualLesson; automatic: boolean };
 export function useLiveVisuals(latest: ConversationTurn | undefined, live: boolean, paused: boolean, speaking: boolean, language: string) {
   const [open, setOpen] = useState<OpenVisual | null>(null);
   const previous = useRef<ConversationTurn | undefined>(undefined);
+  const [replay, setReplay] = useState(0);
   useEffect(() => {
-    const changed = previous.current !== latest;
+    if (!live || paused) { setOpen(null); previous.current = undefined; return; }
+    // Wait until the tutor finishes; do not consume the opportunity while audio is playing.
+    if (speaking) return;
+    if (previous.current === latest) return;
     previous.current = latest;
-    if (!live || paused || speaking) setOpen(null);
-    else if (changed) setOpen(latest?.visual ? { lesson: latest.visual, automatic: true } : null);
+    setOpen(latest?.visual ? { lesson: latest.visual, automatic: true } : null);
   }, [latest, live, paused, speaking]);
 
   useEffect(() => {
@@ -169,10 +172,8 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
       if (event.key === "Escape") setOpen(null);
     };
     document.addEventListener("keydown", dismiss);
-    const timer = open.automatic ? window.setTimeout(() => setOpen(null), 12000) : undefined;
     return () => {
       document.removeEventListener("keydown", dismiss);
-      window.clearTimeout(timer);
     };
   }, [open]);
 
@@ -190,8 +191,8 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
         </button>
         {expanded && (
           <div key={lesson.title} role="region" aria-label="Visual explanation" aria-live="polite"
-            className="lv-card relative grid items-center gap-3 rounded-2xl border border-teal-200 bg-white p-2.5 shadow-sm">
-            <svg aria-hidden="true" viewBox="0 0 240 136" strokeLinecap="round" strokeLinejoin="round"
+            className="lv-card relative grid items-center gap-3 rounded-2xl border border-teal-200 bg-white p-3 shadow-md">
+            <svg key={replay} role="img" aria-label={`Animated scene for ${lesson.title}`} viewBox="0 0 240 136" strokeLinecap="round" strokeLinejoin="round"
               className="w-full rounded-xl bg-gradient-to-br from-amber-50 to-teal-100 text-slate-800">
               <Artwork lesson={lesson} />
             </svg>
@@ -200,6 +201,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
               <p>{lesson.meaning}</p>
               {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
               {lesson.example && <p className="mt-1 font-semibold text-slate-900">{lesson.example}</p>}
+              <button type="button" onClick={() => setReplay(value => value + 1)} className="mt-2 rounded-full bg-teal-100 px-3 py-1.5 text-xs font-bold text-teal-900">Replay scene</button>
             </div>
             <button type="button" aria-label="Close visual" onClick={() => setOpen(null)}
               className="absolute right-0 top-0 rounded-full p-2 text-slate-500 hover:bg-slate-100">

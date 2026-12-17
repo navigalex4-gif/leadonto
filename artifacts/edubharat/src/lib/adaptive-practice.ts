@@ -32,9 +32,11 @@ export function rehearsal(text: string) {
 }
 
 export function turnTiming(beginner: boolean, task: string, p: Practice) {
-  const learning = rehearsal(task) || beginner || p.fluency <= -2;
-  return { pauseMs: p.extraTime ? 1800 : learning ? 1250 : 850,
-    hintMs: p.extraTime ? 75000 : learning ? 50000 : 35000 };
+  const exercise = rehearsal(task);
+  const learning = exercise || beginner || p.fluency <= -2;
+  const longTask = task.trim().split(/\s+/).length >= 24;
+  return { pauseMs: p.extraTime || longTask ? 2200 : learning ? 2000 : 1400,
+    hintMs: p.extraTime || longTask ? 90000 : exercise ? 75000 : learning ? 65000 : 45000 };
 }
 
 export function incompleteEnding(text: string) {

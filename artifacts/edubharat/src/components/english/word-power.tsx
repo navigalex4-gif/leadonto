@@ -2,6 +2,9 @@ import { useMemo } from "react";
 import { Volume2, MessageSquarePlus, X, BookOpen, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WORD_MAP, CATEGORY_THEME, type WordPowerEntry } from "@/lib/word-power";
+import { isBasicVisualTarget, lessonForReply } from "@/lib/live-visuals";
+import { Artwork } from "./live-visual";
+import "./live-visual.css";
 
 export function WordPowerText({
   text,
@@ -21,7 +24,7 @@ export function WordPowerText({
     while ((match = re.exec(text)) !== null && used < 6) {
       const token = match[0].toLowerCase().replace(/['-]/g, "");
       const entry = WORD_MAP.get(token) ?? WORD_MAP.get(token.replace(/(ing|ed|es|s)$/, ""));
-      if (!entry) continue;
+      if (!entry || isBasicVisualTarget(entry.word)) continue;
       if (match.index > last) nodes.push({ kind: "text", value: text.slice(last, match.index) });
       nodes.push({ kind: "word", value: match[0], entry });
       last = match.index + match[0].length;
@@ -58,9 +61,11 @@ export function WordPowerText({
 
 function WordArt({ entry }: { entry: WordPowerEntry }) {
   const theme = CATEGORY_THEME[entry.category];
+  const lesson = lessonForReply(`${entry.word} means ${entry.meaning}.`);
+  if (lesson) return <svg viewBox="0 0 240 136" preserveAspectRatio="xMidYMid slice" className="h-full w-full" role="img" aria-label={`Animated scene for ${entry.word}`}><Artwork lesson={lesson} /></svg>;
   const gid = `wg-${entry.category}`;
   return (
-    <svg viewBox="0 0 320 140" className="h-full w-full" role="img" aria-label={`${theme.label}: ${entry.word}`}>
+    <svg viewBox="0 0 320 140" className="lv-word-art h-full w-full" role="img" aria-label={`${theme.label}: ${entry.word}`}>
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor={theme.from} />
@@ -151,7 +156,7 @@ export function WordPowerPopup({
       aria-label={`Word Power card for ${entry.word}`}
     >
       <div className="w-full max-w-sm overflow-hidden rounded-3xl border bg-white shadow-2xl">
-        <div className="relative h-36">
+        <div className="relative h-48">
           <WordArt entry={entry} />
           <button
             type="button"
