@@ -42,7 +42,7 @@ jobs:
               }
             });
             p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
-            p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
+            p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-ttfb']||r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'),r.headers()['x-tts-build'])});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             const student=[];
             for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.', 'I met a new colleague at work today.', 'What does oblivious mean?']){
@@ -100,7 +100,7 @@ jobs:
                   const info=await visual('speech'+seen);
                   if(seen<=3 && (!info.visible||!info.source?.includes('talk.gif'))) process.exitCode=1;
                   if(seen===3 && !/break the ice/i.test(info.latest)) process.exitCode=1;
-                  if(seen===5 && (!info.visible||!info.source?.includes('oblivious.gif'))) process.exitCode=1;
+                  if(seen===5 && (!info.visible||!info.source?.includes('oblivious.gif')||!/आसपास/.test(info.latest)||!/oblivious/i.test(info.latest))) process.exitCode=1;
                 }
               }
               console.log('RESULT',JSON.stringify({results,reports}));
@@ -128,7 +128,7 @@ jobs:
                   console.log('TEST ball-motion',x1,x2);if(x1===x2)process.exitCode=1;
                 }
               }
-              if(results.length!==5||reports.length!==5||results.some(t=>t>=3000||t<250))process.exitCode=1;
+              if(results.length!==5||reports.length!==5||results.some(t=>t>=3000||t<250)||reports.some(t=>t>=3000))process.exitCode=1;
             }finally{audio.kill();await browser.close()}
           })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
           JS
