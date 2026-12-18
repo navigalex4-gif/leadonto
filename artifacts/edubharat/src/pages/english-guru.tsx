@@ -700,7 +700,7 @@ function hasFragmentedNativeScript(text: string): boolean {
 
 function hasUnexpectedNonLatinScript(text: string, language: string): boolean {
   const expectedScript = NATIVE_SCRIPT_RANGES[language];
-  if (!expectedScript) return false;
+  if (!expectedScript) return hasNonLatinLetters(text);
   return [...text].some((character) =>
     /\p{L}/u.test(character)
     && !/\p{Script=Latin}/u.test(character)
@@ -1029,7 +1029,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
   const renderVisual = useLiveVisuals(
-    convHistory.at(-1), true, livePaused, Boolean(speech.interimTranscript) || synth.isSpeaking || convFlowState === "ai-speaking", uiLang,
+    [...convHistory].reverse().find(turn => turn.role === "ai"), true, livePaused, Boolean(speech.interimTranscript) || synth.isSpeaking || convFlowState === "ai-speaking", uiLang,
   );
   const convHistoryRef = useRef(convHistory);
   const liveChatRef = useRef(liveChat);
@@ -1481,6 +1481,10 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
 
   const handleConvPhrase = useCallback((phrase: string, typed = false) => {
     const isSilenceProbe = phrase === SILENCE_MARKER;
+    if (!isSilenceProbe && !typed && hasUnexpectedNonLatinScript(phrase, uiLang)) {
+      handleUnclearSpeechRef.current?.();
+      return;
+    }
     const practisingLine = rehearsal(lastAiSpeechRef.current);
     const deliberateRepeat = practisingLine && Date.now() - lastAiSpeechEndRef.current >= 500;
     // Guard: normal phrases need content; silence probes just need the channel to be free.
@@ -1711,6 +1715,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const responseHelperLanguage = nativeInputLanguage ?? uiLang;
         const isEnglishNative = responseHelperLanguage === "English";
         const nativeInputDetected = Boolean(nativeInputLanguage);
+        const learnerStuck = practiceTurn && /(?:समझ\s*(?:में\s*)?(?:नहीं|नही)|क्या\s*बोल|पता\s*नहीं|क्या\s*सिखा|\b(?:i don[’']t understand|i do not understand|what should i say|i am confused|i[’']m confused|i don[’']t know what to say|stop repeating)\b)/iu.test(userMsg);
         const clipped = practiceTurn && incompleteEnding(userMsg);
         const inputLooksUnclear = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && !preference && !practisingLine && (clipped || isUnclearLearnerInput(userMsg));
         const memory = practiceTurn && !preference && !inputLooksUnclear && liveChatRef.current
@@ -1742,6 +1747,10 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           } else {
             unclearTurnCountRef.current = 0;
           }
+        }
+        if (learnerStuck) {
+          unclearTurnCountRef.current = 0;
+          unclearInstruction = "\n[LEARNER NEEDS HELP: Stop the previous drill. Explain what you wanted them to do in their chosen helper language, using one concrete model, then offer an easy choice. Do not demand the same sentence again. If they change topic, follow it.]\n";
         }
         const languageGuidance = isEnglishNative
            ? `The learner's selected Helper Language is English. Respond strictly in clear, simple, natural English using Latin letters only. NEVER switch to Hindi, Telugu, Tamil, or any other Indian language or non-Latin script. Start with the substance of your reply rather than a repeated acknowledgement or filler. Use ordinary everyday language and natural contractions. Never force slang, motivational phrases, or artificial enthusiasm.`
@@ -1843,6 +1852,7 @@ The app handles a short introduction once on teacher change. Do not repeat it in
 ${guidance} The teacher uses ${tutor.voiceGender === "female" ? "feminine" : "masculine"} grammar for the teacher’s own actions only.
 ${practiceTurn ? coachingMove(memory, historySlice.length, selectedMove) : ""}
 Rules for spoken replies:
+- If they answer with a new understandable sentence, accept the change of topic even during a repeat exercise. If they express confusion, stop the drill and make the next step easier with a specific example. Never insist that a correct sentence be repeated. Treat teaching as a shared conversation, not a quiz loop.
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
@@ -1882,7 +1892,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               nativeInputDetected,
             );
             if (!firstClean || firstClean.length < 8) return;
-            if (isEnglishNative && hasNonLatinLetters(firstClean)) return;
+            if (hasUnexpectedNonLatinScript(firstClean, responseHelperLanguage)) return;
             firstSentenceStarted = true;
             spokenFirstText = firstClean;
             setConvFlowState("ai-speaking");
@@ -1901,9 +1911,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             });
           },
             {
-              endpoint: "/api/ai/conversation?fast=1",
-              maxTokens: nativeInputDetected ? 200 : 180,
-              timeoutMs: liveChatRef.current ? 7_000 : 10_000,
+              endpoint: "/api/ai/conversation?provider=coach",
+              maxTokens: nativeInputDetected ? 240 : 220,
+              timeoutMs: liveChatRef.current ? 12_000 : 15_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -2069,9 +2079,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             );
           // Enforce English-only replies when Helper Language is English and no
           // explicit native translation was requested.
-          if (!replyUsesNativeLanguage && hasNonLatinLetters(cleanResponse)) {
+          if (hasUnexpectedNonLatinScript(cleanResponse, replyNativeLanguage)) {
             const fallback = variedFallback(userMsg, isSilenceProbe);
-            cleanResponse = hasNonLatinLetters(fallback) ? "Could you say that another way? I’ll help you express it in English." : fallback;
+            cleanResponse = nativeInputDetected ? (contextualNativeTurnFallback(userMsg, responseHelperLanguage, tutor.voiceGender) ?? "Let’s make it easier. Tell me one thing you enjoyed today.") : hasUnexpectedNonLatinScript(fallback, replyNativeLanguage) ? "Let’s make it easier. Tell me one thing you enjoyed today." : fallback;
           }
           if (
             turnKind === "conversation"
@@ -2091,8 +2101,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           if (liveChatRef.current && practiceTurn && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
             lastMove.current = selectedMove;
           }
-          const teacherReply = teacherTurn(cleanResponse, practiceTurn && !preference && !inputLooksUnclear, userMsg);
-          if (teacherReply.visual && convHistoryRef.current.slice(-8).some(t => t.visual?.title === teacherReply.visual?.title)) {
+          const teacherReply = teacherTurn(cleanResponse, !isSilenceProbe && !preference && !isDirectLanguageRequest && !inputLooksUnclear, userMsg);
+          if (teacherReply.visual && !translationRequested && convHistoryRef.current.slice(-3).some(t => t.visual?.title === teacherReply.visual?.title)) {
             delete teacherReply.visual;
           }
           setConvHistory(h => [...h, teacherReply]);
@@ -2221,7 +2231,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       let reply: string;
       if (unclearTurnCountRef.current === 0) {
         unclearTurnCountRef.current = 1;
-        reply = "Sorry, I didn't catch that clearly. Could you say it once more?";
+        reply = uiLang === "Hindi" ? "आवाज़ साफ़ नहीं आई। आप धीरे से एक छोटी बात बोलें, अंग्रेज़ी या हिंदी में।" : "I missed a little of that. Try just the key words, in English or your helper language.";
       } else {
         unclearTurnCountRef.current = 0;
         const moveOnPrompts = [
@@ -2230,7 +2240,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           "That's completely fine — let's move on. Tell me a little about your daily routine.",
         ];
         const askedSet = new Set(askedQuestionsRef.current.map((q) => q.toLowerCase()));
-        reply = moveOnPrompts.find((p) => !askedSet.has(p.toLowerCase())) ?? moveOnPrompts[0]!;
+        reply = uiLang === "Hindi" ? "कोई बात नहीं। एक आसान बात करते हैं। आज आपको क्या अच्छा लगा? एक शब्द भी चलेगा।" : moveOnPrompts.find((p) => !askedSet.has(p.toLowerCase())) ?? moveOnPrompts[0]!;
         askedQuestionsRef.current.push(reply);
       }
 
@@ -2262,7 +2272,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
         rate: ENGLISH_GURU_SPEECH_RATE,
       });
     };
-  }, [synth, tutor.voiceGender, tutor.voiceStyle]);
+  }, [synth, tutor.voiceGender, tutor.voiceStyle, uiLang]);
 
   // Continuity watchdog: browsers occasionally kill the SpeechRecognition loop
   // (transient errors, tab backgrounding, OS mic hiccups), which would make the

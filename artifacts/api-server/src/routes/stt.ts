@@ -4,6 +4,19 @@ import { GoogleGenAI } from "@google/genai";
 import multer from "multer";
 import { getAI, markVertexUnavailable } from "./ai.js";
 
+function outsideHelperScript(text: string, helper: string): boolean {
+  const scripts: Record<string, RegExp> = {
+    Hindi: /[\u0900-\u097F]/u, Marathi: /[\u0900-\u097F]/u,
+    Tamil: /[\u0B80-\u0BFF]/u, Telugu: /[\u0C00-\u0C7F]/u,
+    Bengali: /[\u0980-\u09FF]/u, Assamese: /[\u0980-\u09FF]/u,
+    Gujarati: /[\u0A80-\u0AFF]/u, Kannada: /[\u0C80-\u0CFF]/u,
+    Malayalam: /[\u0D00-\u0D7F]/u, Punjabi: /[\u0A00-\u0A7F]/u,
+    Odia: /[\u0B00-\u0B7F]/u, Urdu: /[\u0600-\u06FF]/u,
+  };
+  const allowed = scripts[helper];
+  return [...text].some(c => /\p{L}/u.test(c) && !/\p{Script=Latin}/u.test(c) && !allowed?.test(c));
+}
+
 const router: IRouter = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -172,7 +185,7 @@ async function transcribeWithGemini(
   const languageInstruction = englishOnly
     ? "The audio is spoken in English (including Indian English). Transcribe strictly in English using Latin letters."
     : language === "English"
-      ? "The learner may code-switch between English and an Indian language. Preserve every spoken language and use its normal written script."
+      ? `The learner may code-switch only between English and ${helperLanguage}. Transcribe English in Latin script and ${helperLanguage} in its normal written script. Do not infer a third language from unclear audio. If unintelligible, return an empty transcript.`
       : `The selected language is ${language}. Preserve the words as spoken; do not translate them into English.`;
   const prompt = [
     "Transcribe the attached microphone recording exactly as spoken.",
@@ -327,13 +340,13 @@ router.post("/stt", upload.single("audio"), async (req: Request, res: Response) 
   // credentials have not been added to Railway.
   const gemini = { name: "Gemini Flash audio transcription", run: () => transcribeWithGemini(req.file!.buffer, mimeType, language, helperLanguage) };
   const providers = language === "English"
-    ? [deepgram, google, gemini]
+    ? helperLanguage !== "English" ? [gemini, deepgram, google] : [deepgram, google, gemini]
     : [google, deepgram, gemini];
 
   for (const provider of providers) {
     try {
       const text = await provider.run();
-      if (!text.trim()) throw new Error(`${provider.name} returned an empty transcript`);
+      if (!text.trim() || outsideHelperScript(text, language === "English" ? helperLanguage : language)) throw new Error(`${provider.name} returned an empty or off-language transcript`);
       res.json({ text });
       return;
     } catch (error) {

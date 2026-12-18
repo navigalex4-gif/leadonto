@@ -776,6 +776,15 @@ router.post("/ai/conversation", async (req, res) => {
   const convTokens = maxTokens ?? 256;
   const preferGroq = req.query.provider === "groq" || req.query.fast === "1";
   try {
+    if (req.query.provider === "coach" && isQualityProviderReady("claude")) {
+      try {
+        await streamAnthropic(req, res, prompt, system, convTokens, state, true);
+        return;
+      } catch (err) {
+        if (state.wrote) throw err;
+        pauseQualityProvider("claude", err);
+      }
+    }
     if (preferGroq && isQualityProviderReady("groq")) {
       try {
         await streamGroq(req, res, prompt, system, convTokens, state);

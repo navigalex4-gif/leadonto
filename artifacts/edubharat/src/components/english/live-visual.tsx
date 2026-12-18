@@ -175,17 +175,16 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
 type OpenVisual = { lesson: VisualLesson; automatic: boolean };
 
 // The lesson stays attached to its transcript turn. Only the open card is temporary.
-export function useLiveVisuals(latest: ConversationTurn | undefined, live: boolean, paused: boolean, speaking: boolean, language: string) {
+export function useLiveVisuals(latest: ConversationTurn | undefined, live: boolean, _paused: boolean, _speaking: boolean, language: string) {
   const [open, setOpen] = useState<OpenVisual | null>(null);
   const previous = useRef<ConversationTurn | undefined>(undefined);
   useEffect(() => {
-    if (!live || paused) { setOpen(null); previous.current = undefined; return; }
-    // Wait until the tutor finishes; do not consume the opportunity while audio is playing.
-    if (speaking) return;
+    if (!live) { setOpen(null); previous.current = undefined; return; }
+    // Keep the scene readable while speaking, listening or paused.
     if (previous.current === latest) return;
     previous.current = latest;
     setOpen(latest?.visual ? { lesson: latest.visual, automatic: true } : null);
-  }, [latest, live, paused, speaking]);
+  }, [latest, live]);
 
   useEffect(() => {
     if (!open) return;

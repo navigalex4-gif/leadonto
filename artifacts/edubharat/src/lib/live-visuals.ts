@@ -13,6 +13,13 @@ export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: Vis
 type Lesson = [RegExp, Scene, string, string, string];
 // A scene illustrates the actual sense of the phrase, never a random noun from the example.
 const lessons: Lesson[] = [
+  [/\b(?:neither\b.{0,65}\bnor|neither nor)\b/i, "fork", "Neither … nor", "Join two alternatives that are both negative.", "Neither the bus nor the train was on time."],
+  [/\b(?:either\b.{0,65}\bor|either or)\b/i, "fork", "Either … or", "Offer a choice between two alternatives.", "We can either take the bus or walk."],
+  [/\b(?:past tense|simple past|past[- ]tense|irregular verbs?)\b/i, "calendar", "Past tense", "Describe an action that happened before now. Use the correct past form.", "Yesterday I went to work. This morning I ate breakfast."],
+  [/\b(?:future tense|future plans|going to for plans)\b/i, "calendar", "Future plans", "Use going to or will to talk about a future action.", "I’m going to prepare for my interview tomorrow."],
+  [/\b(?:polite requests?)\b/i, "talk", "Polite requests", "Use could you or would you to make a respectful request.", "Could you please show me the way to the station?"],
+  [/\b(?:customer complaint|wrong (?:order|dish)|refund request)\b/i, "talk", "Handling a complaint", "Explain the issue calmly and ask for a solution.", "I ordered something different. Could you help me with this?"],
+  [/\b(?:put yourself in someone.s shoes)\b/i, "emotion", "Put yourself in someone’s shoes", "Try to understand another person's experience or feelings.", "Put yourself in the customer's shoes before you respond."],
   [/\b(?:i['’]m on it|i am on it|we['’]re on it)\b/i, "talk", "I'm on it", "I will take care of the task now.", "Can you send the report? I’m on it."],
   [/\b(?:onto something|on to something)\b/i, "fork", "Onto something", "Beginning to discover a useful idea or solution.", "I think we’re onto something."],
   [/\bonto\b/i, "onto", "Onto", "Movement to a position on a surface. For taking responsibility for a task, say “I’m on it”, not “I’m onto it”.", "She stepped onto the platform."],
@@ -65,13 +72,13 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const quoted = text.match(/\b(?:try saying|use the phrase|repeat after me|practise the phrase|practice the phrase)\s*[:,-]?\s*["“]([^"”]{2,80})["”]/i);
   const target = (definition?.[1] || named?.[1] || quoted?.[1])?.trim().toLowerCase();
   if (target && isBasicVisualTarget(target)) return;
-  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
+  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
   if (!teaching && !requested) return;
   // A simple self-introduction or an unrelated example must not open a card.
   if (!target && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
   for (const [pattern, scene, title, meaning, example] of lessons) {
-    if (!pattern.test(target || text)) continue;
+    if (!pattern.test(target || text) && !(requested && pattern.test(student) && pattern.test(text))) continue;
     if (!target && !teaching && !pattern.test(student)) continue;
     if (title === "Miss the bus" && /\b(?:chance|opportunity)\b/i.test(text)) continue;
     const word = WORD_MAP.get(title.toLowerCase());

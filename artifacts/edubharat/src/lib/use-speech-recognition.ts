@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+function outsideHelperScript(text: string, helper: string): boolean {
+  const scripts: Record<string, RegExp> = {
+    Hindi: /[\u0900-\u097F]/u, Marathi: /[\u0900-\u097F]/u,
+    Tamil: /[\u0B80-\u0BFF]/u, Telugu: /[\u0C00-\u0C7F]/u,
+    Bengali: /[\u0980-\u09FF]/u, Assamese: /[\u0980-\u09FF]/u,
+    Gujarati: /[\u0A80-\u0AFF]/u, Kannada: /[\u0C80-\u0CFF]/u,
+    Malayalam: /[\u0D00-\u0D7F]/u, Punjabi: /[\u0A00-\u0A7F]/u,
+    Odia: /[\u0B00-\u0B7F]/u, Urdu: /[\u0600-\u06FF]/u,
+  };
+  const allowed = scripts[helper];
+  return [...text].some(c => /\p{L}/u.test(c) && !/\p{Script=Latin}/u.test(c) && !allowed?.test(c));
+}
+
 export type SpeechRecognitionStatus = "idle" | "warming" | "listening" | "processing" | "error";
 
 type AnyWindow = Window & { webkitAudioContext?: typeof AudioContext };
@@ -259,6 +272,16 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
         return;
       }
       if (!message.text) return;
+      if (outsideHelperScript(message.text, helperLanguage)) {
+        liveInterimTextRef.current = "";
+        setInterimTranscript("");
+        if (message.type === "final") {
+          // Keep the local recording for language-constrained batch STT.
+          liveSocketRef.current = null;
+          socket.close();
+        }
+        return;
+      }
       if (message.type === "interim") {
         liveLastEventAtRef.current = performance.now();
         if (!liveInterimReportedRef.current) {
@@ -323,7 +346,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       form.append("helperLanguage", helperLanguage);
       form.append("mode", "final");
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), realtime ? 4_000 : 12_000);
+      const timeout = window.setTimeout(() => controller.abort(), realtime ? 10_000 : 12_000);
       const response = await fetch(`${base}/api/stt`, {
         method: "POST",
         credentials: "include",
@@ -334,7 +357,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       const body = await response.json().catch(() => ({})) as { text?: string; error?: string };
       if (!response.ok) throw new Error(body.error ?? "Speech transcription failed.");
       const text = body.text?.trim() ?? "";
-      if (!text) throw new Error("No clear speech was detected in this answer.");
+      if (!text || outsideHelperScript(text, helperLanguage)) throw new Error("No reliable English/helper-language speech was detected.");
       if (text && generation === generationRef.current && shouldContinueRef.current) {
         serverSttFailureCountRef.current = 0;
          setError(null);
