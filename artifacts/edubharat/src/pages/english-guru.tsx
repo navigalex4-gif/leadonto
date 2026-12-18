@@ -1676,16 +1676,26 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         );
         const translationLanguage = languageRequest
           ?? (continuesPriorLanguageTask && priorLanguageTask ? priorLanguageTask.language : uiLang);
+        // Hinglish / Hindi meaning questions such as “OBS ka matlab batao” or
+        // “meaning of OBS”: the subject is whatever precedes “ka matlab”.
+        const meaningAsk = !isSilenceProbe && uiLang !== "English"
+          ? userMsg.match(/^\s*(.{1,60}?)\s+(?:ka|ki|ke|का|की|के)\s+(?:matlab|mtlb|meaning|arth|मतलब|अर्थ)(?=\s|$|[.?!,])/iu)
+            ?? userMsg.match(/\b(?:matlab|meaning|arth|मतलब|अर्थ)(?:\s+of)?\s+([A-Za-z][A-Za-z' -]{0,40}?)\s*(?:batao|bataiye|bolo|kya\s+hai|बताओ|बताइए|क्या\s+है)?[.?!\s]*$/iu)
+          : null;
+        const meaningSubject = meaningAsk?.[1]?.replace(/^(?:the\s+)?(?:word|phrase|sentence)\s+/i, "").replace(/["'“”‘’]/g, "").trim() ?? "";
         const translationRequested = !isSilenceProbe
           && (
-            continuesPriorLanguageTask
+            Boolean(meaningSubject)
+            || continuesPriorLanguageTask
             || isNativeTranslationRequest(userMsg, translationLanguage, Boolean(previousReferencedMessage))
             || legacyNativeTranslationDetected
             || legacyDirectTranslationDetected
           );
-        const explanationRequested = translationRequested && isExplanationRequest(userMsg);
+        const explanationRequested = translationRequested && (Boolean(meaningSubject) || isExplanationRequest(userMsg));
         const translationSource = translationRequested
-          ? continuesPriorLanguageTask && priorLanguageTask
+          ? meaningSubject
+            ? meaningSubject
+            : continuesPriorLanguageTask && priorLanguageTask
             ? priorLanguageTask.source
             : extractTranslationSource(userMsg, previousReferencedMessage)
           : "";
@@ -1850,7 +1860,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
               translationLanguage as TranslationLanguage,
               explanationRequested ? "explain" : "translate",
               learnerForm,
-            ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current ? 1400 : 8000))]);
+            ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current ? 2600 : 8000))]);
             structuredLanguageSucceeded = response.trim().length > 0;
           } catch (error) {
             console.warn("[English Guru] structured translation failed", error);

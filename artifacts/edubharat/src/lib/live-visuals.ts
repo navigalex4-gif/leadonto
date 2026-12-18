@@ -57,6 +57,12 @@ const lessons: Lesson[] = [
   [/\b(?:smooth sailing|plain sailing)\b/i, "boat", "Smooth sailing", "Progress with few difficulties.", "Once the permit arrived, it was smooth sailing."],
   [/\b(?:bridge|bridging|bridged) the gap\b/i, "bridge", "Bridge the gap", "Connect two things that are far apart.", "An internship can bridge the gap between college and work."],
   [/\b(?:cross|crossing) that bridge when (?:we|i|you) (?:come|get) to it\b/i, "bridge", "Cross that bridge later", "Deal with a problem only when it actually happens.", "If we run out of space, we’ll cross that bridge when we come to it."],
+  // Everyday sentence builders. Kept last so every specific idiom above wins first.
+  [/\bso that\b/i, "fork", "So that", "Use so that to give the purpose of an action.", "I woke up early so that I could catch the bus."],
+  [/\bbecause\b/i, "talk", "Because", "Use because to give a reason for what you said.", "I was late because the bus came late."],
+  [/\bused to\b/i, "calendar", "Used to", "Talk about a past habit that is no longer true.", "I used to walk to school, but now I take the bus."],
+  [/\b(?:would like to|i['’]d like)\b/i, "talk", "Would like", "A polite way to say what you want.", "I would like a cup of tea, please."],
+  [/\bfirst\b.{0,90}\b(?:then|after that|next)\b/i, "calendar", "First, then, finally", "Use these words to put actions in order.", "First I wake up, then I have tea, and finally I go to work."],
 ];
 
 // Common greetings, introductions and elementary words never need an illustration.
@@ -85,7 +91,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const quoted = text.match(/\b(?:try saying|use the phrase|repeat after me|practise the phrase|practice the phrase)\s*[:,-]?\s*["“]([^"”]{2,80})["”]/i);
   const target = (definition?.[1] || named?.[1] || quoted?.[1])?.trim().toLowerCase();
   if (target && isBasicVisualTarget(target)) return;
-  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
+  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase|try adding|start (?:the |your )?(?:second |next )?(?:part|sentence|line) with|add (?:a|one|another) (?:reason|detail|word)|use (?:the word|because|so that))\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
   const contextual = /\b(?:imagine|suppose|let's (?:pretend|act out|tell a story)|you(?: are|'re) (?:at|in) (?:an? |the )?|here(?: is|'s) (?:a |the )?(?:situation|scenario|story)|role[ -]?play|picture (?:this|yourself|your|a)|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|in a real situation)\b/i.test(text);
   const scenarioRequest = /\b(?:role[ -]?play|tell (?:me |us )?(?:a |another )?story|another example|give me an example|explain (?:it|that) more simply)\b/i.test(student);
@@ -131,7 +137,7 @@ export function requestedVisual(text: string): boolean {
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
   const explicit = requestedVisual(student);
   const question = student.replace(/’/g, "'").replace(/\s+/g, " ").trim();
-  const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain)\b|मतलब|अर्थ/i.test(question);
+  const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain|matlab|mtlb|arth)\b|मतलब|अर्थ/i.test(question);
   if (!explicit && !asksMeaning) return;
 
   // Match the entire expression first. Only a request without a new subject can refer back.
@@ -141,6 +147,7 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
     .replace(/\s+(?:with|using|in) (?:an? )?(?:gif|animation|picture|illustration|visual)\b.*$/i, "")
     .replace(/\s+in (?:hindi|english|bengali|tamil|telugu|kannada|malayalam|marathi|punjabi|gujarati|odia|assamese|urdu)(?: please)?[?.!]*$/i, "")
     .replace(/\s+(?:mean|please)[?.!]*$/i, "")
+    .replace(/\s+(?:ka|ki|ke|का|की|के)\s+(?:matlab|mtlb|meaning|arth|मतलब|अर्थ)(?=\s|$|[.?!,]).*$/iu, "")
     .replace(/^["'“‘]+|["'”’?.!]+$/g, "").trim();
   const match = lessons.find(([pattern]) => {
     const hit = pattern.exec(subject);
