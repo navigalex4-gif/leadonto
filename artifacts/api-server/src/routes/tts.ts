@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { createSign } from "node:crypto";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -9,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-latest-indian-fallback-v9";
+const TTS_BUILD = "voice-recovery-v10";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -710,6 +711,60 @@ async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<type
   return { audio, voice: voiceLabel };
 }
 
+// Independent Google Cloud TTS fallback using existing service account.
+const CLOUD_LOCALES: Record<string, string> = {
+  English: "en-IN", Hindi: "hi-IN", Tamil: "ta-IN", Telugu: "te-IN", Bengali: "bn-IN",
+  Marathi: "mr-IN", Gujarati: "gu-IN", Kannada: "kn-IN", Malayalam: "ml-IN",
+  Punjabi: "pa-IN", Urdu: "ur-IN", Odia: "or-IN", Assamese: "as-IN",
+};
+let cloudToken: { value: string; expires: number } | undefined;
+let tokenPending: Promise<string> | undefined;
+async function getCloudTtsToken(): Promise<string> {
+  if (cloudToken && cloudToken.expires > Date.now() + 60_000) return cloudToken.value;
+  if (tokenPending) return tokenPending;
+  tokenPending = (async () => {
+    const raw = process.env["GOOGLE_CLOUD_TTS_SERVICE_ACCOUNT_JSON"] || process.env["GOOGLE_TTS_SERVICE_ACCOUNT_JSON"] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
+    if (!raw) throw new Error("Cloud TTS credentials not configured");
+    const account = JSON.parse(raw) as { client_email?: string; private_key?: string };
+    if (!account.client_email || !account.private_key) throw new Error("Invalid Cloud TTS service account");
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url");
+    const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({
+      iss: account.client_email, scope: "https://www.googleapis.com/auth/cloud-platform",
+      aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600,
+    });
+    const signer = createSign("RSA-SHA256"); signer.update(unsigned); signer.end();
+    const assertion = unsigned + "." + signer.sign(account.private_key.replace(/\\n/g, "\n")).toString("base64url");
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("Cloud TTS OAuth HTTP " + response.status);
+    const data = await response.json() as { access_token?: string; expires_in?: number };
+    if (!data.access_token) throw new Error("Cloud TTS OAuth returned no access token");
+    cloudToken = { value: data.access_token, expires: Date.now() + (data.expires_in ?? 3600) * 1000 };
+    return data.access_token;
+  })().finally(() => { tokenPending = undefined; });
+  return tokenPending;
+}
+async function generateCloudTts(text: string, language: string, gender: "male" | "female", character: string) {
+  const detected = detectScriptLanguage(text);
+  const locale = CLOUD_LOCALES[detected === "Hindi" && language === "Marathi" ? "Marathi" : detected ?? "English"] ?? "en-IN";
+  const token = await getCloudTtsToken();
+  const voice = { languageCode: locale, ssmlGender: gender === "female" ? "FEMALE" : "MALE" };
+  const response = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
+    method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ input: { text }, voice, audioConfig: { audioEncoding: "MP3", speakingRate: 1 } }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Cloud TTS HTTP " + response.status);
+  const data = await response.json() as { audioContent?: string };
+  const audio = Buffer.from(data.audioContent ?? "", "base64");
+  if (audio.length < 512) throw new Error("Cloud TTS returned no playable audio");
+  return { audio, voiceLabel: locale + "-" + gender + "(" + (character || gender) + ")" };
+}
+
 function sendAudio(res: any, audio: Buffer, contentType: string, provider: string, voiceLabel: string, extraHeaders?: Record<string, string>) {
   res.setHeader("Content-Type", contentType);
   res.setHeader("Cache-Control", "no-store");
@@ -940,9 +995,19 @@ router.post("/tts", async (req, res) => {
     });
   };
 
+  const tryCloud = async () => {
+    const cloudKey = "cloud:" + character + ":" + voiceGender + ":" + language + ":" + cleaned;
+    const cachedCloud = AUDIO_CACHE.get(cloudKey);
+    if (cachedCloud) { sendAudio(res, cachedCloud.audio, cachedCloud.contentType, cachedCloud.provider, cachedCloud.voiceLabel); return; }
+    const result = await generateCloudTts(cleaned, language, voiceGender, character);
+    if (sessionKey) { tutorSessions.delete(sessionKey); edgeSessions.delete(sessionKey); }
+    saveCache(result.audio, "audio/mpeg", "google-cloud", result.voiceLabel, cloudKey);
+    sendAudio(res, result.audio, "audio/mpeg", "google-cloud", result.voiceLabel);
+  };
   if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    if (!lockedEdge) try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   } else {
     try {
       if (await tryGeminiStream()) return;
@@ -951,10 +1016,13 @@ router.post("/tts", async (req, res) => {
     }
     // Fallback to Gemini TTS then Edge
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    if (!lockedSession) try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   }
 
-  res.status(503).json({ error: "All TTS providers failed", details: ["Speech temporarily unavailable; no alternative tutor voice was used."] });
+  if (sessionKey) { tutorSessions.delete(sessionKey); edgeSessions.delete(sessionKey); }
+  console.warn("[tts] providers unavailable", { attempts: failures.length, character, language });
+  res.status(503).json({ error: "All TTS providers failed", details: ["Speech temporarily unavailable. Replay or retry the voice."] });
 });
 
 router.get("/tts/voices", async (_req, res) => {

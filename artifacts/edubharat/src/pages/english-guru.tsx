@@ -910,6 +910,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   }, [wotdOpen]);
   const { text: aiText, isStreaming, error: aiError, stream, reset: resetAI } = useGeminiStream();
   const synth = useGoogleTTS();
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const { profile, updateProfile } = useStudentProfile();
   const accountPractice = usePracticeMemory(user?.id);
   const lastMove = useRef<number | undefined>(undefined);
@@ -1194,7 +1195,9 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // owns sentence splitting and mixed-script voice selection; trimming this
     // to the first line made the UI show a full reply while the teacher spoke
     // only its opening fragment and released the mic too early.
+    setVoiceError(null);
     synth.speak(t, language, onEnd, {
+      onAudioError: setVoiceError,
       ...opts,
       // Three seconds is a latency target, not a cancellation deadline.
       firstAudioTimeoutMs: liveChatRef.current ? 45_000 : undefined,
@@ -3403,6 +3406,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 
 
 
+                {voiceError && <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">{voiceError}</div>}
                 {liveChat && aiError && (
                   <div className="px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
                     {aiError} — tap mic to try again

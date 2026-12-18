@@ -49,6 +49,7 @@ export type GoogleSpeakOptions = {
    * complete AI response always replaces any stale audio/queue first.
    */
   queueSpeech?: boolean;
+  onAudioError?: (message: string) => void;
 };
 
 const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
@@ -496,6 +497,7 @@ function isAllowedLockedVoice(
     return Boolean(expectedEdge && selectedVoice.startsWith(`${expectedEdge}(`))
       || /^[a-z]{2}-IN-[A-Za-z]+Neural\(/.test(selectedVoice);
   }
+  if (provider === "google-cloud") return /^[a-z]{2}-IN-(?:male|female)\(/.test(selectedVoice);
   if (provider === "gemini") {
     return selectedVoice.endsWith(`:${TUTOR_GEMINI_VOICES[tutorKey]}(${tutorKey})`);
   }
@@ -542,13 +544,17 @@ function speakWithBrowserFallback(
   onDone: () => void,
 ): boolean {
   if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return false;
-  // A named English Guru tutor must never switch to an unrelated device voice.
-  if (LOCKED_TUTOR_VOICES.has((options.voiceStyle ?? "").trim().toLowerCase())) return false;
+  const locked = LOCKED_TUTOR_VOICES.has((options.voiceStyle ?? "").trim().toLowerCase());
   try {
     const utterance = new SpeechSynthesisUtterance(text);
     const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
     utterance.lang = languageCode;
-    utterance.voice = chooseBrowserVoice(language, gender);
+    const selected = chooseBrowserVoice(language, gender);
+    if (locked) {
+      const hint = gender === "female" ? /\b(?:female|woman|zira|samantha|susan|karen|veena|heera|lekha|neerja|swara)\b/i : /\b(?:male|man|david|daniel|alex|ravi|rishi|prabhat|madhur)\b/i;
+      if (!selected || !selected.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase()) || !hint.test(selected.name)) return false;
+    }
+    utterance.voice = selected;
     utterance.rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
     utterance.pitch = Math.max(0.5, Math.min(options.pitch ?? (gender === "female" ? 1.05 : 0.92), 2));
     const generation = _speakGen;
@@ -584,7 +590,7 @@ function speakWithBrowserFallback(
       }
     };
     utterance.onend = finish;
-    utterance.onerror = finish;
+    utterance.onerror = () => { options.onAudioError?.("Device voice could not play. Tap Listen to retry."); finish(); };
     _browserUtterance = utterance;
     window.speechSynthesis.speak(utterance);
     console.warn(`[TTS] Google Cloud failed; using browser voice fallback (${languageCode})`);
@@ -860,7 +866,10 @@ function playChunkChain(
   const next = () => playChunkChain(chunks, index + 1, myGen, gender, options, onAllDone);
   const useFallbackThenNext = () => {
     if (myGen !== _speakGen) return;
-    if (speakWithBrowserFallback(chunkText, language, gender, options, next)) return;
+    const native = options.nativeLanguage;
+    const fallbackLanguage = native && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText) ? native : language;
+    if (speakWithBrowserFallback(chunkText, fallbackLanguage, gender, options, next)) return;
+    options.onAudioError?.("Teacher audio is temporarily unavailable. Tap Listen to retry.");
     next();
   };
   const retry = () => {
@@ -889,7 +898,8 @@ function playChunkChain(
     if (playableCtx?.state === "suspended") {
       await playableCtx.resume().catch(() => {});
     }
-    const canStreamPcm = playableCtx?.state === "running";
+    // Prefer complete audio files to avoid truncated PCM on provider failure.
+    const canStreamPcm = false;
     const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
       const providerError = ctrl.signal.aborted
