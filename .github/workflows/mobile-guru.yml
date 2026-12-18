@@ -37,12 +37,12 @@ jobs:
               }
             });
             p.on('console',async msg=>{
-              if(msg.text().includes('first-reply-audio')){
+              if(msg.text().includes('voice-latency')&&!msg.text().includes('first-reply-audio'))console.log('TEST app',msg.text(),await msg.args()[1]?.jsonValue());if(msg.text().includes('first-reply-audio')){
                 const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
               }
             });
             p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
-            p.on('response',r=>{const u=new URL(r.url());if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
+            p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             await p.addInitScript(wavs=>{
               let index=0;
@@ -83,7 +83,7 @@ jobs:
                   const visible=!!r&&r.width>20&&r.height>30&&r.top>=(top??0)-2&&r.bottom<=(bottom??innerHeight)+2;
                   return {visible,source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,225).replace(/\s+/g,' ')};
                 });
-                console.log('TEST',label,JSON.stringify(info));return info;
+                console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
               };
               let seen=0;
               for(let i=0;i<75&&seen<3;i++){
