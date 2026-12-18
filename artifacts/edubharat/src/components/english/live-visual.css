@@ -246,3 +246,41 @@
   .lp-core:has(.lv-story) .lp-tip{display:none}
   .lp-core:has(.lv-story) .lp-view{min-width:0;}
 }
+
+/* The generated scene and its sentence stay in a single, dismissible popup. */
+.ct-box .lp-side { grid-template-columns:minmax(0,53%) minmax(0,1fr); gap:14px; }
+.ct-scene { min-width:0; }
+.ct-screen { position:relative; border-radius:12px; overflow:hidden; background:#f0f6f6; aspect-ratio:16/9; }
+.ct-screen canvas,.ct-screen img {display:block;width:100%;height:auto;aspect-ratio:16/9;}
+.ct-screen [hidden] { display:none; }
+.ct-screen small { position:absolute; bottom:4px; right:5px; margin:0; padding:4px 7px; background:white; border-radius:8px; }
+.ct-caption {font-size:12px; line-height:1.28; font-weight:600; min-height:2.55em; color:#1b4053; padding:5px 0 0}
+.ct-caption b {color:var(--lp-teal);font-size:11px;margin-right:4px;}
+.ct-options {display:flex; align-items:center; gap:5px;margin-top:6px;}
+.ct-options button {flex:1 1 auto; white-space:nowrap; padding:4px 6px;}
+.ct-options button[aria-pressed=true] {background:#d6f8ef;color:#00594d;border-color:#6bc2ab;}
+.ct-options button:last-child {background:#f0edff;color:#493780;border-color:#e0d8fc;}
+.ct-recall input {margin-top:8px;font-size:16px;display:inline-block;padding:5px;border:1px solid #b2c9c6;border-radius:7px;width:calc(100% - 54px);min-width:0;}
+.ct-recall button {display:inline-flex;margin-left:3px;}
+.ct-box p.ct-hint {color:#784514;font-weight:700;letter-spacing:.09em}
+.ct-box p.ct-right {margin-top:8px;color:var(--lp-teal);font-weight:750;}
+@container (max-width:480px) {
+  .ct-box .lp-side {display:flex; flex-direction:column;align-items:stretch; gap:7px;}
+  .ct-box .lp-heading h3 {font-size:14px}
+  .ct-box .lp-core {padding-inline:9px;}
+  .ct-box .lp-view,.ct-box .ct-screen {margin:0 auto; width:min(100%,31dvh);max-width:300px;}
+  .ct-box .ct-screen {width:min(100%,33dvh);}
+  .ct-box .lp-copy p {display:inline; font-size:13px;line-height:1.28;}
+  .ct-box .lp-copy .lp-meaning::after {content:" ";}
+  .ct-box .lp-copy .lp-sentence {margin:0;}
+  .ct-box .ct-caption {min-height:1.45em;text-align:center;}
+  .ct-options {margin-top:4px;}
+  .ct-options button { min-height:29px; }
+  .ct-box .ct-recall input {display:inline-block}
+  .ct-box .ct-recall p {display:block;}
+  .ct-box .lp-clauses {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;}
+  .ct-box .lp-clauses .lp-link {margin:0 -4px;padding:3px 6px;}
+  .ct-box .lp-link svg {display:none;}
+  .ct-box .lp-clause {font-size:12px;}
+  .ct-box .lp-clauses[data-initial=true]{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);}
+}

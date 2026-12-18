@@ -1,0 +1,843 @@
+import type { ConversationTurn, VisualLesson } from "./live-visuals";
+import { clarification } from "./conversation-focus";
+
+export const actors = ["fox", "panda", "cat", "dog", "rabbit", "penguin", "bear", "frog", "person"] as const;
+export const moods = [
+  "delighted",
+  "surprised",
+  "angry",
+  "confused",
+  "sad",
+  "nervous",
+  "relieved",
+  "proud",
+  "curious",
+  "tired",
+  "embarrassed",
+  "bored",
+  "calm",
+  "excited",
+  "scared",
+  "determined",
+] as const;
+export const stages = [
+  "park",
+  "city",
+  "office",
+  "kitchen",
+  "school",
+  "beach",
+  "home",
+  "mountains",
+  "shop",
+  "station",
+  "cafe",
+  "space",
+  "rain",
+  "snow",
+  "night",
+  "forest",
+  "desert",
+  "stadium",
+  "airport",
+  "library",
+] as const;
+export const actions = [
+  "jump",
+  "run",
+  "chase",
+  "drop",
+  "catch",
+  "throw",
+  "give",
+  "find",
+  "hide",
+  "balance",
+  "juggle",
+  "fall",
+  "spill",
+  "wait",
+  "sleep",
+  "read",
+  "write",
+  "work",
+  "eat",
+  "drink",
+  "celebrate",
+  "lift",
+  "travel",
+  "talk",
+  "argue",
+  "think",
+  "react",
+  "dance",
+  "climb",
+  "under",
+  "grow",
+  "fly",
+  "play",
+  "carry",
+  "open",
+  "swim",
+  "sneeze",
+  "meet",
+  "leave",
+  "choose",
+  "draw",
+  "listen",
+  "cry",
+  "blow",
+  "bounce",
+] as const;
+export const objects = [
+  "ball",
+  "cup",
+  "umbrella",
+  "bag",
+  "book",
+  "pencil",
+  "gift",
+  "phone",
+  "heart",
+  "clock",
+  "laptop",
+  "money",
+  "key",
+  "ticket",
+  "apple",
+  "banana",
+  "orange",
+  "icecream",
+  "sandwich",
+  "cake",
+  "pizza",
+  "carrot",
+  "fish",
+  "flower",
+  "tree",
+  "kite",
+  "balloon",
+  "star",
+  "moon",
+  "sun",
+  "shoe",
+  "hat",
+  "glasses",
+  "flag",
+  "trophy",
+  "bus",
+  "train",
+  "car",
+  "plane",
+  "rocket",
+  "boat",
+  "bicycle",
+  "cloud",
+  "puddle",
+  "table",
+  "door",
+  "box",
+  "letter",
+  "lightbulb",
+  "guitar",
+  "camera",
+  "mic",
+  "paper",
+  "cricket",
+  "mountain",
+  "custom",
+  "none",
+] as const;
+
+type ElementOf<T extends readonly string[]> = T[number];
+export type Actor = ElementOf<typeof actors>;
+export type Mood = ElementOf<typeof moods>;
+export type Action = ElementOf<typeof actions>;
+export type Stage = ElementOf<typeof stages>;
+export type Prop = ElementOf<typeof objects>;
+// Each stamp is a bounded set of filled shapes in a 100 x 100 artboard.
+// 0 = ellipse, 1 = rounded rectangle, 2 = polygon. No model-generated markup.
+export type Stamp = number[][];
+export type CartoonPlan = {
+  actor: Actor;
+  place: Stage;
+  action: Action;
+  prop: Prop;
+  mood: Mood;
+  end: Mood;
+  cue: string;
+  payoff: string;
+  stamp?: Stamp;
+  seed: number;
+  ai?: boolean;
+  exact: boolean;
+  second?: Prop;
+  other?: Actor;
+  phrase: string;
+  focus: string;
+  night?: boolean;
+  rain?: boolean;
+};
+export type Illustrated = VisualLesson;
+type Rules<T extends string> = [T, RegExp][];
+const moodWords: Rules<Mood> = [
+  ["embarrassed", /embarrass\w*|blush\w*|awkward|ashamed|humiliated|शर्मिंदा/],
+  ["nervous", /anxious|nervous\w*|worried|uneasy|stress\w*|anxiety|tense|ghabra\w*|घबरा\w*/],
+  ["angry", /furious|annoyed|mad|angry|irritated|frustrated|anger|गुस्सा/],
+  ["confused", /confus\w*|puzzled|perplexed|bewildered|uncertain|baffled|उलझन/],
+  ["relieved", /relief|relieved|at ease|राहत/],
+  ["proud", /proud|pride|confident|confidenc\w*|गर्व/],
+  ["excited", /excite\w*|thrilled|ecstatic|overjoyed|eager|उत्साहित/],
+  ["surprised", /surpris\w*|shocked|amazed|astonished|unexpected|हैरान/],
+  ["tired", /tired|sleepy|exhaust\w*|worn out|fatigued|थकान/],
+  ["scared", /scared|afraid|terrifi\w+|fear\w*|frightened|panic\w*|डर/],
+  ["bored", /bored\w*|boring|tedious|impatient/],
+  ["curious", /curious|curiosity|wonder\w*|intrigu\w+/],
+  ["sad", /sad\w*|unhappy|disappointed|disappoint\w*|heartbroken|lonely|upset|gloomy|cry\w*|उदास/],
+  ["calm", /peaceful|calm\w*|relax\w*|tranquil|serene|शांत/],
+  ["determined", /determin\w*|persev\w*|diligent\w*|resilien\w*|persist\w*/],
+  ["delighted", /delight\w*|cheerful|glad|happy|happiness|joyful|joy|grateful|खुश/],
+];
+const verbs: Rules<Action> = [
+  ["juggle", /juggl\w*/],
+  ["balance", /balanc\w*/],
+  ["spill", /spill\w*|spilt|knock\w* over/],
+  ["fall", /trip(?:s|ped|ping)? over|slip(?:s|ped|ping)?|fall(?:s|en|ing)?|fell|stumbled?|tumbled?|clumsy/],
+  ["jump", /jump\w*|hop(?:s|ped|ping)?|leap\w*|leapt|vault\w*|skip\w*|कूद\w*/],
+  ["chase", /chas\w*|ran after|run\w* after|pursu\w*|rush\w* to catch/],
+  ["bounce", /bounc\w*|roll(?:ing|s|ed)?/],
+  ["under", /under|underneath|beneath/],
+  ["hide", /hid|hiding|hide\w*|hidden|conceal\w*/],
+  ["drop", /drop(?:s|ped|ping)?|let go of/],
+  ["throw", /throw\w*|threw|toss\w*|fling\w*/],
+  ["catch", /catch\w*|caught/],
+  ["give", /gave|giv\w*|receiv\w*|lend\w*|lent|borrow\w*|offer\w*|shar(?:e|es|ed|ing)|gifted|handed|return\w*/],
+  ["find", /search\w*|find\w*|found|look\w* for|los(?:e|t|ing)|misplaced?|forgot\w*|forget\w*/],
+  ["sleep", /sleep\w*|slept|nap(?:s|ping|ped)?|rest\w*|snor\w*/],
+  ["sneeze", /sneez\w*|under the weather|sick|unwell|cold and cough/],
+  ["blow", /blew|blow\w*|windy|gust\w*/],
+  ["wait", /wait\w*|patien\w*|impatient\w*|postpon\w*|procrastinat\w*|delay\w*|deadline|running late/],
+  [
+    "celebrate",
+    /celebrat\w*|win(?:s|ning)?|won|victor\w*|succeed\w*|achieve\w*|success\w*|passed (?:the|my) (?:exam|test)|got the job/,
+  ],
+  ["grow", /grow\w*|grew|plant\w*|bloom\w*|sprout\w*/],
+  ["climb", /climb\w*|hike\w*|hiking|summit|uphill\w*/],
+  ["fly", /fly\w*|flew|orbit\w*|soar\w*|take off|took off/],
+  ["swim", /swim\w*|swam|dive\w*|splash\w*/],
+  [
+    "travel",
+    /drove|drive\w*|driving|travel\w*|commut\w*|ride\w*|riding|rode|sail\w*|cycled?|cycling|board(?:ed|ing)/,
+  ],
+  ["dance", /danc\w*|twirl\w*|groov\w*/],
+  ["cry", /cry\w*|cried|weep\w*|sob\w*/],
+  ["listen", /listen\w*|hear\w*|heard|overhear\w*/],
+  ["argue", /argu\w*|quarrel\w*|disagree\w*/],
+  ["meet", /meet(?:s|ing)?|met|greet\w*|welcom\w*|introduc\w*|break the ice|broke the ice/],
+  ["leave", /left|leav\w*|goodbye|farewell|missed (?:my|the|a)/],
+  ["run", /ran|runs?|running|jog\w*|sprint\w*|rush\w*|race\w*|walk\w*|hurr\w*|दौड़\w*/],
+  ["carry", /carr\w*|brought|bring\w*|hold\w*|held|bought|buy\w*|took|steal\w*|stole\w*/],
+  ["lift", /lift\w*|rais\w*|pick\w* up|heavy/],
+  ["eat", /eat\w*|ate|hungry|snack\w*|bite\w*|bit|tast\w*|delicious|cook\w*|bak\w*/],
+  ["drink", /drink\w*|drank|sip\w*|thirsty/],
+  ["read", /read\w*|studi\w*|study\w*|learn\w*|revis\w*/],
+  ["write", /write\w*|wrote|writ\w*|note\w*|homework|spell\w*/],
+  ["draw", /paint\w*|drew|draw\w*|sketch\w*/],
+  ["work", /work(?:ed|ing|s)?|typ\w*|email\w*|cod(?:e|ing)|busy/],
+  ["open", /open\w*|unlock\w*/],
+  ["play", /play\w*|kicked|batting|practi[cs]\w*/],
+  ["choose", /choos\w*|chose|compar\w*|decid\w*|dilemma|either|prefer\w*/],
+  [
+    "talk",
+    /talk\w*|speak\w*|spoke|ask\w*|discuss\w*|explain\w* to|request\w*|convers\w*|tell\w*|told|said|call\w*|speech/,
+  ],
+  ["think", /think\w*|thought|dream\w*|imagin\w*|ponder\w*|remember\w*|understood|realiz\w*|idea\w*/],
+];
+const objectWords: Rules<Prop> = [
+  ["icecream", /ice[ -]?creams?|gelato/],
+  ["cricket", /cricket|wicket\w*|bat/],
+  ["ball", /balls?|basketball|football|soccer|tennis|volleyball/],
+  ["banana", /bananas?|banana peel/],
+  ["apple", /apples?/],
+  ["carrot", /carrots?/],
+  ["orange", /oranges?|tangerines?/],
+  ["sandwich", /sandwich\w*|burger\w*|toast/],
+  ["cake", /cakes?|birthday|cupcakes?/],
+  ["pizza", /pizza\w*/],
+  ["cup", /coffee|tea|chai|latte|cup\w*|mug\w*|water|juice|milk|glass of/],
+  ["fish", /fish\w*/],
+  ["balloon", /balloons?/],
+  ["book", /books?|novels?|dictionar\w*|storybooks?|textbooks?/],
+  ["paper", /exam\w*|test|reports?|homework|documents?|sheets?|paper\w*|cv|resume/],
+  ["pencil", /pencils?|pens?|crayons?/],
+  ["laptop", /laptops?|computers?|keyboard\w*|screens?/],
+  ["phone", /phone\w*|mobile\w*|selfie\w*/],
+  ["umbrella", /umbrella\w*|छाता/],
+  ["clock", /clocks?|watch|time|hour\w*|minute\w*|timer|alarm/],
+  ["ticket", /tickets?|pass/],
+  ["money", /money|cash|rupees?|coins?|savings?|salary|expensive|cost\w*|wallet\w*/],
+  ["letter", /letters?|mail|envelope\w*|invitation\w*/],
+  ["bag", /bags?|suitcase\w*|luggage|backpacks?|handbags?/],
+  ["key", /keys?/],
+  ["gift", /gifts?|presents?|surprise box/],
+  ["bus", /bus(?:es)?|बस/],
+  ["train", /trains?|metro|रेल/],
+  ["car", /cars?|taxi\w*|cabs?|traffic/],
+  ["plane", /flights?|airplanes?|planes?|aeroplanes?/],
+  ["boat", /boats?|ships?|sailing/],
+  ["bicycle", /bicycles?|bikes?|cycle\w*|cycling/],
+  ["rocket", /rockets?|spaceships?/],
+  ["kite", /kites?/],
+  ["star", /stars?/],
+  ["moon", /moon\w*/],
+  ["sun", /sun|sunshine/],
+  ["cloud", /cloud\w*/],
+  ["puddle", /puddles?|pools?/],
+  ["tree", /trees?|sapling\w*|plants?/],
+  ["flower", /flowers?|rose\w*|sunflower\w*|tulips?/],
+  ["mountain", /mountains?|hill\w*|summit/],
+  ["flag", /flags?/],
+  ["trophy", /troph\w*|award\w*|prize\w*|medal\w*/],
+  ["guitar", /guitars?/],
+  ["mic", /mic|microphone\w*|speech|presentation/],
+  ["camera", /cameras?|photograph\w*/],
+  ["shoe", /shoe\w*|sneakers?|boots?/],
+  ["hat", /hats?|caps?/],
+  ["glasses", /glasses|spectacles|sunglasses/],
+  ["heart", /heart\w*|love\w*|kindness/],
+  ["lightbulb", /lightbulbs?|lamp|idea\w*|solution\w*/],
+  ["door", /doors?|gate\w*/],
+  ["table", /tables?|desk\w*/],
+  ["box", /box(?:es)?|packages?|parcels?/],
+];
+const placeWords: Rules<Stage> = [
+  ["school", /school|classroom|in class|college|campus|university|teacher/],
+  ["kitchen", /kitchen|cook\w*|baking/],
+  ["cafe", /caf[eé]|restaurant|coffee shop|barista/],
+  ["office", /office|at work|workplace|colleague\w*|company|manager|team meeting|interview\w*/],
+  ["beach", /beach|sea|ocean|shore|coast|lake|river|island/],
+  ["library", /library|bookshop/],
+  ["shop", /shop\w*|store|market|mall|grocery|supermarket/],
+  ["airport", /airport|flight/],
+  ["station", /station|platform|bus stop|railway/],
+  ["park", /park|garden|playground|picnic/],
+  ["mountains", /hills?|mountains?|summit/],
+  ["space", /outer space|space|planet\w*|astronaut\w*|rocket\w*/],
+  ["snow", /snow\w*|winter|ice rink/],
+  ["desert", /desert|sand dunes/],
+  ["forest", /wood\w*|forest|jungle/],
+  ["stadium", /stadium|cricket|football|match|soccer|basketball/],
+  ["city", /city|street\w*|road\w*|town|traffic/],
+  ["home", /home|room|bedroom|house|sofa|bed/],
+  ["rain", /rain\w*|downpour|pouring|बारिश/],
+  ["night", /night\w*|midnight|evening|dark/],
+];
+const species: Rules<Actor> = [
+  ["fox", /fox(?:es)?/],
+  ["panda", /pandas?/],
+  ["rabbit", /rabbits?|bunn(?:y|ies)|hare/],
+  ["dog", /dogs?|pupp(?:y|ies)|pups?/],
+  ["cat", /cats?|kittens?|kitty/],
+  ["penguin", /penguin\w*/],
+  ["bear", /bears?|teddy/],
+  ["frog", /frogs?/],
+  ["person", /man|woman|boys?|girls?|teacher|child|person|student/],
+];
+function matches<T extends string>(rules: Rules<T>, text: string) {
+  const hits: { id: T; word: string; index: number }[] = [];
+  for (const [id, pattern] of rules) {
+    const m = new RegExp("(?:^|[^a-z])(" + pattern.source + ")(?=$|[^a-z])", "iu").exec(text);
+    if (!m) continue;
+    const index = m.index + m[0].length - m[1]!.length;
+    const preceding = text.slice(0, index);
+    if (
+      /(?:\b(?:not|without|no longer|never|didn.t|don.t|wasn.t|isn.t|couldn.t|doesn.t|not feeling)\s+(?:a |really |very |so |the )?|बिना )$/i.test(
+        preceding,
+      )
+    )
+      continue;
+    hits.push({ id, word: m[1]!, index });
+  }
+  return hits.sort((a, b) => a.index - b.index);
+}
+export function hashLine(value: string) {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+const defaults: Partial<Record<Action, Prop>> = {
+  read: "book",
+  write: "pencil",
+  draw: "pencil",
+  work: "laptop",
+  wait: "clock",
+  think: "lightbulb",
+  climb: "mountain",
+  grow: "flower",
+  drink: "cup",
+  sneeze: "none",
+  dance: "none",
+  under: "table",
+  choose: "none",
+};
+const places: Partial<Record<Action, Stage>> = {
+  work: "office",
+  read: "library",
+  climb: "mountains",
+  swim: "beach",
+  sleep: "home",
+  eat: "kitchen",
+  drink: "cafe",
+  grow: "park",
+  dance: "stadium",
+  chase: "city",
+  travel: "city",
+  fly: "park",
+  write: "school",
+  run: "park",
+  leave: "station",
+};
+const adverse = new Set<Action>(["fall", "spill", "drop", "sneeze", "argue", "cry"]);
+const avoid =
+  /^(?:yes|yeah|no|thanks?|thank you|fine|please|go ahead|good morning|hello|ok(?:ay)?|sorry|hi|hey|tell me more|continue|good|ready|nothing|all right|जी|हाँ|हां)[.,!?। ]*$/iu;
+const simple =
+  /^(?:i(?: am|'m|’m) (?:fine|a student|from\b)|my name is\b|i live in\b|what is your name\b|how are you\b)/i;
+const help =
+  /\b(?:show|draw|make|generate|illustrate|animate|explain|meaning|translate|gif|picture|cartoon|illustration|visual|photo|image|diagram|animation|what does|what is|how do|can you|tell me|please|could you)\b|दिखा|बताओ|समझा|अर्थ|मतलब/iu;
+const wordRequest =
+  /\b(?:what does|(?:the )?meaning of|define|explain|(?:cartoon|animation|gif|photo|picture|image|visual) (?:for|of|about|showing))\s+(?:the (?:word|phrase|sentence|idiom) )?["“‘']?(.+?)(?:["”’']? mean\b.*|["”’']? (?:in hindi|with (?:an? )?(?:gif|animation|cartoon))\b.*|[?.!।]*)$/iu;
+const generic =
+  /^(?:Your sentence|Learning in context|Build the sentence|Your example|In conversation|See it|Your turn)$/i;
+function targetFrom(text: string) {
+  const term = wordRequest
+    .exec(text)?.[1]
+    ?.replace(/[.!?,“”"‘’]+$/u, "")
+    .trim();
+  return term &&
+    !/^(?:that|this|it|the same|that one|again|me|me again|this sentence|the last one|me a story)$/i.test(term)
+    ? term
+    : "";
+}
+function exampleLine(reply: string) {
+  const exact = reply.match(
+    /(?:you (?:can|could) say|try saying|say this|for example|try this|repeat after me|बोलिए|जैसे|उदाहरण|कहिए)[\s,:।“"']+([^”"\n।]{4,154}?[.!?](?=\s|$)|[^”"\n।]{4,154})/iu,
+  )?.[1];
+  return exact?.trim().replace(/[”"]+$/, "") ?? "";
+}
+const statement =
+  /^(?:(?:the|a|an|i|you|we|he|she|they|my|our|their|his|her|it|yesterday|today|last|when|while|at|in|on|someone|two|three|once|every)\b|[A-Z][a-z]+ (?:is|was|has|had|went|felt)\b)/i;
+const cleanStatement = (s: string) =>
+  !help.test(s) &&
+  !avoid.test(s) &&
+  !simple.test(s) &&
+  s.length > 6 &&
+  s.length <= 190 &&
+  !/^\s*(?:can|could|will|would|tell|is|do|why|have|what|try|let.s|please)\b/i.test(s) &&
+  !s.trim().endsWith("?");
+function signals(line: string) {
+  return !!(
+    matches(verbs, line).length ||
+    matches(objectWords, line).length ||
+    matches(moodWords, line).length ||
+    matches(species, line).length ||
+    matches(placeWords, line).length
+  );
+}
+export function illustrationFor(
+  turn: ConversationTurn,
+  student: string,
+  history: ConversationTurn[],
+  force = false,
+): Illustrated | undefined {
+  const reply = turn.text.trim();
+  const old = turn.visual;
+  if (
+    !reply ||
+    clarification(reply) ||
+    (!old && !force && (!student || avoid.test(student) || simple.test(student)))
+  )
+    return old;
+  const asked = targetFrom(student);
+  const explicit =
+    /\b(?:gif|cartoon|image|animation|animated|photo|picture|illustrate|visuali[sz]e|animate)\b|चित्र|जिफ|एनिमेशन|तस्वीर|कार्टून/iu.test(
+      student,
+    );
+  const example = exampleLine(reply);
+  const actual = student.trim();
+  const statementLine =
+    cleanStatement(actual) &&
+    statement.test(actual) &&
+    (!/\b(?:not|never|no longer|isn.t|wasn.t|didn.t|don.t|couldn.t)\b/i.test(actual) ||
+      /couldn.t find|didn.t find/i.test(actual))
+      ? actual
+      : "";
+  const local = statementLine && signals(statementLine);
+  const detail = example || (local ? statementLine : "") || (cleanStatement(reply) && signals(reply) ? reply : "");
+  if (
+    !old &&
+    !force &&
+    !explicit &&
+    !asked &&
+    !detail &&
+    !(
+      statementLine.split(/\s+/).length >= 5 &&
+      !/\b(?:understand|know|hear|mean|again|say|explain|english please|repeat|my name|speak slowly)\b/i.test(
+        statementLine,
+      )
+    )
+  )
+    return;
+  if (!old && !force && !asked && !detail && !statementLine) return;
+  const target = asked && asked.length < 42 && asked.split(/\s+/).length < 5 ? asked : "";
+  const custom = !!old?.context && !old.contrast && !/Where is the ball/i.test(old.title);
+  let line =
+    old?.link || old?.contrast || (old?.cartoon && old.subject)
+      ? old.example
+      : example ||
+        (asked && asked.split(/\s+/).length >= 5 && asked) ||
+        detail ||
+        statementLine ||
+        old?.example ||
+        asked ||
+        reply;
+  if (old && !custom && !old.picture && !old.link) line = old.example || example || asked || "";
+  if (old?.picture && !example && !local) line = old.example;
+  if (statementLine && local && !example && (!old || custom || old.picture) && !old?.link) line = statementLine;
+  if (!old && !force && /^(?:try (?:adding|to)|add a |give (?:a|me)|can you|think of a|what |please )/i.test(line))
+    return;
+  const item: Illustrated = old
+    ? { ...old }
+    : {
+        title: target ? target[0]!.toUpperCase() + target.slice(1) : "Your sentence",
+        scene: "definition",
+        context: !target,
+        meaning: target && reply !== line ? reply : "",
+        example: line,
+      };
+  if (
+    explicit &&
+    asked &&
+    !item.link &&
+    !item.picture &&
+    !item.cartoon &&
+    asked.split(/\s+/).length >= 4 &&
+    !/^Where is the ball/i.test(item.title)
+  )
+    line = asked;
+  if (custom || !old) item.example = line;
+  if (item.picture && local && !item.link && !example && line.toLowerCase().includes(item.title.toLowerCase()))
+    item.example = line;
+  const n = history.filter((t) => t.role === "ai" && t.visual).length;
+  const repeated = history.some(
+    (t) => t.visual?.title === item.title && item.title !== "Where is the ball?" && t.role === "ai",
+  );
+  const requestedCartoon = /\b(?:cartoons?|comic|funny|another (?:gif|animation|picture))\b|कार्टून/iu.test(
+    student,
+  );
+  const format = /\bgifs?\b|जिफ/iu.test(student)
+    ? "gif"
+    : /\b(?:photo|picture|image|pic)s?\b|चित्र|तस्वीर/iu.test(student)
+      ? "picture"
+      : "motion";
+  const rich =
+    !!local &&
+    (matches(verbs, statementLine).length > 0 ||
+      matches(species, statementLine).length > 0 ||
+      matches(objectWords, statementLine).length > 0);
+  const generate =
+    !!item.cartoon ||
+    requestedCartoon ||
+    !old ||
+    custom ||
+    (!item.link &&
+      !item.contrast &&
+      ((repeated && !/again|replay|repeat|फिर|दोबारा/i.test(student)) || (!explicit && rich && !!item.picture))) ||
+    (explicit && format === "gif" && item.picture?.sheet === "places");
+  item.take = n;
+  item.subject = (item.link ? item.example : line || item.meaning || reply).slice(0, 220);
+  if (generate) item.cartoon = true;
+  if (explicit) item.format = format;
+  return item;
+}
+
+export function createPlan(lesson: Illustrated, line: string, variation = 0): CartoonPlan {
+  const focus = generic.test(lesson.title) ? "" : lesson.title;
+  const phrase = (lesson.subject || line || lesson.example || lesson.meaning || lesson.title).trim().slice(0, 225);
+  const text = [phrase, focus].filter(Boolean).join(" ");
+  const seed = hashLine([text, lesson.take ?? 0, variation].join("|"));
+  const animal = matches(species, phrase),
+    feelings = matches(moodWords, text),
+    verbsIn = matches(verbs, phrase),
+    things = matches(objectWords, phrase);
+  const place = matches(placeWords, text)[0]?.id;
+  const rain = /\b(?:rain(?:ed|y|ing)?|downpour|pouring)\b|बारिश/i.test(text);
+  const night = /\b(?:night|midnight|evening|dark|moon)\b/i.test(text);
+  const urgent = verbsIn.find((x) =>
+    [
+      "juggle",
+      "spill",
+      "fall",
+      "drop",
+      "catch",
+      "jump",
+      "give",
+      "chase",
+      "balance",
+      "dance",
+      "play",
+      "climb",
+      "swim",
+      "fly",
+      "sneeze",
+    ].includes(x.id),
+  );
+  const actionWord = urgent ?? verbsIn[0];
+  const abstract =
+    !!focus &&
+    !lesson.picture &&
+    !lesson.link &&
+    !matches(moodWords, focus).length &&
+    !matches(objectWords, focus).length;
+  const bad = /\b(?:not|never|without|didn.t|isn.t|wasn.t|can.t|couldn.t|don.t|won.t|no longer)\b/i.test(phrase);
+  let action: Action =
+    actionWord?.id ?? (feelings.length ? "react" : rain ? "carry" : things.length ? "lift" : "think");
+  if (/(?:missed|miss) (?:a |the |my )?(?:bus|train|flight)/i.test(text)) action = "leave";
+  if (/(?:looking for|can.t find|couldn.t find|lost|misplaced|forgot) (?:my |a |the )?/i.test(phrase))
+    action = "find";
+  if (/(?:raining|rainy|rain|pouring)/i.test(phrase) && /stayed (?:at )?home/i.test(phrase)) action = "react";
+  if (/\b(?:procrastinat\w*|postpon\w*)\b/i.test(focus)) action = "wait";
+  if (!actionWord && /proud|win|joy|delighted|ecstatic|excited|thrill/i.test(text)) action = "celebrate";
+  if (!actionWord && /sadness|heartbroken|wept|cried/i.test(text)) action = "cry";
+  if (feelings.length && !urgent && feelings[0]!.index < (actionWord?.index ?? 1e4)) action = "react";
+  const actor = animal[0]?.id ?? actors[seed % actors.length]!;
+  const isNamed = !!animal.length,
+    other = animal[1]?.id;
+  const propWord = things.find((o) => o.index >= (actionWord?.index ?? 0)) ?? things[0];
+  let prop: Prop = propWord?.id ?? (rain && action !== "react" ? "umbrella" : (defaults[action] ?? "none"));
+  if (action === "spill" && prop !== "cup") prop = "cup";
+  if (action === "wait" && !things.length) prop = "clock";
+  const second = things.find((o) => o.id !== prop)?.id;
+  const start: Mood =
+    feelings[0]?.id ??
+    (action === "cry"
+      ? "sad"
+      : action === "sleep"
+        ? "tired"
+        : action === "argue"
+          ? "angry"
+          : action === "wait"
+            ? "bored"
+            : action === "leave"
+              ? "surprised"
+              : ["find", "chase", "climb", "run", "lift", "balance", "catch"].includes(action)
+                ? "determined"
+                : "curious");
+  const end: Mood =
+    feelings[1]?.id ??
+    (feelings[0]
+      ? start
+      : adverse.has(action)
+        ? "surprised"
+        : action === "wait"
+          ? "bored"
+          : action === "leave"
+            ? "sad"
+            : action === "sleep"
+              ? "calm"
+              : action === "celebrate"
+                ? "proud"
+                : action === "find" && !/found/i.test(phrase)
+                  ? "confused"
+                  : "delighted");
+  let stage =
+    place ??
+    places[action] ??
+    (rain
+      ? "rain"
+      : night
+        ? "night"
+        : (["park", "home", "city", "forest", "mountains"] as const)[(seed >>> 9) % 5]!);
+  if (!place && /\b(?:exam|homework|classmates?|test)\b/i.test(text)) stage = "school";
+  if (!place && /\b(?:speech|colleague|presentation|laptop|report|office)\b/i.test(text)) stage = "office";
+  if (!place && /\b(?:keys?|sofa|bed|after work)\b/i.test(text)) stage = "home";
+  if (/on the moon|outer space/i.test(text)) stage = "space";
+  if (/stayed (?:at )?home/i.test(text)) stage = "home";
+  const exact =
+    !bad &&
+    !abstract &&
+    (!!actionWord || !!feelings.length || !!rain || !!propWord || isNamed) &&
+    !(
+      !propWord &&
+      /^(?:drop|juggle|balance|give|throw|catch|lift|carry|find|hide|eat|play|open|meet|chase|travel|react)$/.test(
+        action,
+      ) &&
+      !feelings.length
+    );
+  const pivot = lesson.link?.reason || "";
+  const cue = pivot ? lesson.link!.result : "";
+  const payoff = pivot ? "because " + pivot : "";
+  return {
+    seed,
+    actor,
+    other,
+    prop,
+    second,
+    place: stage,
+    action,
+    mood: start,
+    end,
+    phrase,
+    focus,
+    cue,
+    payoff,
+    exact,
+    night,
+    rain,
+  };
+}
+const plain = (v: unknown) => typeof v === "string" && v.length <= 74 && !/[<>\\{}]|https?:|www\.|@/i.test(v);
+export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const v = raw as Record<string, unknown>;
+  if (
+    !actors.includes(v.actor as Actor) ||
+    !moods.includes(v.mood as Mood) ||
+    !moods.includes(v.end as Mood) ||
+    !objects.includes(v.prop as Prop) ||
+    !stages.includes(v.place as Stage) ||
+    !actions.includes(v.action as Action) ||
+    !plain(v.cue) ||
+    !plain(v.payoff) ||
+    !plain(v.anchor) ||
+    !(v.anchor as string).trim() ||
+    !(local.focus + " " + local.phrase).toLowerCase().includes((v.anchor as string).trim().toLowerCase())
+  )
+    return;
+  let stamp: Stamp | undefined;
+  if (v.prop === "custom") {
+    const art = v.stamp;
+    if (
+      !Array.isArray(art) ||
+      art.length < 2 ||
+      art.length > 15 ||
+      !art.every(
+        (piece) =>
+          Array.isArray(piece) &&
+          piece.length % 2 === 0 &&
+          piece.length >= 6 &&
+          piece.length <= 18 &&
+          piece.every((n) => Number.isInteger(n) && n >= 0 && n <= 100) &&
+          piece[1] < 12 &&
+          (piece[0] === 2 ? piece.length >= 8 : piece[0] < 2 && piece.length === 6),
+      )
+    )
+      return;
+    stamp = art;
+  }
+  const main = matches(species, local.phrase)[0]?.id;
+  const specific = matches(objectWords, local.phrase)[0];
+  const keep = local.exact && local.action !== "think";
+  const action = keep ? local.action : (v.action as Action);
+  const sameAction = action === v.action;
+  return {
+    ...local,
+    ai: true,
+    actor: main ?? (v.actor as Actor),
+    action,
+    place: matches(placeWords, local.phrase)[0]?.id ?? (v.place as Stage),
+    mood: matches(moodWords, local.phrase)[0]?.id ?? (v.mood as Mood),
+    end: keep ? local.end : (v.end as Mood),
+    prop: specific && keep ? local.prop : (v.prop as Prop),
+    stamp,
+    cue: local.cue || (sameAction ? (v.cue as string) : ""),
+    payoff: local.payoff || (sameAction ? (v.payoff as string) : ""),
+  };
+}
+
+export function recallCard(plan: CartoonPlan) {
+  const line = plan.phrase.trim();
+  const literal = plan.focus && line.toLowerCase().indexOf(plan.focus.toLowerCase());
+  const hits = [...matches(moodWords, line), ...matches(verbs, line), ...matches(objectWords, line)];
+  const causal = /\bbecause\b/i.exec(line);
+  const word = hits.find((h) => h.word.length >= 3);
+  const first = Array.from(line.matchAll(/[a-zA-Z]{5,}/g)).find(
+    (m) =>
+      !/^(?:could|should|would|those|these|there|where|their|please|example|about|while|which|something|someone)$/i.test(
+        m[0],
+      ),
+  );
+  const found = causal
+    ? { word: causal[0], index: causal.index }
+    : typeof literal === "number" && literal >= 0 && plan.focus.length < 40
+      ? { word: line.slice(literal, literal + plan.focus.length), index: literal }
+      : (word ?? (first ? { word: first[0], index: first.index } : undefined));
+  if (!found || line.length <= found.word.length + 3) return;
+  const blank = line.slice(0, found.index) + "____" + line.slice(found.index + found.word.length);
+  return { question: blank, answer: found.word };
+}
+
+// Direct picture requests with an explicit subject and action require no model
+// round trip. Vocabulary questions still use the teacher's definition.
+export function requestedCartoon(student: string, history: ConversationTurn[]): ConversationTurn | undefined {
+  const clean = student.trim().replace(/[?.!।]+$/, "");
+  if (
+    /^(?:show |give |make |play |draw )?(?:me )?(?:another |a new |a different |one more |a funny |a )?(?:cartoon|comic|animation|gif|picture)(?: of (?:that|it|this)| again| please)?$/i.test(
+      clean,
+    ) &&
+    /another|new|more|different|funny|cartoon|comic/i.test(clean)
+  ) {
+    const previous = history.at(-1);
+    if (previous?.role === "ai" && previous.visual) {
+      const visual = {
+        ...previous.visual,
+        cartoon: true,
+        subject: previous.visual.subject || previous.visual.example || previous.visual.meaning,
+      };
+      return { role: "ai", text: visual.example || previous.text, visual };
+    }
+  }
+  const match =
+    clean.match(
+      /^(?:(?:can you |could you |please )*(?:draw|show|give|make|play|generate|create|send)(?: me)? )?(?:an? |the )?(?:funny |animated )?(?:cartoon|comic|gif|animation|picture|image) (?:of|about|for|showing) (.+)$/iu,
+    ) ?? clean.match(/^(?:please )?(?:animate|illustrate) (.+)$/iu);
+  if (!match) return;
+  const phrase = match[1]!.replace(/^["“]|[”"]$/g, "").trim();
+  if (
+    phrase.length > 170 ||
+    phrase.length < 6 ||
+    /^(?:a |the )?(?:small |red |little )?ball .*(?:under|on|over|onto|beside) (?:a|the) table$/i.test(phrase) ||
+    /\b(?:break the ice|oblivious|burn the midnight oil|the word|meaning of|because|instead of|rather than|[an] (?:nervous|angry|sad|happy|excited|confused) person|not |never )\b/i.test(
+      phrase,
+    )
+  )
+    return;
+  const explicitSubject = matches(species, phrase)[0];
+  const action = matches(verbs, phrase)[0];
+  if (
+    !action ||
+    !explicitSubject ||
+    explicitSubject.index > action.index ||
+    action.index > 45 ||
+    !/^((?:a|an|the|my|our|her|two|his) )?[a-z -]+$/i.test(phrase.slice(0, action.index))
+  )
+    return;
+  const many = /^(?:two|three|some)\b/i.test(phrase) || /s$/i.test(explicitSubject.word);
+  let line = phrase.slice(0, action.index);
+  if (/ing$/i.test(action.word) && !/\b(?:is|are|was|were|keeps?|been|started|while|after|before)\s*$/i.test(line))
+    line += many ? "are " : "is ";
+  line += phrase.slice(action.index);
+  line = line[0]!.toUpperCase() + line.slice(1) + ".";
+  return {
+    role: "ai",
+    text: line,
+    visual: {
+      title: "Your sentence",
+      meaning: "",
+      scene: "definition",
+      context: true,
+      cartoon: true,
+      subject: line,
+      example: line,
+    },
+  };
+}

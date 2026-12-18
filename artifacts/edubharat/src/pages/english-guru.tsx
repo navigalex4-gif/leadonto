@@ -52,6 +52,7 @@ import {
   shouldUseSlowerPace,
 } from "@/lib/live-coaching";
 import { quickLesson, visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
+import { illustrationFor } from "@/lib/cartoon-script";
 import { addReason } from "@/lib/conversation-focus";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
@@ -2204,8 +2205,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           if (practiceTurn && !preference && !requestedLesson && (!inputLooksUnclear || visualRequest)) {
             teacherReply.visual = coachingReason ?? teacherReply.visual;
           }
+          if (!isSilenceProbe && !isDirectLanguageRequest && !preference && levelCheckQuestionIdx === null && (!inputLooksUnclear || visualRequest)) {
+            teacherReply.visual = illustrationFor(teacherReply, userMsg, convHistoryRef.current);
+          }
           const scene = teacherReply.visual;
-          if (scene && !liveChatRef.current && !requestedLesson && !visualRequest && !translationRequested && !feedback
+          if (scene && !scene.cartoon && !liveChatRef.current && !requestedLesson && !visualRequest && !translationRequested && !feedback
             && convHistoryRef.current.slice(-3).some(t => sameVisual(t.visual, scene))) {
             delete teacherReply.visual;
           }
@@ -2863,7 +2867,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       {latestTeacher && !latestTeacher.visual && latestTeacher.text.trim().length >= 3 && (
         <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100"
           onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
-            ? { ...turn, visual: visualForConversation(turn.text, history.findLast(m => m.role === "user")?.text ?? "") ?? activityLesson("Your sentence", turn.text) }
+            ? { ...turn, visual: illustrationFor(turn, history.findLast(m => m.role === "user")?.text ?? "", history, true) ?? activityLesson("Your sentence", turn.text) }
             : turn))}>
           {uiLang === "Hindi" ? "उदाहरण देखें" : "See it"}
         </button>

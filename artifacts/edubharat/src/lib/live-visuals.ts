@@ -1,3 +1,4 @@
+import { requestedCartoon } from "./cartoon-script";
 import { addReason, clarification, findPicture, focusLesson, pictureRequest, reasonLesson, type LessonPicture, type ReasonLink } from "./conversation-focus";
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
@@ -9,6 +10,10 @@ export type VisualLesson = {
   scene: Scene;
   word?: WordPowerEntry;
   context?: boolean;
+  cartoon?: boolean;
+  format?: "gif" | "picture" | "motion";
+  take?: number;
+  subject?: string;
   picture?: LessonPicture;
   preferPhoto?: boolean;
   link?: ReasonLink;
@@ -277,7 +282,7 @@ export function spokenVisualRequest(text: string) {
 }
 
 export function requestedVisual(text: string): boolean {
-  return /\b(?:gifs?|animations?|(?:show|see|display|give|send|find|need|want|use|using|with) (?:me |us )?(?:an? |the |that |this )?(?:pictures?|photos?|pics?|images?)|(?:picture|photo|pic|image) (?:of|for)|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|फ़?ोटो|तस्वीर|इमेज|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल/i.test(text);
+  return /\b(?:cartoons?|comics?|illustrate|gifs?|animations?|(?:show|see|display|give|send|find|need|want|use|using|with) (?:me |us )?(?:an? |the |that |this )?(?:pictures?|photos?|pics?|images?)|(?:picture|photo|pic|image) (?:of|for)|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|फ़?ोटो|तस्वीर|इमेज|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल|कार्टून/i.test(text);
 }
 
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
@@ -444,6 +449,8 @@ function followExample(student:string,last?:ConversationTurn):ConversationTurn|u
 // Short requests to continue are valid turns. Keep the current lesson in focus.
 export function quickLesson(student: string, language: string, history: ConversationTurn[]): ConversationTurn | undefined {
   const last = history.findLast(turn => turn.role === "ai");
+  const direct=requestedCartoon(student,history);
+  if(direct)return direct;
   const followUp = followExample(student,last);
   if (followUp) return followUp;
   if (language !== "Hindi") return;

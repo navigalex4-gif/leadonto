@@ -12,6 +12,8 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
+import { cartoonPrompt, parseCartoon } from "../lib/cartoon-plan";
+
 const router: IRouter = Router();
 
 function parseAiRequest(req: Request, res: Response): {
@@ -1263,6 +1265,38 @@ router.post("/ai/english-tools", async (req, res) => {
     res.write(`data: ${JSON.stringify({ error: userFriendlyError(err) })}\n\n`);
   } finally {
     res.end();
+  }
+});
+
+// Lightweight, optional scene planning. No conversation history, external media,
+ // model-supplied drawing code or access to the voice queue.
+let activeCartoons=0;
+router.post("/ai/cartoon", async (req,res) => {
+  const input=cartoonPrompt(req.body ?? {});
+  res.setHeader("Cache-Control","no-store");
+  if (!input) { res.status(400).json({error:"A learning phrase is required"}); return; }
+  if (activeCartoons>=5) { res.sendStatus(204); return; }
+  const ctrl=new AbortController();
+  const cancel=()=>ctrl.abort();
+  const timer=setTimeout(cancel,6000);
+  res.once("close",cancel);
+  activeCartoons++;
+  try {
+    for(const get of [requestMistralStream,requestGroqStream]) {
+      if(ctrl.signal.aborted)break;
+      try {
+        const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(3600)]);
+        const raw=await get(input.prompt,input.system,480,()=>{},signal);
+        const plan=parseCartoon(raw,input);
+        if(plan&&!ctrl.signal.aborted) { res.json(plan);return; }
+      }catch { /* A fast local drawing is already visible. */ }
+    }
+    if(!res.destroyed)res.status(204).end();
+  }finally {
+    activeCartoons--;
+    clearTimeout(timer);
+    res.off("close",cancel);
+    ctrl.abort();
   }
 });
 
