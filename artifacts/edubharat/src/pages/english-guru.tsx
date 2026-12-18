@@ -52,6 +52,7 @@ import {
   shouldUseSlowerPace,
 } from "@/lib/live-coaching";
 import { quickLesson, visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
+import { addReason } from "@/lib/conversation-focus";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -1056,7 +1057,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
   const latestTeacher = convHistory.findLast(turn => turn.role === "ai");
-  const renderVisual = useLiveVisuals(latestTeacher, uiLang, {
+  const renderVisual = useLiveVisuals(convHistory.at(-1)?.role === "ai" ? latestTeacher : undefined, uiLang, {
     onSpeakSlow: (line) => {
       unlockAudio();
       void speakRef.current(line, "English", undefined, {
@@ -1861,7 +1862,8 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         let response = "";
         let structuredLanguageSucceeded = false;
         if (localLesson) {
-          response = quick?.text ?? explainLesson(localLesson);
+          response = quick?.text ?? (localLesson.picture || localLesson.link
+            ? localLesson.meaning + " " + localLesson.example : explainLesson(localLesson));
         } else if (isSilenceProbe) {
           response = practisingLine
             ? "Take your time. Try saying just the first part, then finish the line when you’re ready."
@@ -2109,6 +2111,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
         ) {
           response = variedFallback(userMsg, isSilenceProbe);
         }
+        // Give the learner a concrete model using the same line as the diagram.
+        const coachingReason = !spokenFirstText && !localLesson && /^Try adding a reason to your last line/i.test(response)
+          ? addReason(userMsg) : undefined;
+        if (coachingReason?.link) {
+          response = coachingReason.link.reason
+            ? "Use because to give a reason. For example, " + coachingReason.example
+            : "What’s your reason? Start with “" + coachingReason.example + "”";
+        }
         // A fallback reply is a successful recovery, not a failed live turn.
         // Clear the hook error so mobile users are not left staring at a stale
         // "AI request failed" banner while the mic has already reopened.
@@ -2192,7 +2202,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             teacherReply.visual ??= teacherTurn(translationSource, true, "show a visual").visual;
           }
           if (practiceTurn && !preference && !requestedLesson && (!inputLooksUnclear || visualRequest)) {
-            teacherReply.visual = visualForConversation(cleanResponse, userMsg) ?? teacherReply.visual;
+            teacherReply.visual = coachingReason ?? teacherReply.visual;
           }
           const scene = teacherReply.visual;
           if (scene && !liveChatRef.current && !requestedLesson && !visualRequest && !translationRequested && !feedback
@@ -2770,12 +2780,12 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     const localizedReplies = getScenarioRepliesForLanguage(scenario.id, scenario.replies, uiLang);
     const hasUserReplies = convHistoryRef.current.some(m => m.role === "user");
     if (!hasUserReplies) {
-      setConvHistory([{ ...teacherTurn(scenario.firstLine, true), visual: activityLesson(scenario.en, scenario.firstLine) }]);
+      setConvHistory([{ ...teacherTurn(scenario.firstLine, true), visual: visualForConversation(scenario.firstLine, scenario.en) ?? activityLesson(scenario.en, scenario.firstLine) }]);
       setShowNativeFor({});
       setMessageTranslations({});
       askedQuestionsRef.current = [scenario.firstLine];
     } else {
-      const opening = { ...teacherTurn(scenario.firstLine, true), visual: activityLesson(scenario.en, scenario.firstLine) };
+      const opening = { ...teacherTurn(scenario.firstLine, true), visual: visualForConversation(scenario.firstLine, scenario.en) ?? activityLesson(scenario.en, scenario.firstLine) };
       setConvHistory(h => [...h, opening]);
       askedQuestionsRef.current.push(scenario.firstLine);
     }
@@ -2853,7 +2863,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       {latestTeacher && !latestTeacher.visual && latestTeacher.text.trim().length >= 3 && (
         <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100"
           onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
-            ? { ...turn, visual: teacherTurn(turn.text, true, "show a visual").visual ?? activityLesson("Learning in context", turn.text) }
+            ? { ...turn, visual: visualForConversation(turn.text, history.findLast(m => m.role === "user")?.text ?? "") ?? activityLesson("Your sentence", turn.text) }
             : turn))}>
           {uiLang === "Hindi" ? "उदाहरण देखें" : "See it"}
         </button>

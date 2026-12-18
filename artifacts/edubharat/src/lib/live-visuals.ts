@@ -1,3 +1,4 @@
+import { addReason, clarification, findPicture, focusLesson, pictureRequest, reasonLesson, type LessonPicture, type ReasonLink } from "./conversation-focus";
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
 export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge" | "onto" | "emotion" | "oblivious" | "definition";
@@ -8,6 +9,9 @@ export type VisualLesson = {
   scene: Scene;
   word?: WordPowerEntry;
   context?: boolean;
+  picture?: LessonPicture;
+  preferPhoto?: boolean;
+  link?: ReasonLink;
   memoryTip?: string;
   contrast?: { avoid: string; say: string };
 };
@@ -272,7 +276,7 @@ export function spokenVisualRequest(text: string) {
 }
 
 export function requestedVisual(text: string): boolean {
-  return /\b(?:gifs?|animations?|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल/i.test(text);
+  return /\b(?:gifs?|animations?|(?:show|see|display|give|send|find|need|want|use|using|with) (?:me |us )?(?:an? |the |that |this )?(?:pictures?|photos?|pics?|images?)|(?:picture|photo|pic|image) (?:of|for)|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|फ़?ोटो|तस्वीर|इमेज|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल/i.test(text);
 }
 
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
@@ -294,6 +298,10 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
     .replace(/\s+in (?:hindi|english|bengali|tamil|telugu|kannada|malayalam|marathi|punjabi|gujarati|odia|assamese|urdu)(?: please)?[?.!]*$/i, "")
     .replace(/\s+(?:mean|please)[?.!]*$/i, "")
     .replace(/^["'“‘]+|["'”’?.!]+$/g, "").trim();
+  if (/^(?:because|the word because)$/i.test(subject) || /^(?:show me |a |an |please )*(?:gif|animation|picture|image) (?:of|for) because[?.!]*$/i.test(question)) {
+    const recent=history.slice(-3).findLast(t=>t.role==="user" && !requestedVisual(t.text));
+    return addReason(recent?.text ?? "");
+  }
   const match = lessons.find(([pattern]) => {
     const hit = pattern.exec(subject);
     return hit && (hit[0].length === subject.length || (explicit && !/\b(?:instead of|rather than|not)\b/i.test(subject)));
@@ -302,12 +310,14 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
     const [, scene, title, meaning, example] = match;
     return enrichLesson({ title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) }, question);
   }
+  const photo = pictureRequest(question);
+  if (photo) return photo;
   const entry = WORD_MAP.get(subject.toLowerCase());
   if (entry && !isBasicVisualTarget(subject)) return lessonForReply(entry.word + " means " + entry.meaning);
   if (!explicit) return;
 
   const remaining = question.toLowerCase()
-    .replace(/\b(?:can|could|would|you|please|i|me|my|a|an|the|and|or|with|using|in|as|of|for|to|want|like|see|have|give|use|that|it|this|one|last|previous|same|word|phrase|expression|sentence|example|again|explain|show|play|replay|send|gifs?|animations?|animated|animate|visuals?|visually|visuali[sz]e|picture|scene|illustration|explanation)\b/g, "")
+    .replace(/\b(?:can|could|would|you|please|i|me|my|a|an|the|and|or|with|using|in|as|of|for|to|want|like|see|have|give|use|that|it|this|one|last|previous|same|word|phrase|expression|sentence|example|again|explain|show|play|replay|send|gifs?|photos?|images?|pics?|pictures?|animations?|animated|animate|visuals?|visually|visuali[sz]e|picture|scene|illustration|explanation)\b/g, "")
     .replace(/(?:एनिमेशन|चित्र|जीआईएफ|दिखाओ|दिखाइए|इसका|इसे|मुझे|फिर से)/gu, "");
   if (/[\p{L}\p{N}]/u.test(remaining)) return;
   const last = [...history].reverse().find(turn => turn.role === "ai");
@@ -331,11 +341,27 @@ export function recallExample(lesson: VisualLesson) {
 }
 
 export function teacherTurn(text: string, live: boolean, student = ""): ConversationTurn {
-  return { role: "ai", text, visual: live ? lessonForReply(text, student) : undefined };
+  return { role: "ai", text, visual: live ? visualForConversation(text, student) : undefined };
 }
 
 // Use the line the teacher actually spoke, even when it follows a Hindi explanation.
 export function visualForConversation(reply: string, student: string): VisualLesson | undefined {
+  const text = reply.trim();
+  if (!text || clarification(text)) return;
+  const lesson = teacherExample(text, student);
+  if (lesson?.contrast && /\binstead of\b/i.test(text)) return lesson;
+  if (tableMotion(text) || (lesson && lesson.scene !== "definition" && lesson.scene !== "emotion" &&
+      /\b(?:means|refers to|idiom|phrase|break the ice)\b/i.test(text))) return lesson;
+  const focus = focusLesson(text, student);
+  if (focus) return focus;
+  if (lesson && !lesson.context) {
+    const pic = findPicture(lesson.title);
+    if (pic) return { ...lesson, picture:pic.picture };
+  }
+  return lesson;
+}
+
+function teacherExample(reply: string, student: string): VisualLesson | undefined {
   const text = reply.trim();
   if (!text || /(?:could you (?:say|repeat)|didn't catch|couldn't hear|आवाज़ साफ़ नहीं|कौन सा शब्द|एक बार फिर कहें)/iu.test(text)) return;
   const example = text.match(/(?:^|[।!?]\s*|[,:]\s*|(?:बोलिए|कहें|बोलें|उदाहरण|जैसे|ऐसे|कहिए)\s*)["“]?([A-Za-z][A-Za-z ’'’,\-]{5,}[.!?])/u)?.[1]?.trim();
@@ -378,6 +404,11 @@ export function quickLesson(student: string, language: string, history: Conversa
   if (language !== "Hindi") return;
   const line = student.trim().replace(/[.,?!।॥…]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
   const last = history.findLast(turn => turn.role === "ai");
+  if ((requestedVisual(student) || /^(?:what does .+ mean|meaning of|define )|का मतलब/i.test(line)) && !/ (?:in|into) (?!hindi$)[a-z]+$/i.test(line)) {
+    const visual = pictureRequest(student);
+    if (visual && !/\b(?:break the ice|oblivious|miss the bus|downpour|instead of .+ say)\b/i.test(line))
+      return {role:"ai", text:visual.title + "। " + visual.picture!.hindi + "। " + visual.example, visual};
+  }
   const prompt = /^(?:(?:अरे|अरे यार|अब|तो|हाँ|हां|जी|आप|please|arey|arre|are|aray|arrey|haan|han|ji) )*(?:बोल|बोलो|बोलिए|बोलिये|बताओ|बताइए|सुनाओ|आगे बोलो|आगे बताओ|बोल ना|bolo|bol|bollo|batao|boliye|go ahead|continue)(?: (?:सर|मैम|मैडम|न|ना|भी|जी|sir|maam|madam|please))*$/iu.test(line);
   const yes = /^(?:जी|जी हाँ|जी हां|जी जी|हाँ जी|हां जी|हाँ|हां|हां हां|जी सर|जी मैम|ठीक है|ji|ji haan|jee|jee haan|haan ji|haan|han ji|हां सर)$/iu.test(line)
     || (!!last?.visual && /^(?:yeah|yes|yes please|sure|go on|okay|ok)$/iu.test(line));
@@ -385,7 +416,16 @@ export function quickLesson(student: string, language: string, history: Conversa
   if (replay && last?.visual) return { ...last, visual: { ...last.visual } };
   if (prompt || yes || replay) {
     const previous = last?.visual;
-    const context = history.filter(t => t.role === "ai").slice(-3).map(t => t.text).join(" ");
+    const context = last?.text ?? "";
+    if (previous?.link) {
+      const { result, reason } = previous.link;
+      if (!reason) return {role:"ai",text:"इस वाक्य में अपनी वजह जोड़िए। " + result + " because…", visual:previous};
+      const cause = reason[0]!.toUpperCase()+reason.slice(1);
+      const sentence = previous.link.initial
+        ? result + " because " + reason + "."
+        : "Because " + (cause.startsWith("I ") ? cause : cause[0]!.toLowerCase()+cause.slice(1)) + ", " + (/^I\\b/.test(result) ? result : result[0]!.toLowerCase()+result.slice(1)) + ".";
+      return { role:"ai", text:"इसी बात को इस तरह भी कह सकते हैं। " + sentence, visual:reasonLesson(sentence) ?? previous };
+    }
     if (/\b(?:because|add(?:ing)? a reason|give a reason)\b|कारण बताइए/iu.test(context)) {
       if (previous?.scene === "bus") return shortLesson("A downpour", "अब बारिश को वजह बनाइए।", "I stayed home because it was pouring down.", "rain");
       if (previous?.scene === "rain") return shortLesson("Postpone", "वजह को पहले भी रख सकते हैं।", "Because it was raining, we postponed the match.", "calendar");
@@ -399,8 +439,13 @@ export function quickLesson(student: string, language: string, history: Conversa
       return shortLesson("Please go ahead", "किसी से विनम्रता से बोलने को कहें।", "Please go ahead. I’m listening.", "talk");
     }
     if (yes && previous?.title === "Yes, please") return shortLesson("No, thank you", "मना करना हो तो कहिए।", "No, thank you.", "talk");
+    if (yes && last && !/tea|coffee|चाय|would you like/i.test(last.text)) return;
     if (yes) return shortLesson("Yes, please", "कोई चाय के लिए पूछे तो हाँ ऐसे कहें।", "Yes, please. I’d love some tea.", "talk");
-    return shortLesson("Break the ice", "झिझक दूर करके बातचीत शुरू करना।", "I told a joke to break the ice.", "talk");
+    if (replay) {
+      const visual = last && visualForConversation(last.text, "show a visual");
+      if (last && visual) return { ...last, visual };
+    }
+    return;
   }
   // A vocabulary question has its own named subject. Never translate the
   // previous chat line or prompt for a sentence when we know this word.
