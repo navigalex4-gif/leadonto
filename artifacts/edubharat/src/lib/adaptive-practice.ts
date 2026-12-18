@@ -35,7 +35,7 @@ export function turnTiming(beginner: boolean, task: string, p: Practice) {
   const exercise = rehearsal(task);
   const learning = exercise || beginner || p.fluency <= -2;
   const longTask = task.trim().split(/\s+/).length >= 24;
-  return { pauseMs: p.extraTime || longTask ? 1800 : exercise ? 1400 : learning ? 1000 : 800,
+  return { pauseMs: p.extraTime ? 1800 : exercise ? 1000 : longTask ? 900 : learning ? 750 : 650,
     hintMs: p.extraTime || longTask ? 90000 : exercise ? 75000 : learning ? 65000 : 45000 };
 }
 
@@ -89,7 +89,7 @@ export function pickMove(p: Practice, index: number, previous?: number) {
 export function rateMove(id: Account, move: number | undefined, answer: string, task: string) {
   const p = readPractice(id);
   if (!p.learn || move === undefined || move < 0 || move > 3) return p;
-  const negative = /\b(?:boring|too (?:hard|easy|difficult)|not helpful|change (?:the )?topic|something else|i (?:do not|don['’]?t) (?:get|understand)|skip)\b/i.test(answer);
+  const negative = /\b(?:boring|more simply|simpler|too (?:hard|easy|difficult)|not helpful|change (?:the )?topic|something else|i (?:do not|don['’]?t) (?:get|understand)|skip)\b/i.test(answer);
   const positive = /\b(?:that helped|that helps|much clearer|more like this|i get it now|let['’]?s try another)\b/i.test(answer);
   const exercise = task.match(/(?:say|repeat|try saying|repeat after me)[ ,:.]*["“]([^"”]+)["”]/i)?.[1];
   const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();

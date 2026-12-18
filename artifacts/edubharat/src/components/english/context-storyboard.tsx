@@ -10,6 +10,18 @@ type Plan = { setting: Setting; frames: Frame[] };
 const cache = new Map<string, Plan>();
 const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 
+// Direction matters for language contrasts. Keep these demonstrations deterministic.
+const comparisons: Record<string, Plan> = {
+  "Borrow or lend": { setting: "classroom", frames: [
+    { action: "offer", prop: "book", caption: "Asha lends her book to Ravi. It goes from Asha to Ravi." },
+    { action: "receive", prop: "book", caption: "Ravi borrows the book from Asha. He’ll return it tomorrow." },
+  ] },
+  "On time or in time": { setting: "station", frames: [
+    { action: "walk", prop: "bag", caption: "It’s 8:58. You reach the platform in time to board." },
+    { action: "notice", prop: "clock", caption: "It’s 9:00. The train leaves on time, exactly as scheduled." },
+  ] },
+};
+
 function fallback(lesson: VisualLesson): Plan {
   const text = [lesson.title, lesson.meaning, lesson.example].join(" ").toLowerCase();
   const setting: Setting = /\b(caste|discriminat\w*|community|social group|equal access)\b/.test(text) ? "community"
@@ -22,8 +34,12 @@ function fallback(lesson: VisualLesson): Plan {
     : /\b(road|street|walk|traffic)\b/.test(text) ? "street" : "home";
   const prop: Prop = /\b(caste|discriminat\w*|exclu\w*|barrier)\b/.test(text) ? "barrier" : /\b(phone|call|ringing|message)\b/.test(text) ? "phone" : /\b(book|read|study)\b/.test(text) ? "book" : /\b(coffee|tea|drink)\b/.test(text) ? "cup" : /\b(report|document|letter|email|resume|interview)\b/.test(text) ? "document" : /\b(time|late|wait|deadline)\b/.test(text) ? "clock" : /\b(pay|money|price|cost)\b/.test(text) ? "money" : /\b(laptop|computer|online)\b/.test(text) ? "laptop" : /\b(parcel|deliver|package)\b/.test(text) ? "parcel" : /\b(rain|umbrella)\b/.test(text) ? "umbrella" : /\b(bag|travel|journey)\b/.test(text) ? "bag" : "none";
   const actions: Action[] = prop === "barrier" ? ["walk","separate"] : /\b(oblivious|unaware|ignore|distract)\b/.test(text) ? ["ignore","notice"] : /\b(compare|choice|rather|option|difference)\b/.test(text) ? ["think","compare"] : /\b(give|offer|request|deliver|borrow|lend|buy|sell)\b/.test(text) ? ["offer","receive"] : /\b(wait|delay|late|deadline)\b/.test(text) ? ["wait","notice"] : /\b(write|grammar|correct|edit|spell)\b/.test(text) ? ["write","practice"] : /\b(success|achieve|celebrate|congratulat\w*)\b/.test(text) ? ["practice","celebrate"] : /\b(travel|walk|arrive|leave|commute)\b/.test(text) ? ["walk","notice"] : ["think","talk"];
-  // The local picture is a generic conceptual illustration, not an invented literal example.
-  return {setting,frames:actions.map((action,i)=>({action,prop,caption:i===0?"Illustration":lesson.example || lesson.meaning}))};
+  const lines = lesson.meaning.replace(/^(?:picture this|imagine this)[.!:]\s+/i, "").split(/(?<=[.!?।])\s+/);
+  const captions = [lines[0] || lesson.title, lesson.example || lines[1] || lesson.meaning];
+  return { setting, frames: actions.map((action, i) => {
+    const line = captions[i]!;
+    return { action, prop, caption: line.length > 130 ? line.slice(0, 127).replace(/\s+\S*$/, "") + "…" : line };
+  }) };
 }
 
 function parsePlan(value: unknown): Plan | null {
@@ -42,11 +58,13 @@ function Actor({x,y,coat,flip=false,action}:{x:number;y:number;coat:string;flip?
       <path d="M-7-23L-10 0h7m9-23L10 0h7" fill="none" stroke="#29354a" strokeWidth="6" strokeLinecap="round"/>
       <path d="M-12-22L-11-39q11-10 22 0l2 17Z" fill={coat}/>
       <path d="M-9-37l-10 13" stroke={coat} strokeWidth="6" strokeLinecap="round"/>
-      <path d={hand} stroke={coat} strokeWidth="6" fill="none" strokeLinecap="round"/>
+      <path className={["talk", "offer", "practice", "write", "celebrate"].includes(action) ? "lv-actor-arm" : undefined} d={hand} stroke={coat} strokeWidth="6" fill="none" strokeLinecap="round"/>
+      <g className="lv-actor-head">
       <circle cy="-54" r="12" fill="#b97550"/>
       <path d="M-12-53q-5-20 16-15 11 1 11 13L3-60-3-54Z" fill="#262d3b"/>
       <circle cx="5" cy="-54" r="1.5" fill="#252c3a"/>
       <path d={action==="think"?"M2-48h6":"M2-49q3 3 6 0"} stroke="#5d3028" strokeWidth="1.5" fill="none"/>
+      </g>
     </g>
   </g>;
 }
@@ -58,7 +76,7 @@ function ObjectArt({kind,x,y}:{kind:Prop;x:number;y:number}) {
     {kind==="document"&&<><rect x="-13" y="-17" width="26" height="34" rx="3" fill="#fff" stroke="#a5bacb"/><path d="M-8-9H8M-8-3H8M-8 3H4M-8 9H6" stroke="#6889a5" strokeWidth="2"/></>}
     {kind==="cup"&&<><rect x="-12" y="-7" width="22" height="20" rx="5" fill="#e8a33f"/><path d="M10-4q17-2 7 10h-7" fill="none" stroke="#e8a33f" strokeWidth="4"/><path d="M-5-11q-5-6 0-11m8 11q-5-6 0-11" stroke="#fff" fill="none" strokeWidth="2"/></>}
     {kind==="money"&&<><rect x="-20" y="-11" width="40" height="22" rx="4" fill="#a8dca8" stroke="#4f9569" strokeWidth="2"/><circle r="7" fill="#edf9dd"/><path d="M-4-5h9m-9 4h9m-7-4q6 0 2 6l5 5" stroke="#407c54" fill="none" strokeWidth="1.6"/></>}
-    {kind==="clock"&&<><circle r="18" fill="#fff7df" stroke="#d09b50" strokeWidth="3"/><path d="M0-12V0l10 5" fill="none" stroke="#37485a" strokeWidth="3"/><circle r="2" fill="#37485a"/></>}
+    {kind==="clock"&&<><circle r="18" fill="#fff7df" stroke="#d09b50" strokeWidth="3"/><path d="M0-12V0h-10" fill="none" stroke="#37485a" strokeWidth="3"/><circle r="2" fill="#37485a"/></>}
     {kind==="laptop"&&<><rect x="-19" y="-14" width="38" height="25" rx="3" fill="#344968"/><rect x="-15" y="-10" width="30" height="17" fill="#9bd4d5"/><path d="M-24 14h48l-5 5h-38Z" fill="#8197b0"/></>}
     {kind==="bag"&&<><rect x="-14" y="-10" width="28" height="30" rx="6" fill="#d88b52"/><path d="M-6-10q0-12 12 0" stroke="#995d45" strokeWidth="4" fill="none"/><rect x="-9" y="3" width="18" height="12" rx="3" fill="#f4bf76"/></>}
     {kind==="parcel"&&<><rect x="-17" y="-14" width="34" height="29" rx="3" fill="#dca86f"/><path d="M0-14V15" stroke="#fff0bf" strokeWidth="7"/><path d="M-17-3H17" stroke="#b98557"/></>}
@@ -93,10 +111,10 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
   const [resolved,setResolved]=useState<{source:string;plan:Plan}|null>(null);
   const [step,setStep]=useState(0);
   const planned=resolved?.source===source?resolved.plan:cache.get(source);
-  const plan=planned??fallback(lesson);
+  const comparison = Object.hasOwn(comparisons, lesson.title) ? comparisons[lesson.title] : undefined;
+  const plan=comparison??planned??fallback(lesson);
   useEffect(()=>{
-    setStep(0);
-    if(cache.has(source))return;
+    if (!playing || comparison || cache.has(source)) return;
     const ctrl=new AbortController();
     const timer=window.setTimeout(()=>ctrl.abort(),9500);
     const debounce=window.setTimeout(()=>{ void fetch(BASE+"/api/ai/visual-plan",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:source}),signal:ctrl.signal})
@@ -104,7 +122,7 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
       .then(result=>{if(!result||ctrl.signal.aborted)return; if(cache.size>=40){const first=cache.keys().next().value;if(first)cache.delete(first);}cache.set(source,result);setResolved({source,plan:result});setStep(0);})
       .catch(()=>{}).finally(()=>clearTimeout(timer)); },350);
     return ()=>{clearTimeout(debounce);clearTimeout(timer);ctrl.abort();};
-  },[source]);
+  },[source,playing,comparison]);
   useEffect(()=>{if(!playing)return;const t=window.setInterval(()=>setStep(n=>(n+1)%plan.frames.length),2400);return ()=>clearInterval(t);},[playing,plan.frames.length,source]);
   const frame=plan.frames[step%plan.frames.length]!;
   const action=frame.action;
@@ -112,23 +130,27 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
   const right=action==="separate"?252:action==="connect"?192:232;
   const showBubble=["talk","listen","practice","offer","receive"].includes(action);
   const ox=frame.prop==="barrier"?160:action==="offer"?124:action==="receive"?198:action==="ignore"?251:160;
-  return <div className="bg-[#f5f8f4]">
+  return <div className="lv-story bg-[#f5f8f4]" data-playing={playing}>
     <svg viewBox="0 0 320 180" role="img" aria-label={"Illustrated example: "+lesson.title} className="block aspect-video w-full" xmlns="http://www.w3.org/2000/svg">
       <Backdrop setting={plan.setting} id={id}/>
       <g style={{transform:"translateX("+left+"px)",transition:playing?"transform 700ms ease":"none"}}><Actor x={0} y={148} coat="#df775a" action={action}/></g>
-      <g style={{transform:"translateX("+right+"px)",transition:playing?"transform 700ms ease":"none"}}><Actor x={0} y={148} coat="#277e82" action={action==="ignore"?"notice":action} flip/></g>
-      {showBubble&&<g><rect x="57" y="34" width="77" height="31" rx="15" fill="#fff"/><path d="M90 64l7 10 6-10" fill="#fff"/>{[76,94,112].map((x,i)=><circle key={x} cx={x} cy="49" r="4" fill={i===step?"#e17a59":"#87b5b3"}/>)}</g>}
-      {action==="think"&&<g fill="#fff"><circle cx="112" cy="73" r="4"/><circle cx="119" cy="63" r="7"/><ellipse cx="143" cy="42" rx="28" ry="19"/><text x="143" y="50" textAnchor="middle" fontSize="23" fontWeight="bold" fill="#64849a">?</text></g>}
+      <g style={{transform:"translateX("+right+"px)",transition:playing?"transform 700ms ease":"none"}}><Actor x={0} y={148} coat="#277e82" action={action==="ignore"?"notice":action==="talk"?"listen":action==="offer"?"receive":action==="receive"?"offer":action} flip/></g>
+      {showBubble&&<g transform={action==="receive"?"translate(140 0)":undefined}><g className="lv-speaking"><rect x="57" y="34" width="77" height="31" rx="15" fill="#fff"/><path d="M90 64l7 10 6-10" fill="#fff"/>{[76,94,112].map((x,i)=><circle key={x} cx={x} cy="49" r="4" fill={i===step?"#e17a59":"#87b5b3"}/>)}</g></g>}
+      {action==="think"&&<g className="lv-thought" fill="#fff"><circle cx="112" cy="73" r="4"/><circle cx="119" cy="63" r="7"/><ellipse cx="143" cy="42" rx="28" ry="19"/><text x="143" y="50" textAnchor="middle" fontSize="23" fontWeight="bold" fill="#64849a">?</text></g>}
       {action==="compare"&&<><rect x="130" y="47" width="22" height="22" rx="4" fill="#e7a369"/><rect x="171" y="47" width="22" height="22" rx="4" fill="#7bb7a9"/><path d="M158 40v39" stroke="#506d83" strokeWidth="2" strokeDasharray="4 3"/></>}
       {action==="celebrate"&&Array.from({length:14},(_,i)=><circle key={i} cx={45+(i*37+step*12)%225} cy={14+(i*19)%64} r={2+i%3} fill={["#f3b953","#e97b66","#61ada4"][i%3]}/>)}
       {action==="notice"&&<path d="M162 51v13m-14-9 6 10m22-10-6 10" stroke="#ef9b3f" strokeWidth="3" strokeLinecap="round"/>}
       {frame.prop!=="none"&&<g style={{transform:"translate("+ox+"px,"+(frame.prop==="barrier"?117:114)+"px)",transition:playing?"transform 700ms ease":"none"}}><ObjectArt kind={frame.prop} x={0} y={0}/></g>}
+      {lesson.title === "Borrow or lend" && <g textAnchor="middle" fill="#29354a" fontSize="13" fontWeight="bold">
+        <text x="89" y="170">Asha</text><text x="232" y="170">Ravi</text>
+        <path d="M135 83h48l-7-6m7 6-7 6" fill="none" stroke="#216264" strokeWidth="3" strokeLinecap="round"/>
+      </g>}
       {action==="connect"&&<path d="M110 118h100" stroke="#79b9ad" strokeWidth="5" strokeDasharray="7 5"/>}
       {action==="write"&&<path d="M119 118l24-18" stroke="#e4a552" strokeWidth="4" strokeLinecap="round"/>}
     </svg>
-    <div className="px-3 pb-3 pt-1 text-xs font-medium text-slate-700">
-      <div className="flex items-center justify-between gap-2"><span className="font-bold text-teal-900">{planned?"Contextual storyboard":"Concept illustration"}</span><span>{step%plan.frames.length+1}/{plan.frames.length}</span></div>
-      <p className="mt-1 leading-snug">{frame.caption}</p>
+    <div className="px-2.5 pb-2 pt-1 text-xs font-medium text-slate-700">
+      <div className="flex items-center justify-between gap-2"><span className="font-bold text-teal-900">{comparison ? (step === 0 ? "First" : "Then") : step===0?"Picture this":step===plan.frames.length-1?"Try it":"What happens next"}</span><span>{step%plan.frames.length+1}/{plan.frames.length}</span></div>
+      <p className="mt-1 min-h-10 leading-snug">{frame.caption}</p>
       <div aria-hidden="true" className="mt-2 flex gap-1">{plan.frames.map((_,i)=><span key={i} className={"h-1 flex-1 rounded-full "+(i===step%plan.frames.length?"bg-teal-600":"bg-teal-100")}/>)}</div>
     </div>
   </div>;

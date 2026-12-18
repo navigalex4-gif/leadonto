@@ -21,7 +21,7 @@ import { useProgress } from "@/lib/use-progress";
 import { useGeminiStream } from "@/lib/use-gemini-stream";
 import { requestTranslation, type TranslationLanguage } from "@/lib/use-translation";
 import { useSpeechRecognition } from "@/lib/use-speech-recognition";
-import { useGoogleTTS, unlockAudio } from "@/lib/use-edge-tts";
+import { useGoogleTTS, unlockAudio, type GoogleSpeakOptions } from "@/lib/use-edge-tts";
 import { useStudentProfile } from "@/lib/use-student-profile";
 import { AnimatedAvatar } from "@/components/avatar";
 import { TUTORS, getTutorById } from "@/lib/tutors";
@@ -38,7 +38,8 @@ import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
-import { teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, type ConversationTurn } from "@/lib/live-visuals";
+import { conversationOpening, explainLesson, feedbackInstruction, feedbackOptions, openingHints, recallInstruction } from "@/lib/live-coaching";
+import { teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -979,6 +980,9 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       ?? SCENARIOS[0]!.id
     );
   });
+  const [sessionSeed, setSessionSeed] = useState(() => Math.floor(Math.random() * 3));
+  const intro = conversationOpening(tutor.name, profile.name || user?.name || "", sessionSeed,
+    activeScenarioId === "intro" ? undefined : SCENARIOS.find(s => s.id === activeScenarioId)?.firstLine);
   const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(() => {
     try {
       return localStorage.getItem("edubharat_hide_intro_guide") !== "1";
@@ -999,9 +1003,10 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       const match = SCENARIOS.find(s => s.id === goalParam || goalParam.includes(s.id) || s.en.toLowerCase().includes(goalParam)) ?? SCENARIOS[0]!;
       scenarioRef.current = match;
       setActiveScenarioId(match.id);
-      setConvHistory([{ role: "ai", text: match.firstLine }]);
+      const opening = match.id === "intro" ? intro : match.firstLine;
+      setConvHistory([teacherTurn(opening, true)]);
       setSuggestions(getScenarioRepliesForLanguage(match.id, match.replies, uiLang));
-      askedQuestionsRef.current = [match.firstLine];
+      askedQuestionsRef.current = [opening];
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1029,9 +1034,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
    */
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
-  const renderVisual = useLiveVisuals(
-    [...convHistory].reverse().find(turn => turn.role === "ai"), true, livePaused, Boolean(speech.interimTranscript) || synth.isSpeaking || convFlowState === "ai-speaking", uiLang,
-  );
+  const latestTeacher = convHistory.findLast(turn => turn.role === "ai");
+  const renderVisual = useLiveVisuals(latestTeacher, uiLang);
   const convHistoryRef = useRef(convHistory);
   const liveChatRef = useRef(liveChat);
   const liveIdRef = useRef<string | null>(null);
@@ -1099,17 +1103,19 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       && convHistory[0]?.role === "ai"
       && levelCheckQuestionIdx === null
       && scenarioRef.current
-      && convHistory[0].text === scenarioRef.current.firstLine
+      && (convHistory[0].text === scenarioRef.current.firstLine || convHistory[0].text === intro)
     ) {
-      setSuggestions(
-        getScenarioRepliesForLanguage(
+      const hints = scenarioRef.current.id === "intro" ? openingHints(intro) : [];
+      setSuggestions(hints.length
+        ? hints.map(en => ({ en, native: "", phonetic: "" }))
+        : getScenarioRepliesForLanguage(
           scenarioRef.current.id,
           scenarioRef.current.replies,
           uiLang,
         ),
       );
     }
-  }, [uiLang, convHistory, levelCheckQuestionIdx]);
+  }, [uiLang, convHistory, levelCheckQuestionIdx, intro]);
 
   useEffect(() => { convHistoryRef.current = convHistory; }, [convHistory]);
 
@@ -1186,7 +1192,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     if (preferred && preferred.id !== tutorId) setTutorId(preferred.id);
   }, [profile.preferredTutor, profile.voiceStyle, tutorId]);
 
-  const speak = useCallback((text: string, language = uiLang, onEnd?: () => void, opts: { rate?: number; nativeLanguage?: string; forceNativeLanguage?: boolean; queueSpeech?: boolean; speechStyle?: string; voiceGender?: "male" | "female"; voiceStyle?: string } = {}) => {
+  const speak = useCallback((text: string, language = uiLang, onEnd?: () => void, opts: GoogleSpeakOptions = {}) => {
     const t = stripMarkdownForSpeech(text)
       .replace(/^(?:Teacher|AI|Assistant|System):\s*/i, "")
       .replace(/\b(?:Student|User):\s*/gi, "")
@@ -1199,7 +1205,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     synth.speak(t, language, onEnd, {
       onAudioError: setVoiceError,
       ...opts,
-      // Three seconds is a latency target, not a cancellation deadline.
+      streamAudio: liveChatRef.current,
       firstAudioTimeoutMs: liveChatRef.current ? 9_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
@@ -1248,9 +1254,8 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     // Keep the lesson, prior turns, suggestions and translation context intact.
     const history = convHistoryRef.current;
     const last = history[history.length - 1];
-    const question = last?.role === "ai" && last.text.trim().endsWith("?") && last.text.length <= 240
-      ? last.text.trim() : "";
-    const intro = `Hi, I’m ${t.name}. Let’s continue where you left off.${question ? " " + question : ""}`;
+    const question = last?.role === "ai" ? last.text.trim().match(/[^.!?।]+\?$/)?.[0]?.trim() ?? "" : "";
+    const intro = `Hi, I’m ${t.name}. ${question || "Where would you like to pick up?"}`;
     const greeting = teacherTurn(intro, liveChatRef.current);
     setConvHistory(h => [...h, greeting]);
     lastAiSpeechRef.current = intro;
@@ -1552,6 +1557,14 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     }
     aiBusyRef.current = true;
     const turnGeneration = liveTurnGenerationRef.current;
+    // Measure the silence interval as well as recognition, generation and playback.
+    const voiceEnd = !isSilenceProbe && !typed ? speechRef.current.lastVoicedAt() : 0;
+    const transcriptAt = Date.now();
+    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2450 } : undefined;
+    const onAudioStart = voiceEnd ? () => {
+      const elapsedMs = Date.now() - voiceEnd;
+      console.info("[voice-latency] first-reply-audio", { elapsedMs, recognitionMs: transcriptAt - voiceEnd, underThreeSeconds: elapsedMs < 3000 });
+    } : undefined;
     if (liveChatRef.current) {
       // Live voice mode: hard-stop the mic and block it for the whole
       // think+speak cycle so it can never capture the AI's own voice from the
@@ -1721,7 +1734,8 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const learnerStuck = practiceTurn && /(?:समझ\s*(?:में\s*)?(?:नहीं|नही)|क्या\s*बोल|पता\s*नहीं|क्या\s*सिखा|\b(?:i don[’']t understand|i do not understand|what should i say|i am confused|i[’']m confused|i don[’']t know what to say|stop repeating)\b)/iu.test(userMsg);
         const clipped = practiceTurn && incompleteEnding(userMsg);
         const inputLooksUnclear = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && !preference && !practisingLine && (clipped || isUnclearLearnerInput(userMsg));
-        const memory = practiceTurn && !preference && !inputLooksUnclear && liveChatRef.current
+        const feedback = practiceTurn ? feedbackInstruction(userMsg) : "";
+        const memory = practiceTurn && !preference && !inputLooksUnclear
           ? rateMove(user?.id, lastMove.current, userMsg, lastAiSpeechRef.current)
           : readPractice(user?.id);
         const selectedMove = pickMove(memory, historySlice.length, lastMove.current);
@@ -1731,7 +1745,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           liveChatRef.current && !typed && practiceTurn && !practisingLine && !inputLooksUnclear && practiceStyle !== "roleplay");
         if (liveChatRef.current) setSessionForm(learnerForm);
         const guidance = addressInstruction(learnerForm);
-        if (practiceTurn && !preference && memory.learn && !practisingLine && !userMsg.includes("?")) {
+        if (practiceTurn && !feedback && !preference && memory.learn && !practisingLine && !userMsg.includes("?")) {
           adaptTurn(user?.id, userMsg, "coach", inputLooksUnclear);
           refreshPractice(i => i + 1);
         }
@@ -1778,11 +1792,18 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
               ? "silence"
               : "conversation";
         const visualRequest = !isSilenceProbe && requestedVisual(userMsg);
-        const localLesson = !isSilenceProbe && !isDirectLanguageRequest && !translationRequested ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined;
+        const requestedLesson = !isSilenceProbe && !isDirectLanguageRequest
+          ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined;
+        // A translated reply still gets the English illustration. Keep its spoken language intact.
+        const localLesson = !translationRequested && !nativeInputDetected ? requestedLesson : undefined;
+        // Keep early speech local to this turn, including when a request is cancelled.
+        let spokenFirstText = "";
+        let firstSentenceDonePlaying = false;
+        let finishFirst: (() => void) | undefined;
         let response = "";
         let structuredLanguageSucceeded = false;
         if (localLesson) {
-          response = `${localLesson.title} means ${localLesson.meaning}${/[.!?]$/.test(localLesson.meaning) ? "" : "."}${localLesson.example ? ` For example, ${localLesson.example}` : ""}`;
+          response = explainLesson(localLesson);
         } else if (isSilenceProbe) {
           response = practisingLine
             ? "Take your time. Try saying just the first part, then finish the line when you’re ready."
@@ -1835,13 +1856,6 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           response = NATIVE_TRANSLATION_CLARIFICATIONS[translationLanguage]?.[tutor.voiceGender]
             ?? "Please say the English sentence once more, and I’ll translate it clearly.";
         } else {
-          let firstSentenceStarted = false;
-          let spokenFirstText = "";
-          let streamComplete = false;
-          let tailPlanned = false;
-          let releaseTurnHook: (() => void) | null = null;
-          let firstSentenceDonePlaying = false;
-
           response = await stream(
            `${recentHistory}${translationInstruction}${unclearInstruction}${
              levelCheckQuestionIdx
@@ -1857,16 +1871,18 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
 The app handles a short introduction once on teacher change. Do not repeat it in ordinary replies. Respect the previous conversation and continue the current exercise without restarting. Use natural Indian English and start immediately with a direct, relevant response or question. If the learner's name is unknown, ask what they prefer to be called naturally, without delaying the lesson.${!isEnglishNative ? `\nWhen using Hindi or another gendered Indian-language phrase, keep the teacher's grammar aligned with your own voice gender: ${tutor.voiceGender === "female" ? "use feminine forms such as samajh jaungi, karungi, and bataungi — never masculine -unga forms for yourself." : "use masculine forms such as samajh jaunga, karunga, and bataunga — never feminine -ungi forms for yourself."}` : ""}
 
 ${guidance} The teacher uses ${tutor.voiceGender === "female" ? "feminine" : "masculine"} grammar for the teacher’s own actions only.
-${practiceTurn ? coachingMove(memory, historySlice.length, selectedMove) : ""}
+${practiceTurn ? feedback || coachingMove(memory, historySlice.length, selectedMove) : ""}
+${practiceTurn && !feedback && memory.learn && !visualRequest && !practisingLine && !inputLooksUnclear ? recallInstruction(convHistoryRef.current, userMsg) : ""}
 Rules for spoken replies:
 - If they answer with a new understandable sentence, accept the change of topic even during a repeat exercise. If they express confusion, stop the drill and make the next step easier with a specific example. Never insist that a correct sentence be repeated. Treat teaching as a shared conversation, not a quiz loop.
 - ALWAYS respond to the student's most recent message — the last line labelled "Student:". Answer that specific thing before anything else. Never reply to an older message or to the conversation as a whole.
 - For ordinary practice: ${PRACTICE_STYLES[practiceStyle].direction} A level check, translation, or explicit learner request takes priority.
+- Start with a useful short sentence, preferably under ten words. Speak like a person. If they give their name, use it once and follow up on their own detail. Avoid repeating introductions, asking for a name they gave or stacking questions.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
 - Make the exchange worth continuing: use a concrete detail the learner actually shared, introduce a realistic choice, small surprise, useful workplace situation, or short imaginative scene only when relevant. Vary the format instead of asking a generic question every time. Never invent facts about the learner.
 - For rehearsal, model one useful phrase at a time. Stop after asking the learner to try it; do not immediately answer for them or switch topics. On their next attempt, respond to the actual attempt, then advance or offer one small correction. No unsolicited explanations of obvious greetings or simple introductions.
 - If the learner is comfortable, gradually challenge them with authentic decisions, idioms or phrasing they can use in real life; explain an unfamiliar expression with its meaning and a relevant example. When genuinely teaching a new non-basic word or idiom, explicitly say the exact target followed by “means”, then provide a natural example. Never invent meanings; distinguish “I’m on it” (I will handle it) from “onto” (movement onto a surface) and “onto something” (discovering something). If they want to change topic or stop, respect that immediately.
-- The app renders illustrated animated storyboards and GIF scenes for vocabulary, grammar, role-play, stories, comparisons and realistic practice situations. When a meaningful visual helps, introduce the actual scenario clearly with “Imagine…” or “In this scenario…”, then make it concrete. Use visual examples for whole conversations, story sequences, role-plays and real-life situations, not only definitions. Keep simple greetings and trivial sentences free of automatic visual interruptions. Do not invent a definition for an unfamiliar or misheard word; say you are unsure and ask for spelling or context instead. Never claim that GIFs or animations cannot be shown. If the learner asks for a GIF or animation, identify the exact expression they mean from the latest message or previous definition, say "[expression] means [short definition]. For example, [concrete example]." Do not just describe an imaginary visual; supply a definition the UI can render. If no expression can be identified, ask which expression they want illustrated. Basic introductions need no automatic visual.
+- Illustrations play automatically for useful examples. For a story, role-play, grammar correction or comparison, show the idea through one everyday action. Begin a scene with “Imagine” or “Picture this” when natural. A specific GIF request takes priority over an older topic. Give a simple explanation with a concrete example or act out the requested situation. If the subject is unclear, ask for it. Never describe UI controls.
 - When explaining a word or phrase in English, name it, say "means" and give a simple definition. Follow with "For example" and one concrete sentence. Respect the learner's requested language.
 - Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
@@ -1883,16 +1899,15 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 - If asked about news, sports, films, prices, or current events: use supplied live context when available. Without current context, say briefly that the information may have changed and avoid guessing.${webContextNote}${translationInstruction}${explicitTranslationDirective}`,
           (_chunk, partialText) => {
             if (
-              firstSentenceStarted
-              || nativeInputDetected
+              spokenFirstText
               || turnKind !== "conversation"
               || turnGeneration !== liveTurnGenerationRef.current
               || (liveChatRef.current && livePausedRef.current)
             ) return;
-            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{14,}?[.!?।！？])(?:\s|$)/);
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{8,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
-            if (!rawFirst || rawFirst.includes("?") || weakReply(rawFirst) || inputLooksUnclear
+            if (!rawFirst || /\b(?:Mr|Mrs|Dr|Ms|Prof|e\.g|i\.e)\.$/i.test(rawFirst) || weakReply(rawFirst) || inputLooksUnclear
                 || historySlice.some(m => m.role === "ai" && m.text.startsWith(rawFirst))) return;
             if (nativeInputDetected && !isUsableNativeResponse(rawFirst, responseHelperLanguage)) return;
             const firstClean = sanitizeNativeDisplay(
@@ -1901,16 +1916,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             );
             if (!firstClean || firstClean.length < 8) return;
             if (hasUnexpectedNonLatinScript(firstClean, responseHelperLanguage)) return;
-            firstSentenceStarted = true;
             spokenFirstText = firstClean;
             setConvFlowState("ai-speaking");
             lastAiSpeechRef.current = firstClean;
             void speakRef.current(firstClean, "English", () => {
               firstSentenceDonePlaying = true;
-              if (streamComplete && !tailPlanned) {
-                releaseTurnHook?.();
-              }
+              finishFirst?.();
             }, {
+              onAudioStart, livePlayback,
               voiceGender: tutor.voiceGender,
               voiceStyle: tutor.voiceStyle,
               rate: ENGLISH_GURU_SPEECH_RATE,
@@ -1920,22 +1933,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           },
             {
               endpoint: liveChatRef.current && !nativeInputDetected ? "/api/ai/conversation?fast=1" : "/api/ai/conversation?provider=coach",
-              maxTokens: nativeInputDetected ? 160 : 140,
+              maxTokens: nativeInputDetected ? 160 : liveChatRef.current ? 100 : 140,
               timeoutMs: liveChatRef.current ? 7_000 : 15_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
           );
           guidedResponse = response;
-          streamComplete = true;
-        // Attach early-stream state to closure variables checked right below after cleanResponse is formatted.
-          (handleConvPhrase as unknown as { __early?: { firstSentenceStarted: boolean; spokenFirstText: string; firstSentenceDonePlaying: () => boolean; markTailPlanned: () => void; setRelease: (fn: () => void) => void } }).__early = {
-            firstSentenceStarted,
-            spokenFirstText,
-            firstSentenceDonePlaying: () => firstSentenceDonePlaying,
-            markTailPlanned: () => { tailPlanned = true; },
-            setRelease: (fn: () => void) => { releaseTurnHook = fn; },
-          };
+          if (!response.trim() && spokenFirstText) response = spokenFirstText;
         }
         // A native-language turn must not silently degrade into a vague English
         // recovery. Give Claude one bounded retry with an explicit native-output
@@ -1994,7 +1999,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           if (!/["“”]/.test(response) && (response.match(/\?/g)?.length ?? 0) > 1) {
             response = response.slice(0, response.indexOf("?") + 1);
           }
-          if (weakReply(response)) response = variedFallback(userMsg, false);
+          if (!spokenFirstText && weakReply(response)) response = variedFallback(userMsg, false);
         }
         // Some providers answer a normal coaching turn with the same generic
         // native acknowledgement used by the emergency translator fallback.
@@ -2027,7 +2032,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           .map((item) => normalizeReply(item.text));
         const currentNormalized = normalizeReply(response);
         if (
-          !localLesson && !visualRequest && !preference && !clipped && (turnKind === "conversation" || turnKind === "silence")
+          !spokenFirstText && !localLesson && !visualRequest && !preference && !clipped && (turnKind === "conversation" || turnKind === "silence")
           && currentNormalized.length > 0
           && recentAiReplies.some((prev) => prev === currentNormalized || similarity(prev, currentNormalized) > 0.85)
         ) {
@@ -2106,12 +2111,18 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             };
             explicitQuestionReferentRef.current = null;
           }
-          if (liveChatRef.current && practiceTurn && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
+          if (practiceTurn && !feedback && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
             lastMove.current = selectedMove;
           }
           const teacherReply = teacherTurn(cleanResponse, !isSilenceProbe && !preference && !isDirectLanguageRequest && (!inputLooksUnclear || visualRequest), userMsg);
-          if (localLesson) teacherReply.visual = localLesson;
-          if (teacherReply.visual && !localLesson && !visualRequest && !translationRequested && convHistoryRef.current.slice(-3).some(t => t.visual?.title === teacherReply.visual?.title)) {
+          if (requestedLesson && (localLesson || structuredLanguageSucceeded || nativeInputDetected)) {
+            teacherReply.visual = requestedLesson;
+          } else if (structuredLanguageSucceeded && (explanationRequested || visualRequest) && translationSource) {
+            teacherReply.visual ??= teacherTurn(translationSource, true, "show a visual").visual;
+          }
+          const scene = teacherReply.visual;
+          if (scene && !requestedLesson && !visualRequest && !translationRequested && !feedback
+            && convHistoryRef.current.slice(-3).some(t => sameVisual(t.visual, scene))) {
             delete teacherReply.visual;
           }
           setConvHistory(h => [...h, teacherReply]);
@@ -2157,37 +2168,31 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           // Use speakRef so we always call the latest speak closure even though
           // handleConvPhrase no longer has `speak` in its deps.
           lastAiSpeechRef.current = cleanResponse;
-          const earlyState = (handleConvPhrase as unknown as { __early?: { firstSentenceStarted: boolean; spokenFirstText: string; firstSentenceDonePlaying: () => boolean; markTailPlanned: () => void; setRelease: (fn: () => void) => void } }).__early;
-          (handleConvPhrase as unknown as { __early?: unknown }).__early = undefined;
-
-          if (earlyState?.firstSentenceStarted) {
-            earlyState.setRelease(releaseTurn);
-            let tail = "";
-            if (earlyState.spokenFirstText && cleanResponse.startsWith(earlyState.spokenFirstText)) {
-              tail = cleanResponse.slice(earlyState.spokenFirstText.length).trim();
-            } else {
-              const splitIdx = cleanResponse.search(/[.!?।]\s+/);
-              if (splitIdx >= 0) tail = cleanResponse.slice(splitIdx + 1).trim();
-            }
+          if (spokenFirstText) {
+            const tail = cleanResponse.startsWith(spokenFirstText)
+              ? cleanResponse.slice(spokenFirstText.length).trim()
+              : cleanResponse.replace(/^[\s\S]+?[.!?।！？](?:\s+|$)/, "").trim();
             if (tail.length >= 2) {
-              earlyState.markTailPlanned();
               const tailNativeLanguage = replyUsesNativeLanguage ? replyNativeLanguage : undefined;
               const tailForceNative = nativeInputDetected || translationRequested || isDirectLanguageRequest;
               speakRef.current(tail, "English", releaseTurn, {
-                queueSpeech: true,
+                queueSpeech: true, livePlayback,
                 voiceGender: tutor.voiceGender,
                 voiceStyle: tutor.voiceStyle,
                 rate: ENGLISH_GURU_SPEECH_RATE,
                 nativeLanguage: tailNativeLanguage,
                 forceNativeLanguage: tailForceNative,
               });
-            } else if (earlyState.firstSentenceDonePlaying()) {
+            } else if (firstSentenceDonePlaying) {
               releaseTurn();
+            } else {
+              finishFirst = releaseTurn;
             }
           } else {
             // Voice the reply with per-script accents: English words in the tutor's
             // English voice, native words in a true native accent.
             speakRef.current(cleanResponse, "English", releaseTurn, {
+              onAudioStart, livePlayback,
               voiceGender: tutor.voiceGender,
               voiceStyle: tutor.voiceStyle,
               rate: ENGLISH_GURU_SPEECH_RATE,
@@ -2303,23 +2308,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     return () => clearInterval(id);
   }, [liveChat]);
 
-  const [sessionSeed, setSessionSeed] = useState(() => Math.floor(Math.random() * 12));
-  const intro = useMemo(() => {
-    const p = readPractice(user?.id);
-    const scenario = SCENARIOS.find(s => s.id === activeScenarioId);
-    const greetings = [
-      "We’ve just met at a workshop. Introduce yourself with one thing you enjoy.",
-      "Imagine I’m your new teammate. What should I call you, and what do you enjoy doing?",
-      "We’re meeting for the first time. Tell me your name and one thing you’d love to learn.",
-    ];
-    const challenge = activeScenarioId !== "intro" && scenario ? scenario.firstLine
-      : p.past >= 2 ? "Let’s try a short story. Finish this sentence. Yesterday I went to…"
-      : p.agreement >= 2 ? "Think of a friend. What does that person do on Sundays?"
-      : p.fluency <= -2 ? "Let’s start small. Finish this sentence in your own way. I enjoy…"
-      : p.evidence <= -2 ? "Imagine we’re meeting at an interview. Introduce yourself with one thing you’ve achieved."
-      : greetings[(sessionSeed + p.turns) % greetings.length];
-    return `Hi, I’m ${tutor.name}, your English teacher. ${challenge}`;
-  }, [tutor.name, activeScenarioId, sessionSeed, user?.id]);
   const greetingStyle = `Warm Indian English. ${TUTOR_TTS_DELIVERY[tutor.id]}`;
   const { prepare } = synth;
   useEffect(() => {
@@ -2330,9 +2318,17 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     const generation = liveTurnGenerationRef.current;
     aiBusyRef.current = true;
     speechRef.current.pause();
-    const greeting = teacherTurn(intro, liveChatRef.current);
+    const lastReply = convHistoryRef.current.findLast(turn => turn.role === "ai");
+    const continuing = convHistoryRef.current.some(turn => turn.role === "user");
+    const lastQuestion = lastReply?.text.match(/(?:^|[.!?]\s+)([^.!?]{5,120}\?)$/)?.[1];
+    const greetingText = continuing ? `Welcome back. ${lastQuestion ?? "Shall we pick up where we left off?"}` : intro;
+    const greeting = teacherTurn(greetingText, liveChatRef.current);
+    if (!continuing && activeScenarioId !== "intro") {
+      const topic = SCENARIOS.find(s => s.id === activeScenarioId);
+      if (topic) greeting.visual = teacherTurn(topic.firstLine, true).visual ?? activityLesson(topic.en, topic.firstLine);
+    }
     setConvHistory(h => h.length === 1 && h[0]?.role === "ai" ? [greeting] : [...h, greeting]);
-    lastAiSpeechRef.current = intro;
+    lastAiSpeechRef.current = greetingText;
     setConvFlowState("ai-speaking");
     let released = false;
     const release = () => {
@@ -2349,11 +2345,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       speechRef.current.startContinuous(p => handleConvPhraseRef.current?.(p));
     };
     speakSafetyTimerRef.current = setTimeout(() => { synth.stop(); release(); }, 20000);
-    void speakRef.current(intro, "English", release, {
+    void speakRef.current(greetingText, "English", release, {
       voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle,
       rate: ENGLISH_GURU_SPEECH_RATE, speechStyle: greetingStyle,
     });
-  }, [intro, greetingStyle, tutor.voiceGender, tutor.voiceStyle, synth]);
+  }, [intro, greetingStyle, tutor.voiceGender, tutor.voiceStyle, synth, activeScenarioId]);
 
   const toggleLiveChat = useCallback(async () => {
     // Unlock browser autoplay policy synchronously within the user-gesture stack.
@@ -2725,6 +2721,34 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     });
   }, [tutor.voiceGender, tutor.voiceStyle, uiLang]);
 
+  const replyBlocked = isStreaming || synth.isSpeaking || livePaused
+    || convFlowState === "ai-thinking" || convFlowState === "ai-speaking";
+  const hasUserMessages = convHistory.some(m => m.role === "user");
+  const feedbackRow = hasUserMessages && convHistory.at(-1)?.role === "ai" && levelCheckQuestionIdx === null && (
+    <div role="group" aria-label="How was that explanation?" className="flex flex-wrap items-center gap-1.5">
+      {latestTeacher && !latestTeacher.visual && latestTeacher.text.length >= 24 && (
+        <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-900"
+          onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
+            ? { ...turn, visual: activityLesson("Learning in context", turn.text) }
+            : turn))}>
+          See it
+        </button>
+      )}
+      {feedbackOptions.map(({ label, message }) => (
+        <button
+          type="button"
+          key={label}
+          disabled={replyBlocked}
+          title={message}
+          className="min-h-8 rounded-full border border-indigo-200 bg-white px-2 py-1 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:opacity-60"
+          onClick={() => void handleConvSend(message)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
   if (embedded) {
     const currentTeacher = convHistory.map(turn => turn.role).lastIndexOf("ai");
     const earlierVisuals = convHistory.slice(0, Math.max(0, currentTeacher))
@@ -2749,6 +2773,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           speak={speak}
           convHistory={convHistory}
           visuals={<>
+            {feedbackRow}
             {currentTeacher >= 0 && renderVisual(convHistory[currentTeacher]!)}
             {earlierVisuals.length > 0 && (
               <details className="text-sm text-teal-800">
@@ -2778,14 +2803,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 
   const copy = getWorkspaceCopy(uiLang);
   const helperDisplay = getHelperLanguageDisplay(uiLang);
-  const hasUserMessages = convHistory.some(m => m.role === "user");
   const activeScenarioObj = SCENARIOS.find(s => s.id === activeScenarioId) ?? SCENARIOS[0]!;
   const beginnerScenarios = SCENARIOS.filter(s => ["intro", "daily", "office", "travel", "customer", "speaking"].includes(s.id));
 
   const lastLearnerIndex = convHistory.map(message => message.role).lastIndexOf("user");
   const lastLearnerTurn = convHistory[lastLearnerIndex];
-  const replyBlocked = isStreaming || synth.isSpeaking || livePaused
-    || convFlowState === "ai-thinking" || convFlowState === "ai-speaking";
   const replyIdeas: SuggestedReply[] = liveChat || !suggestions.length
     ? [
         { en: "Could you give me an example?", native: "", phonetic: "" },
@@ -3298,6 +3320,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                             learnedWords={gam.wordsLearned}
                           />
 
+                          {feedbackRow}
                           {renderVisual(latestMsg)}
 
                           {/* Keep practice learner-led: answer suggestions open only on request. */}
@@ -3444,7 +3467,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                     </Button>
                     <Button variant="ghost" size="sm" className="ml-auto h-9 px-3 text-xs text-slate-600 hover:text-slate-900"
                       onClick={() => {
-                        setConvHistory([{ role: "ai", text: activeScenarioObj.firstLine }]);
+                        setConvHistory([teacherTurn(activeScenarioObj.id === "intro" ? intro : activeScenarioObj.firstLine, true)]);
                         setSuggestions(getScenarioRepliesForLanguage(activeScenarioObj.id, activeScenarioObj.replies, uiLang));
                         setShowNativeFor({});
                         setMessageTranslations({});

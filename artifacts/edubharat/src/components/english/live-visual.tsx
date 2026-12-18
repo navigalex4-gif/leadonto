@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ImagePlay, X, RotateCcw, Pause, Play } from "lucide-react";
-import { activityLesson, lessonForReply, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
+import { activityLesson, lessonForReply, recallExample, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
 import { ContextStoryboard } from "./context-storyboard";
 import "./live-visual.css";
 
@@ -151,24 +151,57 @@ export function Artwork({ lesson }: { lesson: VisualLesson }) {
 }
 
 
+// Capture the GIF poster for paused and reduced-motion views without changing the illustration.
+function GifPoster({ src, title, onError }: { src: string; title: string; onError: () => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const image = new Image();
+    image.onload = () => {
+      const ctx = canvas.current?.getContext("2d");
+      if (ctx) ctx.drawImage(image, 0, 0, 192, 108);
+      else onError();
+    };
+    image.onerror = onError;
+    image.src = src;
+    return () => { image.onload = null; image.onerror = null; };
+  }, [src, onError]);
+  return <canvas ref={canvas} width={192} height={108} className="block w-full aspect-video object-contain"
+    role="img" aria-label={`Illustration of ${title}`} />;
+}
+
 export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; className?: string }) {
   const [playing, setPlaying] = useState(() => typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [version, setVersion] = useState(0);
   const [failed, setFailed] = useState(false);
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
+  const needsStoryboard = lesson.scene === "definition" ||
+    (failed && ["onto", "emotion", "oblivious"].includes(lesson.scene));
   return <div className={`min-w-0 ${className}`}>
     <div className="relative overflow-hidden rounded-xl bg-teal-50">
-      {lesson.scene === "definition" ? <ContextStoryboard key={version} lesson={lesson} playing={playing} /> : playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
-        className="block w-full aspect-video object-contain" onError={() => setFailed(true)} /> :
-        <svg viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`} className="lv-still block w-full aspect-video">
-          <Artwork lesson={lesson.scene === "onto" ? { ...lesson, scene: "bridge" } : lesson.scene === "emotion" || lesson.scene === "oblivious" ? { ...lesson, scene: "talk" } : lesson} />
-        </svg>}
-      <span className="absolute left-2 top-2 rounded-full bg-slate-950/75 px-2 py-1 text-[10px] font-bold text-white">{playing && !failed ? lesson.scene === "definition" ? "STORYBOARD" : "ANIMATED GIF" : "SCENE"}</span>
+      {needsStoryboard ? (
+        <ContextStoryboard key={version} lesson={lesson} playing={playing} />
+      ) : !playing && !failed ? (
+        <GifPoster src={src} title={lesson.title} onError={() => setFailed(true)} />
+      ) : !failed ? (
+        <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
+          className="block w-full aspect-video object-contain" onError={() => setFailed(true)} />
+      ) : (
+        <svg key={version} viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`}
+          className={`block w-full aspect-video ${playing ? "" : "lv-still"}`}>
+          <Artwork lesson={lesson} />
+        </svg>
+      )}
     </div>
-    <div className="mt-2 flex flex-wrap gap-2">
-      <button type="button" onClick={() => { setFailed(false); setPlaying(true); setVersion(n => n + 1); }} className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-1.5 text-xs font-bold text-teal-900"><RotateCcw size={14} /> Replay</button>
-      <button type="button" onClick={() => setPlaying(p => !p)} className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold text-slate-700">{playing ? <Pause size={14} /> : <Play size={14} />}{playing ? "Pause" : "Play"}</button>
+    <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+      <button type="button" onClick={() => { setFailed(false); setPlaying(true); setVersion(n => n + 1); }}
+        className="inline-flex min-h-8 items-center gap-1 rounded-full bg-teal-50 px-2.5 text-xs font-bold text-teal-900 hover:bg-teal-100">
+        <RotateCcw size={14} aria-hidden="true" /> Replay
+      </button>
+      <button type="button" onClick={() => setPlaying(p => !p)}
+        className="inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+        {playing ? <Pause size={14} /> : <Play size={14} />}{playing ? "Pause" : "Play"}
+      </button>
     </div>
   </div>;
 }
@@ -186,19 +219,49 @@ export function ActivityVisual({title,content}:{title:string;content:string}) {
   </div>;
 }
 
-type OpenVisual = { lesson: VisualLesson; automatic: boolean };
+function LessonCard({ lesson, language, text, close }: { lesson: VisualLesson; language: string; text: string; close: () => void }) {
+  const [quiz, setQuiz] = useState(false);
+  const blank = recallExample(lesson);
+  const spoken = text.toLowerCase().replace(/[’‘]/g, "'");
+  const alreadyExplained = spoken.includes(lesson.meaning.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, ""));
+  return (
+    <section aria-label="Visual explanation" className="lv-card relative rounded-2xl border border-teal-200 bg-white p-2.5 shadow-sm">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-teal-950">
+          <ImagePlay size={17} aria-hidden="true" className="shrink-0 text-teal-600" />
+          {quiz ? "Fill in the blank" : lesson.context ? "See it in action" : lesson.title}
+        </h3>
+        {blank && <button type="button" onClick={() => setQuiz(q => !q)}
+          className="ml-auto min-h-8 shrink-0 rounded-full border border-teal-300 px-2 text-xs font-bold text-teal-900 hover:bg-teal-50">
+          {quiz ? "Show answer" : "Test yourself"}
+        </button>}
+        <button type="button" aria-label="Close visual" onClick={close}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100">
+          <X size={17} />
+        </button>
+      </div>
+      <div className={lesson.context ? "mx-auto max-w-sm" : "lv-content grid items-center gap-3"}>
+        {!quiz && <SceneMedia lesson={lesson} />}
+        {!lesson.context && (
+          <div className={`min-w-0 space-y-1.5 text-[13px] leading-snug text-slate-700 sm:text-sm ${quiz ? "col-span-full" : ""}`}>
+            {(!alreadyExplained || quiz) && <p>{quiz && lesson.title.includes(" or ") ? "Choose the right expression for each blank." : lesson.meaning}</p>}
+            {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
+            {lesson.example && <p aria-live="polite" className="rounded-lg bg-teal-50 p-2 font-semibold text-teal-950">
+              {quiz ? blank : lesson.example}
+            </p>}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
-// The lesson stays attached to its transcript turn. Only the open card is temporary.
-export function useLiveVisuals(latest: ConversationTurn | undefined, live: boolean, _paused: boolean, _speaking: boolean, language: string) {
-  const [open, setOpen] = useState<OpenVisual | null>(null);
-  const previous = useRef<ConversationTurn | undefined>(undefined);
+// Use the turn as identity. Replaying an earlier lesson must never open two copies.
+export function useLiveVisuals(latest: ConversationTurn | undefined, language: string) {
+  const [open, setOpen] = useState<ConversationTurn | null>(null);
   useEffect(() => {
-    if (!live) { setOpen(null); previous.current = undefined; return; }
-    // Keep the scene readable while speaking, listening or paused.
-    if (previous.current === latest) return;
-    previous.current = latest;
-    if (latest?.visual) setOpen({ lesson: latest.visual, automatic: true });
-  }, [latest, live]);
+    setOpen(latest?.visual ? latest : null);
+  }, [latest]);
 
   useEffect(() => {
     if (!open) return;
@@ -206,38 +269,21 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
       if (event.key === "Escape") setOpen(null);
     };
     document.addEventListener("keydown", dismiss);
-    return () => {
-      document.removeEventListener("keydown", dismiss);
-    };
+    return () => document.removeEventListener("keydown", dismiss);
   }, [open]);
 
   return (turn: ConversationTurn) => {
-    const lesson = turn.visual;
-    if (!lesson) return null;
-    const expanded = open?.lesson === lesson;
+    if (!turn.visual) return null;
     return (
       <div className="lv-wrap w-full min-w-0 max-w-3xl text-left">
-        <button type="button" aria-expanded={expanded}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950 py-1.5"
-          onClick={() => setOpen(expanded ? null : { lesson, automatic: false })}>
-          <ImagePlay size={16} aria-hidden="true" />
-          {expanded ? "Hide visual" : `View visual · ${lesson.title}`}
-        </button>
-        {expanded && (
-          <div key={lesson.title} role="region" aria-label="Visual explanation" aria-live="polite"
-            className="lv-card relative grid items-center gap-3 rounded-2xl border border-teal-200 bg-white p-3 shadow-md">
-            <SceneMedia lesson={lesson} />
-            <div className="min-w-0 text-[13px] sm:text-sm leading-snug text-slate-700">
-              <h3 className="pr-6 font-extrabold text-teal-900 text-sm sm:text-base">{lesson.title}</h3>
-              <p className="max-h-32 overflow-y-auto">{lesson.meaning}</p>
-              {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
-              {lesson.example && <p className="mt-1 font-semibold text-slate-900">{lesson.example}</p>}
-            </div>
-            <button type="button" aria-label="Close visual" onClick={() => setOpen(null)}
-              className="absolute right-0 top-0 rounded-full p-2 text-slate-500 hover:bg-slate-100">
-              <X size={17} />
-            </button>
-          </div>
+        {open === turn ? (
+          <LessonCard lesson={turn.visual} language={language} text={turn.text} close={() => setOpen(null)} />
+        ) : (
+          <button type="button" onClick={() => setOpen(turn)}
+            className="inline-flex min-h-8 items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950">
+            <ImagePlay size={16} aria-hidden="true" />
+            View visual · {turn.visual.title}
+          </button>
         )}
       </div>
     );

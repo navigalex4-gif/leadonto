@@ -751,6 +751,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
 
   const pause = useCallback(() => {
     clearTimers();
+    lastVoiceRef.current = 0;
     liveFinalizingRef.current = false;
     blockedUntilRef.current = Date.now() + 10 * 60 * 1000;
     stopMonitoring();
@@ -796,7 +797,10 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     onPhraseRef.current = onPhrase;
     // The continuity watchdog calls this repeatedly. Do not invalidate an
     // active recorder or an in-flight transcription when it re-kicks the loop.
-    if (!wasContinuing) generationRef.current++;
+    if (!wasContinuing) {
+      generationRef.current++;
+      lastVoiceRef.current = 0;
+    }
     setError(null);
     void startCapture();
   }, [isSupported, startCapture]);
@@ -897,6 +901,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
     isSupported,
     isListening: status === "listening" || status === "warming",
     isContinuous: shouldContinueRef.current,
+    lastVoicedAt: () => lastVoiceRef.current,
     hasPendingSpeech: () => utteranceActiveRef.current || transcribingRef.current || liveFinalizingRef.current,
     start,
     startContinuous,

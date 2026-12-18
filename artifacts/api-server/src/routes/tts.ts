@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "voice-recovery-v10";
+const TTS_BUILD = "live-stream-v11";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -275,7 +275,7 @@ async function streamGeminiAudioEndpoint(
   useStyle: boolean,
   onFirstAudio: () => void,
   onPcmChunk: (chunk: Buffer) => void,
-  timeoutMs = 8_500,
+  signal: AbortSignal,
 ): Promise<Buffer> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
   const response = await fetch(url, {
@@ -290,7 +290,7 @@ async function streamGeminiAudioEndpoint(
         },
       },
     }),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal,
   });
 
   if (!response.ok || !response.body) {
@@ -329,6 +329,7 @@ async function streamGeminiAudioEndpoint(
       if (!chunkBuf.length) continue;
       if (!started) {
         chunkBuf = stripWavHeaderIfPresent(chunkBuf);
+        if (!chunkBuf.length) continue;
         started = true;
         onFirstAudio();
       }
@@ -923,7 +924,16 @@ router.post("/tts", async (req, res) => {
       for (const keyIndex of keyOrder) {
         const apiKey = keys[keyIndex]!;
         if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
+        if (res.destroyed) return true;
+        const remaining = 1750 - (Date.now() - reqStartedAt);
+        if (remaining < 350) return false;
         let headersSent = false;
+        // A stalled upstream may spend its entire timeout before producing its first sample.
+        // Advance to the next route quickly, but allow the rest of a speaking clip to finish.
+        const abort = new AbortController();
+        const cancel = () => abort.abort();
+        const firstSample = setTimeout(cancel, Math.min(1650, remaining));
+        res.once("close", cancel);
         const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
         try {
           const wavAudio = await streamGeminiAudioEndpoint(
@@ -934,6 +944,7 @@ router.post("/tts", async (req, res) => {
             apiKey,
             streamMode === "generateContent_styled",
             () => {
+              clearTimeout(firstSample);
               headersSent = true;
               remember({ provider: "gemini", voiceLabel, route: { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() } });
               res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
@@ -948,7 +959,7 @@ router.post("/tts", async (req, res) => {
             (pcmChunk) => {
               if (!res.writableEnded) res.write(pcmChunk);
             },
-            streamTimeoutMs,
+            AbortSignal.any([abort.signal, AbortSignal.timeout(streamTimeoutMs)]),
           );
           if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model: streamModel, mode: streamMode, at: Date.now() };
           const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
@@ -958,10 +969,15 @@ router.post("/tts", async (req, res) => {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, msg);
+          if (res.destroyed) return true;
           if (headersSent) {
-            if (!res.writableEnded) res.end();
+            // A clean EOF would silently accept a truncated reply on the client.
+            if (!res.writableEnded) res.destroy();
             return true;
           }
+        } finally {
+          clearTimeout(firstSample);
+          res.off("close", cancel);
         }
       }
     }

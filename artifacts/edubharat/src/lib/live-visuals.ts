@@ -7,13 +7,19 @@ export type VisualLesson = {
   example: string;
   scene: Scene;
   word?: WordPowerEntry;
+  context?: boolean;
 };
 export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: VisualLesson };
 
 type Lesson = [RegExp, Scene, string, string, string];
 // A scene illustrates the actual sense of the phrase, never a random noun from the example.
 const lessons: Lesson[] = [
-  [/\boblivious\b/i, "oblivious", "Oblivious", "Not noticing or being aware of what is happening around you.", "Wearing headphones, she was oblivious to her ringing phone."],
+  [/\b(?:under the weather)\b/i, "definition", "Under the weather", "Feeling a little ill.", "I’m feeling under the weather, so I’ll stay home today."],
+  [/\b(?:a piece of cake)\b/i, "definition", "A piece of cake", "Something very easy to do.", "After all that practice, the test was a piece of cake."],
+  [/\b(?:call it a day)\b/i, "night", "Call it a day", "Stop working for today.", "We’ve finished the report. Let’s call it a day."],
+  [/\b(?:on time|in time) (?:versus|vs\.?|and|or) (?:in time|on time)\b/i, "definition", "On time or in time", "On time means at the planned time. In time means early enough.", "The train left on time. We arrived just in time to catch it."],
+  [/\b(?:borrow (?:versus|vs\.?|and|or) lend|lend (?:versus|vs\.?|and|or) borrow)\b/i, "definition", "Borrow or lend", "You borrow a book and give it back later. You lend a book and get it back later.", "Can I borrow your book? Yes, I can lend it to you."],
+  [/\boblivious\b/i, "oblivious", "Oblivious", "Not noticing what’s happening around you.", "Wearing headphones, she was oblivious to her ringing phone."],
   [/\b(?:neither\b.{0,65}\bnor|neither nor)\b/i, "fork", "Neither … nor", "Join two alternatives that are both negative.", "Neither the bus nor the train was on time."],
   [/\b(?:either\b.{0,65}\bor|either or)\b/i, "fork", "Either … or", "Offer a choice between two alternatives.", "We can either take the bus or walk."],
   [/\b(?:past tense|simple past|past[- ]tense|irregular verbs?)\b/i, "calendar", "Past tense", "Describe an action that happened before now. Use the correct past form.", "Yesterday I went to work. This morning I ate breakfast."],
@@ -37,7 +43,7 @@ const lessons: Lesson[] = [
   [/\b(?:weather(?:ed|ing)? the storm)\b/i, "rain", "Weather the storm", "Get through a difficult period.", "Our savings helped us weather the storm."],
   [/\b(?:burn(?:ed|ing)?|burnt) the midnight oil\b/i, "night", "Burn the midnight oil", "Stay up late working or studying.", "I burned the midnight oil before my exam."],
   [/\b(?:pull(?:ed|ing)? an all[- ]nighter)\b/i, "night", "Pull an all-nighter", "Stay awake all night to get something done.", "We pulled an all-nighter to finish the report."],
-  [/\b(?:break|broke|breaking|broken) the ice\b/i, "talk", "Break the ice", "Help people feel comfortable when they first meet.", "I asked about the music to break the ice."],
+  [/\b(?:break|broke|breaking|broken) the ice\b/i, "talk", "Break the ice", "Help people feel comfortable when they first meet.", "I told a joke to break the ice."],
   [/\b(?:on the same page)\b/i, "talk", "On the same page", "Share the same understanding.", "Let’s check we’re on the same page before we start."],
   [/\b(?:bring|brought|bringing) up (?:a |the |an )?(?:topic|issue|subject|concern|idea)\b/i, "talk", "Bring up", "Start talking about a subject.", "She brought up the issue at lunch."],
   [/\b(?:put(?:ting)? (?:it |the meeting )?off|postpon(?:e|es|ing|ed))\b/i, "calendar", "Postpone", "Move a plan to a later time.", "We put off the meeting until Friday."],
@@ -66,13 +72,14 @@ const vocabulary: Record<string, Scene> = {
 };
 
 export function activityLesson(title: string, content: string): VisualLesson {
-  const text = content.replace(/\s+/g," ").trim().slice(0,1600);
-  return { title: title.trim().slice(0,100) || "Learning in context", meaning: text, example: "", scene:"definition" };
+  const text = content.replace(/\s+/g, " ").trim().slice(0, 1600);
+  return { title: title.trim().slice(0, 100) || "Learning in context", meaning: text, example: "", scene: "definition", context: true };
 }
 
 export function lessonForReply(reply: string, student = ""): VisualLesson | undefined {
   const text = reply.replace(/’/g, "'").replace(/\s+/g, " ").trim();
-  if (!text || /\b(?:i (?:missed|didn't catch) (?:that|the end)|what you mean by|say (?:that|it) (?:again|once more)|finish (?:just )?(?:your|the) (?:thought|last part))\b/i.test(text)) return;
+  const visualRequest = requestedVisual(student);
+  if (!text || /\b(?:which (?:word|phrase|expression|sentence)|could you spell|i(?:'m| am) (?:not sure|unsure) (?:what|which)|i (?:missed|didn't catch) (?:that|the end)|what you mean by|say (?:that|it) (?:again|once more)|finish (?:just )?(?:your|the) (?:thought|last part))\b/i.test(text)) return;
   const definition = text.match(/(?:^|[.!?]\s+)(?:the (?:word|phrase|idiom) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,7})["”']?\s+(?:means|refers to|is (?:an idiom|a phrase) (?:for|meaning))\s+/i);
   const named = text.match(/\b(?:the (?:single )?(?:word|phrase|idiom)|(?:word|phrase|idiom) to practise is)\s+["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})["”']?(?=[.,!?;:]|\s+(?:means|sounds|is|in Hindi|in English|again)\b|$)/i);
   const quoted = text.match(/\b(?:try saying|use the phrase|repeat after me|practise the phrase|practice the phrase)\s*[:,-]?\s*["“]([^"”]{2,80})["”]/i);
@@ -80,19 +87,23 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   if (target && isBasicVisualTarget(target)) return;
   const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
-  const contextual = /\b(?:imagine (?:you|we|a|that)|suppose (?:you|we|that)|let's (?:role.play|pretend|act out|tell a story)|you are at|here is a situation|role.play|picture yourself|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|story:|in a real situation)\b/i.test(text);
-  if (!teaching && !requested && !contextual) return;
-  // A simple self-introduction or an unrelated example must not open a card.
-  if (!target && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
+  const contextual = /\b(?:imagine|suppose|let's (?:pretend|act out|tell a story)|you(?: are|'re) (?:at|in) (?:an? |the )?|here(?: is|'s) (?:a |the )?(?:situation|scenario|story)|role[ -]?play|picture (?:this|yourself|your|a)|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|in a real situation)\b/i.test(text);
+  const scenarioRequest = /\b(?:role[ -]?play|tell (?:me |us )?(?:a |another )?story|another example|give me an example|explain (?:it|that) more simply)\b/i.test(student);
+  if (!teaching && !requested && !contextual && !visualRequest && !scenarioRequest) return;
+  if (!target && !visualRequest && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
   for (const [pattern, scene, title, meaning, example] of lessons) {
     if (!pattern.test(target || text) && !(requested && pattern.test(student) && pattern.test(text))) continue;
-    if (!target && !teaching && !pattern.test(student)) continue;
+    if (!target && !teaching && !pattern.test(student) && !visualRequest) continue;
     if (title === "Miss the bus" && /\b(?:chance|opportunity)\b/i.test(text)) continue;
     const word = WORD_MAP.get(title.toLowerCase());
-    return { title, scene, meaning, example, word };
+    // Teach the example the learner actually heard, when it uses this expression.
+    const heard = text.match(/\bfor example[,:]?\s+([^.!?]+[.!?]?)/i)?.[1];
+    return { title, scene, meaning, example: heard && pattern.test(heard) ? heard : example, word };
   }
-  const meaningfulContext = contextual || (requestedVisual(student) && /\b(?:for example|for instance|imagine|means|refers to|picture|consider|suppose|first|then)\b/i.test(text));
-  if (!target) return meaningfulContext && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
+  const illustrated = (visualRequest && text.length >= 8)
+    || (text.length >= 28 && (contextual || scenarioRequest || /\b(?:try saying|for example|instead of|you (?:can|could) say|a better way)\b/i.test(text)));
+  const context = illustrated ? activityLesson("Learning in context", text) : undefined;
+  if (!target) return context;
   const word = WORD_MAP.get(target);
   const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
   const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
@@ -107,34 +118,61 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
       return { title: target.charAt(0).toUpperCase() + target.slice(1), meaning, example, scene: "definition" };
     }
   }
-  return meaningfulContext && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
+  return context;
 }
 
 export function requestedVisual(text: string): boolean {
-  return /\b(?:gifs?|animations?|animated (?:scene|example|visual)|visual explanation|show (?:me )?(?:a |an )?(?:picture|scene|illustration))\b|एनिमेशन|चित्र|जीआईएफ/i.test(text);
+  return /\b(?:gifs?|animations?|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|एनिमेशन|चित्र|जीआईएफ/i.test(text);
 }
 
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
-  const meaningRequest = /\b(?:meaning of|what (?:does|is)|define|explain)\s+["']?([a-z][a-z'-]{3,})\b/i.exec(student);
   const explicit = requestedVisual(student);
-  if (!explicit && !meaningRequest) return;
-  // A named word in the latest question wins over older conversation context.
-  const named = meaningRequest?.[1];
-  if (named && !/^(?:this|that|with|what|your|these|those|does|mean|using|please)$/i.test(named)) {
-    const match = lessons.find(([pattern]) => pattern.test(named));
-    if (match && !isBasicVisualTarget(named)) {
-      const [, scene, title, meaning, example] = match;
-      return { title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) };
-    }
-    // Do not return an unrelated older visual for a new word.
-    if (!explicit || !/\b(?:this|that|it)\b/i.test(student)) return;
+  const question = student.replace(/’/g, "'").replace(/\s+/g, " ").trim();
+  const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain)\b|मतलब|अर्थ/i.test(question);
+  if (!explicit && !asksMeaning) return;
+
+  // Match the entire expression first. Only a request without a new subject can refer back.
+  const subject = question
+    .replace(/^.*?\b(?:meaning of|what does|what is(?: the meaning of)?|define|explain|(?:gifs?|animations?|picture|illustration|visual) (?:of|for|about|showing))\s+/i, "")
+    .replace(/^(?:the )?(?:word|idiom|phrase)\s+/i, "")
+    .replace(/\s+(?:with|using|in) (?:an? )?(?:gif|animation|picture|illustration|visual)\b.*$/i, "")
+    .replace(/\s+in (?:hindi|english|bengali|tamil|telugu|kannada|malayalam|marathi|punjabi|gujarati|odia|assamese|urdu)(?: please)?[?.!]*$/i, "")
+    .replace(/\s+(?:mean|please)[?.!]*$/i, "")
+    .replace(/^["'“‘]+|["'”’?.!]+$/g, "").trim();
+  const match = lessons.find(([pattern]) => {
+    const hit = pattern.exec(subject);
+    return hit && (hit[0].length === subject.length || (explicit && !/\b(?:instead of|rather than|not)\b/i.test(subject)));
+  });
+  if (match) {
+    const [, scene, title, meaning, example] = match;
+    return { title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) };
   }
+  const entry = WORD_MAP.get(subject.toLowerCase());
+  if (entry && !isBasicVisualTarget(subject)) return lessonForReply(entry.word + " means " + entry.meaning);
   if (!explicit) return;
-  for (const turn of [...history].reverse().slice(0, 6)) {
-    if (turn.role !== "ai") continue;
-    const visual = turn.visual ?? lessonForReply(turn.text, "explain");
-    if (visual) return visual;
-  }
+
+  const remaining = question.toLowerCase()
+    .replace(/\b(?:can|could|would|you|please|i|me|my|a|an|the|and|or|with|using|in|as|of|for|to|want|like|see|have|give|use|that|it|this|one|last|previous|same|word|phrase|expression|sentence|example|again|explain|show|play|replay|send|gifs?|animations?|animated|animate|visuals?|visually|visuali[sz]e|picture|scene|illustration|explanation)\b/g, "")
+    .replace(/(?:एनिमेशन|चित्र|जीआईएफ|दिखाओ|दिखाइए|इसका|इसे|मुझे|फिर से)/gu, "");
+  if (/[\p{L}\p{N}]/u.test(remaining)) return;
+  const last = [...history].reverse().find(turn => turn.role === "ai");
+  if (!last) return;
+  return last.visual ?? lessonForReply(last.text, "show a visual");
+}
+
+// Each new situation deserves its own scene, even if the generic heading is unchanged.
+export function sameVisual(a: VisualLesson | undefined, b: VisualLesson) {
+  return a?.scene === b.scene && a.title === b.title && a.meaning === b.meaning && a.example === b.example;
+}
+
+export function recallExample(lesson: VisualLesson) {
+  if (!lesson.example) return;
+  if (lesson.title === "Borrow or lend") return "Can I ____ your book? Yes, I can ____ it to you.";
+  if (lesson.title === "On time or in time") return "The train left ____. We arrived just ____ to catch it.";
+  const target = (lesson.word?.word ?? lesson.title).toLowerCase().replace(/’/g, "'");
+  const at = lesson.example.toLowerCase().replace(/’/g, "'").indexOf(target);
+  if (at < 0 || /[a-z]/i.test(lesson.example[at - 1] ?? "") || /[a-z]/i.test(lesson.example[at + target.length] ?? "")) return;
+  return lesson.example.slice(0, at) + "____" + lesson.example.slice(at + target.length);
 }
 
 export function teacherTurn(text: string, live: boolean, student = ""): ConversationTurn {

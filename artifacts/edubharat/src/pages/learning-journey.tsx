@@ -1384,7 +1384,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
                         disabled={planStreaming || planSaved}
                         onClick={() => {
                           save({
-                            tool: "Self learning journey",
+                            tool: "Learning Journey",
                             title: `30-Day ${effectiveStage} English Plan`,
                             content: formatGeneratedText(planText),
                           });

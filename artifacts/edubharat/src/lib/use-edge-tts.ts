@@ -13,6 +13,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 
 export type VoiceGender = "male" | "female" | "auto";
 
+// Shared by the opening sentence and its queued continuation, never by separate turns.
+export type LivePlayback = { deadline: number; deviceVoice?: SpeechSynthesisVoice };
+
 export type GoogleSpeakOptions = {
   voiceGender?: VoiceGender;
   /** playbackRate multiplier — defaults to a natural, moderately brisk 1.15x */
@@ -30,6 +33,9 @@ export type GoogleSpeakOptions = {
   speechStyle?: string;
   /** Fast live interview turns use local speech if the network misses this budget. */
   firstAudioTimeoutMs?: number;
+  streamAudio?: boolean;
+  livePlayback?: LivePlayback;
+  onAudioStart?: () => void;
   /**
    * Native/helper language name (e.g. "Malayalam"). When supplied, the API
    * server splits a mixed reply into native-script and English runs and voices
@@ -504,21 +510,29 @@ function isAllowedLockedVoice(
   return false;
 }
 
-function chooseBrowserVoice(language: string, gender: "male" | "female"): SpeechSynthesisVoice | null {
+function matchesGender(voice: SpeechSynthesisVoice, gender: "male" | "female") {
+  const hint = gender === "female"
+    ? /\b(?:female|woman|zira|samantha|susan|karen|veena|heera|lekha|neerja|swara)\b/i
+    : /\b(?:male|man|david|daniel|alex|ravi|rishi|prabhat|madhur)\b/i;
+  return hint.test(voice.name);
+}
+
+function chooseBrowserVoice(language: string, gender: "male" | "female", localOnly = false): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices();
   if (voices.length === 0) return null;
   const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
   const languagePrefix = languageCode.slice(0, 2).toLowerCase();
   const languageVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(languagePrefix));
+  if (localOnly) {
+    const matching = languageVoices.filter(v => v.localService && matchesGender(v, gender));
+    return matching.find(v => v.lang.toLowerCase() === languageCode.toLowerCase()) ?? matching[0] ?? null;
+  }
   const exactVoices = languageVoices.filter(voice => voice.lang.toLowerCase() === languageCode.toLowerCase());
   const candidates = exactVoices.length > 0 ? exactVoices : languageVoices.length > 0
     ? languageVoices
     : voices.filter((voice) => voice.lang.toLowerCase().startsWith("en"));
-  const genderHints = gender === "female"
-    ? /\b(?:female|woman|zira|samantha|susan|karen|veena|heera|lekha|neerja|swara)\b/i
-    : /\b(?:male|man|david|daniel|alex|ravi|rishi|prabhat|madhur)\b/i;
-  return candidates.find((voice) => genderHints.test(`${voice.name} ${voice.lang}`))
+  return candidates.find(voice => matchesGender(voice, gender))
     ?? candidates.find((voice) => voice.localService)
     ?? candidates[0]
     ?? null;
@@ -549,11 +563,11 @@ function speakWithBrowserFallback(
     const utterance = new SpeechSynthesisUtterance(text);
     const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
     utterance.lang = languageCode;
-    const selected = chooseBrowserVoice(language, gender);
-    if (locked) {
-      const hint = gender === "female" ? /\b(?:female|woman|zira|samantha|susan|karen|veena|heera|lekha|neerja|swara)\b/i : /\b(?:male|man|david|daniel|alex|ravi|rishi|prabhat|madhur)\b/i;
-      if (!selected || !selected.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase()) || !hint.test(selected.name)) return false;
-    }
+    const pinned = options.livePlayback?.deviceVoice;
+    const selected = pinned?.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase())
+      ? pinned : chooseBrowserVoice(language, gender);
+    if (locked && (!selected || !selected.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase())
+        || !matchesGender(selected, gender))) return false;
     utterance.voice = selected;
     utterance.rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
     utterance.pitch = Math.max(0.5, Math.min(options.pitch ?? (gender === "female" ? 1.05 : 0.92), 2));
@@ -572,7 +586,10 @@ function speakWithBrowserFallback(
       boundary = performance.now();
       animation = requestAnimationFrame(animate);
     };
-    utterance.onstart = startMotion;
+    utterance.onstart = () => {
+      if (generation === _speakGen) options.onAudioStart?.();
+      startMotion();
+    };
     utterance.onresume = startMotion;
     utterance.onboundary = () => { boundary = performance.now(); };
     utterance.onpause = () => {
@@ -593,7 +610,7 @@ function speakWithBrowserFallback(
     utterance.onerror = () => { options.onAudioError?.("Device voice could not play. Tap Listen to retry."); finish(); };
     _browserUtterance = utterance;
     window.speechSynthesis.speak(utterance);
-    console.warn(`[TTS] Google Cloud failed; using browser voice fallback (${languageCode})`);
+    console.info(`[TTS] Device voice fallback (${languageCode})`);
     return true;
   } catch {
     _browserUtterance = null;
@@ -703,6 +720,7 @@ async function playPcmStreamResponse(
   hangTimer: ReturnType<typeof setTimeout>,
   onSuccess: () => void,
   onFailure: () => void,
+  options: GoogleSpeakOptions,
 ): Promise<void> {
   const ctx = getPlayableAudioCtx();
   if (ctx && ctx.state === "suspended") {
@@ -710,11 +728,14 @@ async function playPcmStreamResponse(
   }
   const reader = res.body?.getReader();
   if (!ctx || ctx.state !== "running" || !reader) {
+    clearTimeout(hangTimer);
+    void reader?.cancel().catch(() => {});
     onFailure();
     return;
   }
 
-  let firstChunkCleared = false;
+  let streamStarted = false;
+  let playbackStarted = false;
   let leftover = new Uint8Array(0);
   let nextStartTime = Math.max(ctx.currentTime + 0.015, ctx.currentTime);
   let totalScheduled = 0;
@@ -727,14 +748,19 @@ async function playPcmStreamResponse(
   const tick = () => {
     if (doneCalled || myGen !== _speakGen) return;
     const now = ctx.currentTime;
-    const active = scheduledWindows.find((w) => now >= w.start && now <= w.end);
-    if (active) {
+    while (scheduledWindows.length && scheduledWindows[0]!.end < now) scheduledWindows.shift();
+    const active = scheduledWindows[0];
+    if (!playbackStarted && active && now >= active.start && active.rms > 0.003) {
+      playbackStarted = true;
+      options.onAudioStart?.();
+    }
+    if (active && now >= active.start) {
       publishMouthLevel({
         openness: Math.min(1, Math.pow(active.rms * 3.8, 0.6)),
         width: Math.min(1, active.zcRatio * 1.4),
         question,
       });
-    } else if (scheduledWindows.some((w) => w.end > now)) {
+    } else {
       publishMouthLevel(CLOSED_MOUTH);
     }
     animation = requestAnimationFrame(tick);
@@ -758,11 +784,6 @@ async function playPcmStreamResponse(
         return;
       }
       if (done) break;
-      if (!firstChunkCleared) {
-        firstChunkCleared = true;
-        clearTimeout(hangTimer);
-        console.info("[voice-latency] audio-playback-start (pcm-stream)");
-      }
       const combined = new Uint8Array(leftover.length + value.length);
       combined.set(leftover, 0);
       combined.set(value, leftover.length);
@@ -773,16 +794,7 @@ async function playPcmStreamResponse(
       const sampleCount = evenLen / 2;
       const view = new DataView(combined.buffer, combined.byteOffset, evenLen);
       const floatBuf = new Float32Array(sampleCount);
-      let sumSq = 0;
-      let zc = 0;
-      let prev = 0;
-      for (let i = 0; i < sampleCount; i++) {
-        const s = view.getInt16(i * 2, true) / 32768;
-        floatBuf[i] = s;
-        sumSq += s * s;
-        if (i > 0 && (s >= 0) !== (prev >= 0)) zc++;
-        prev = s;
-      }
+      for (let i = 0; i < sampleCount; i++) floatBuf[i] = view.getInt16(i * 2, true) / 32768;
       const audioBuffer = ctx.createBuffer(1, sampleCount, 24000);
       audioBuffer.getChannelData(0).set(floatBuf);
       const source = ctx.createBufferSource();
@@ -790,26 +802,41 @@ async function playPcmStreamResponse(
       source.playbackRate.value = rate;
       source.connect(ctx.destination);
       const startAt = Math.max(ctx.currentTime + 0.01, nextStartTime);
-      const dur = audioBuffer.duration / rate;
-      nextStartTime = startAt + dur;
-      scheduledWindows.push({
-        start: startAt,
-        end: nextStartTime,
-        rms: Math.sqrt(sumSq / sampleCount),
-        zcRatio: zc / Math.max(1, sampleCount),
-      });
+      source.start(startAt);
+      if (!streamStarted) {
+        streamStarted = true;
+        clearTimeout(hangTimer);
+      }
+      nextStartTime = startAt + audioBuffer.duration / rate;
+      // Network chunks can span whole sentences. Drive the mouth from 20 ms of sound at a time.
+      const hop = Math.round(24000 * ENVELOPE_HOP_SEC);
+      for (let pos = 0; pos < sampleCount; pos += hop) {
+        const stop = Math.min(pos + hop, sampleCount);
+        let sumSq = 0, crossings = 0;
+        for (let i = pos; i < stop; i++) {
+          const value = floatBuf[i]!;
+          sumSq += value * value;
+          if (i > pos && (value >= 0) !== (floatBuf[i - 1]! >= 0)) crossings++;
+        }
+        scheduledWindows.push({
+          start: startAt + pos / (24000 * rate),
+          end: startAt + stop / (24000 * rate),
+          rms: Math.sqrt(sumSq / (stop - pos)),
+          zcRatio: crossings / (stop - pos),
+        });
+      }
       totalScheduled += 1;
       _activePcmSources.push(source);
       source.onended = () => {
+        source.disconnect();
         totalScheduled -= 1;
         _activePcmSources = _activePcmSources.filter((s) => s !== source);
         maybeFinish();
       };
-      source.start(startAt);
     }
     clearTimeout(hangTimer);
     streamEnded = true;
-    if (scheduledWindows.length === 0) {
+    if (!streamStarted) {
       cancelAnimationFrame(animation);
       if (!doneCalled) {
         doneCalled = true;
@@ -820,8 +847,14 @@ async function playPcmStreamResponse(
     maybeFinish();
   } catch {
     clearTimeout(hangTimer);
-    cancelAnimationFrame(animation);
-    if (!doneCalled && myGen === _speakGen) {
+    if (myGen !== _speakGen || doneCalled) return;
+    if (streamStarted) {
+      // Drain scheduled speech before releasing the mic. Replaying the clip here would echo.
+      options.onAudioError?.("Audio was interrupted. Tap Listen to replay.");
+      streamEnded = true;
+      maybeFinish();
+    } else {
+      cancelAnimationFrame(animation);
       doneCalled = true;
       onFailure();
     }
@@ -857,23 +890,34 @@ function playChunkChain(
   const language = chunk.language;
   const ctrl = new AbortController();
   _abort = ctrl;
+  const playback = options.livePlayback;
+  const fallbackLanguage = options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText)
+    ? options.nativeLanguage : language;
+  // Reserve time for device startup. Without a suitable installed voice, keep the network
+  // request alive so that a slow connection cannot silence the teacher.
+  const backup = playback && !index && !options.queueSpeech
+    ? chooseBrowserVoice(fallbackLanguage, gender, true) : null;
+  const timeout = backup && playback ? Math.max(0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
   const hangTimer = setTimeout(() => {
-    if (_abort === ctrl) {
-      console.error("[TTS] TTS request timed out", options.firstAudioTimeoutMs ?? 15_000);
-      ctrl.abort();
-    }
-  }, options.firstAudioTimeoutMs ?? 15_000);
+    if (_abort !== ctrl || myGen !== _speakGen) return;
+    if (backup && playback) playback.deviceVoice = backup;
+    ctrl.abort();
+  }, timeout);
   const next = () => playChunkChain(chunks, index + 1, myGen, gender, options, onAllDone);
   const useFallbackThenNext = () => {
     if (myGen !== _speakGen) return;
-    const native = options.nativeLanguage;
-    const fallbackLanguage = native && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText) ? native : language;
     if (speakWithBrowserFallback(chunkText, fallbackLanguage, gender, options, next)) return;
     options.onAudioError?.("Teacher audio is temporarily unavailable. Tap Listen to retry.");
     next();
   };
+  if (playback?.deviceVoice && playback.deviceVoice.lang.toLowerCase().startsWith(
+    (BROWSER_LANGUAGE_CODES[fallbackLanguage] ?? "en-IN").slice(0, 2).toLowerCase())) {
+    clearTimeout(hangTimer);
+    useFallbackThenNext();
+    return;
+  }
   const retry = () => {
-    if (attempt >= 1) return false;
+    if (ctrl.signal.aborted || attempt >= 1) return false;
     setTimeout(
       () => playChunkChain(chunks, index, myGen, gender, options, onAllDone, attempt + 1),
       40,
@@ -892,14 +936,17 @@ function playChunkChain(
     const inFlight = _audioBlobInFlight.get(blobCacheKey);
     if (inFlight) {
       const hit = await inFlight;
+      if (myGen !== _speakGen) return null;
+      if (ctrl.signal.aborted) throw new DOMException("Playback deadline", "AbortError");
       if (hit) return hit;
     }
     const playableCtx = getPlayableAudioCtx();
     if (playableCtx?.state === "suspended") {
       await playableCtx.resume().catch(() => {});
     }
-    // Prefer complete audio files to avoid truncated PCM on provider failure.
-    const canStreamPcm = false;
+    // Only stream the first live clip on an unlocked device. Retries use a complete file.
+    const canStreamPcm = Boolean(options.streamAudio && !options.queueSpeech && !index && !attempt
+      && playableCtx?.state === "running" && playableCtx.createBufferSource);
     const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
       const providerError = ctrl.signal.aborted
@@ -953,6 +1000,7 @@ function playChunkChain(
           if (retry()) return;
           useFallbackThenNext();
         },
+        options,
       );
       return "pcm-handled";
     }
@@ -1079,6 +1127,7 @@ function playChunkChain(
           };
           contextPlayback = { context, start: context.currentTime };
           source.start();
+          options.onAudioStart?.();
           _activePcmSources.push(source);
           _preferActivatedContext = true;
           return true;
@@ -1093,6 +1142,7 @@ function playChunkChain(
       audio.onerror = failed;
       try {
         await audio.play();
+        if (myGen === _speakGen && !finished) options.onAudioStart?.();
         console.info("[voice-latency] audio-playback-start");
       } catch (playErr) {
         if (finished || myGen !== _speakGen) return;
@@ -1107,7 +1157,7 @@ function playChunkChain(
     .catch((err) => {
       clearTimeout(hangTimer);
       if (myGen !== _speakGen) return;
-      console.error("[TTS] Google TTS fetch failed", err);
+      if (!playback?.deviceVoice) console.error("[TTS] Google TTS fetch failed", err);
       // A timeout already consumed the full provider wait window. Retrying an
       // aborted request doubles the delay and can reopen the microphone while
       // a stale audio request is still in flight.
@@ -1195,6 +1245,15 @@ export function useGoogleTTS() {
         return;
       }
 
+      if (options.onAudioStart) {
+        const report = options.onAudioStart;
+        let reported = false;
+        options = { ...options, onAudioStart: () => {
+          if (reported) return;
+          reported = true;
+          report();
+        } };
+      }
       const wasActive = _queueActive || _speechQueue.length > 0;
       _speechQueue.push({
         chunks,
@@ -1208,7 +1267,7 @@ export function useGoogleTTS() {
           onEnd?.();
         },
       });
-      if (wasActive && chunks[0]) {
+      if (wasActive && chunks[0] && !options.livePlayback?.deviceVoice) {
         void prefetchChunkToCache(chunks[0], gender, options);
       }
       runNextQueuedSpeech();

@@ -644,6 +644,7 @@ async function requestGroqStream(
   system: string | null | undefined,
   maxTokens: number,
   onText: (text: string) => void,
+  firstTokenSignal?: AbortSignal,
 ): Promise<string> {
   const messages = [
     ...(system ? [{ role: "system", content: system }] : []),
@@ -663,7 +664,7 @@ async function requestGroqStream(
       ...(GROQ_MODEL.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
       stream: true,
     }),
-    signal: AbortSignal.timeout(15000),
+    signal: firstTokenSignal ? AbortSignal.any([firstTokenSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -680,10 +681,15 @@ async function streamGroq(
   maxTokens: number,
   state: { wrote: boolean },
 ) {
+  // Only bound the wait before the first word. Never switch providers mid-sentence.
+  const first = req.query.fast === "1" ? new AbortController() : undefined;
+  const timer = first && setTimeout(() => first.abort(), 1200);
   const text = await requestGroqStream(prompt, system, maxTokens, (text) => {
+    if (!text) return;
+    clearTimeout(timer);
     state.wrote = true;
     res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
-  });
+  }, first?.signal).finally(() => clearTimeout(timer));
   if (!text.trim()) throw new Error("Groq returned an empty response");
   res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
   res.end();

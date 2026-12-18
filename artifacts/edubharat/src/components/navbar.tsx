@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
+import * as Popover from "@radix-ui/react-popover";
 import {
   Bookmark,
   LogIn,
@@ -39,15 +40,19 @@ const NAV_TABS = [
   { href: "/progress", label: "My Progress", shortLabel: "Progress", icon: BarChart2 },
 ] as const;
 
+export const PRO_LINKS = [
+  { href: "/tools-pro", label: "Pro English tools", icon: Sparkles },
+  { href: "/resume-intelligence", label: "Resume Intelligence", icon: FileText },
+  { href: "/communication-check", label: "Communication Check", icon: MessageCircle },
+  { href: "/learning-journey", label: "Self learning journey", icon: Route },
+] as const;
+
 const PRODUCT_LINKS = [
   { href: "/english-guru/app", label: "English Guru Live", icon: Mic },
   { href: "/english-guru/roadmap", label: "Lessons & 7 Activities", icon: BookOpen },
   { href: "/interview-ace", label: "Interview Ace", icon: MessageCircle },
   { href: "/rozgar-samachar", label: "Rozgar Samachar (Jobs)", icon: Newspaper },
-  { href: "/tools-pro", label: "Pro English tools", icon: Sparkles },
-  { href: "/resume-intelligence", label: "Resume Intelligence", icon: FileText },
-  { href: "/communication-check", label: "Communication Check", icon: MessageCircle },
-  { href: "/learning-journey", label: "Self learning journey", icon: Route },
+  ...PRO_LINKS,
 ] as const;
 
 const SECONDARY_LINKS = [
@@ -56,7 +61,7 @@ const SECONDARY_LINKS = [
   { href: "/pricing", label: "Pricing", icon: Tag },
 ] as const;
 
-export function Navbar() {
+export function Navbar({ showExplorePro = false }: { showExplorePro?: boolean }) {
   const [location] = useLocation();
   const { items } = useHistory();
   const { user, logout } = useAuth();
@@ -64,7 +69,6 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
-  const productsMenuRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const isB2BRoute = location.startsWith("/b2b");
 
@@ -114,17 +118,6 @@ export function Navbar() {
       previouslyFocusedRef.current = null;
     };
   }, [open]);
-  useEffect(() => {
-    if (!productsOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (productsMenuRef.current && !productsMenuRef.current.contains(event.target as Node)) {
-        setProductsOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [productsOpen]);
-
   const isActive = (href: string) => location === href;
   const pathOnly = location.split("?")[0] ?? "/";
 
@@ -141,7 +134,7 @@ export function Navbar() {
   return (
     <>
       <nav className="leadonto-navbar w-full max-w-full border-b sticky top-0 z-50 overflow-visible bg-white text-[#17204d]">
-        <div className="container relative mx-auto flex w-full min-w-0 max-w-6xl items-center gap-1.5 px-3 sm:gap-2.5 sm:px-4 h-12 md:h-13 overflow-visible">
+        <div className="container @container relative mx-auto flex w-full min-w-0 max-w-6xl items-center gap-1.5 px-3 sm:gap-2.5 sm:px-4 h-12 md:h-13 overflow-visible">
           {/* Logo */}
           <Link
             href="/"
@@ -162,15 +155,15 @@ export function Navbar() {
                   <Link
                     key={href}
                     href={linkFor(href)}
-                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-2 lg:px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-1.5 @min-[880px]:px-2 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
                       active
                         ? "bg-primary/10 text-primary"
                         : "text-secondary/85 hover:bg-muted/60 hover:text-secondary"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="lg:hidden">{shortLabel}</span>
-                    <span className="hidden lg:inline">{label}</span>
+                    <Icon className="hidden h-3.5 w-3.5 shrink-0 @min-[880px]:inline" />
+                    <span className="@min-[1100px]:hidden">{shortLabel}</span>
+                    <span className="hidden @min-[1100px]:inline">{label}</span>
                   </Link>
                 );
               })}
@@ -180,6 +173,43 @@ export function Navbar() {
           {/* Spacer */}
           <div className="flex-1" />
 
+          {showExplorePro && (
+            <Popover.Root open={productsOpen} onOpenChange={setProductsOpen}>
+              <Popover.Trigger
+                type="button"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-orange-200/45 bg-orange-100/10 px-2 text-xs font-bold !text-orange-100 hover:bg-orange-100/20 focus-visible:outline-2 focus-visible:outline-orange-200 data-[state=open]:bg-orange-100/20 sm:px-3"
+              >
+                <Sparkles aria-hidden="true" className="hidden h-3.5 w-3.5 text-orange-300 min-[400px]:block md:max-lg:hidden" />
+                Explore Pro
+                <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${productsOpen ? "rotate-180" : ""}`} />
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  aria-label="Explore Pro"
+                  sideOffset={8}
+                  collisionPadding={10}
+                  className="z-[60] grid max-h-[var(--radix-popover-content-available-height)] w-[min(18rem,calc(100vw-20px))] gap-1 overflow-y-auto rounded-2xl border border-orange-200 bg-white p-1.5 text-secondary shadow-xl"
+                >
+                  {PRO_LINKS.map(({ href, label, icon: Icon }) => {
+                    const active = pathOnly === href || pathOnly.startsWith(href + "/");
+                    return (
+                      <Link
+                        key={href}
+                        href={withAcquisition(href)}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => setProductsOpen(false)}
+                        className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold hover:bg-orange-50 focus-visible:outline-2 focus-visible:outline-orange-500 aria-[current=page]:bg-orange-100"
+                      >
+                        <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-orange-600" />
+                        {label}
+                      </Link>
+                    );
+                  })}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
+
           {/* Right actions (tablet & desktop) */}
           {!isB2BRoute && (
             <div className="hidden md:flex items-center gap-1.5 lg:gap-2 shrink-0">
@@ -187,9 +217,9 @@ export function Navbar() {
                 <Link
                   href="/admin"
                   title="Admin Panel"
-                  className="inline-flex min-h-10 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700 hover:bg-violet-100 whitespace-nowrap"
+                  className="inline-flex min-h-10 items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-1 text-xs font-bold !text-violet-800 hover:bg-violet-100 whitespace-nowrap"
                 >
-                  <Shield className="h-3 w-3" />
+                  <Shield className="hidden h-3 w-3 @min-[880px]:inline" />
                   Admin
                 </Link>
               )}
@@ -228,18 +258,19 @@ export function Navbar() {
                         <User className="h-3 w-3 text-primary" />
                       </div>
                     )}
-                    <span className="hidden lg:inline max-w-[90px] truncate text-xs font-semibold text-secondary">
+                    <span className="hidden @min-[1060px]:inline max-w-[60px] truncate text-xs font-semibold text-white">
                       {user.name ?? user.email}
                     </span>
                   </Link>
                   <Button
                     variant="outline"
                     size="sm"
+                    aria-label="Sign out"
                     className="h-10 px-2.5 text-xs font-semibold text-muted-foreground hover:text-destructive whitespace-nowrap"
                     onClick={logout}
                   >
                     <LogOut className="mr-1 h-3.5 w-3.5" />
-                    <span className="hidden lg:inline">Sign out</span>
+                    <span className="hidden @min-[950px]:inline">Sign out</span>
                   </Button>
                 </div>
               ) : (
@@ -268,12 +299,12 @@ export function Navbar() {
             {!isB2BRoute && !user && (
               <Link
                 href={withAcquisition(`/login?returnTo=${encodeURIComponent(location)}`)}
-                className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold !text-[#17204d] shadow-xs transition-colors hover:bg-slate-100"
                 aria-label="Sign in"
                 title="Sign in"
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0 !text-[#17204d]" />
-                <span className="!text-[#17204d] whitespace-nowrap">Sign in</span>
+                <span className="hidden min-[360px]:inline !text-[#17204d] whitespace-nowrap">Sign in</span>
               </Link>
             )}
             <button
