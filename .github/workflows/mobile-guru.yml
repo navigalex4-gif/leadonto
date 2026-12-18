@@ -11,11 +11,11 @@ jobs:
       - name: Prepare synthetic microphone and audio monitor
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq espeak-ng pulseaudio pulseaudio-utils
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils
           npm install --no-save playwright-core@1.56.1
-          espeak-ng -v hi -s 134 -w 1.wav "अरे बोलो सर"
-          espeak-ng -v hi -s 115 -w 2.wav "जी हाँ"
-          espeak-ng -s 140 -w 3.wav "Show me a GIF of break the ice."
+
+
+
       - name: Measure speech end to first output
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -45,7 +45,7 @@ jobs:
             p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             const student=[];
-            for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.']){
+            for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.', 'I met a new colleague at work today.', 'What does oblivious mean?']){
               const reply=await p.request.post('https://leadonto.com/api/tts?voice=guru',{data:{text,language:/[अ-ह]/.test(text)?'Hindi':'English',gender:'male',voiceStyle:'arjun'}});
               if(!reply.ok())throw Error('Student '+reply.status());
               console.log('TEST student',reply.headers()['x-tts-provider'],reply.headers()['x-tts-voice'],reply.headers()['x-tts-fallback']);
@@ -93,9 +93,15 @@ jobs:
                 console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
               };
               let seen=0;
-              for(let i=0;i<106&&seen<3;i++){
+              for(let i=0;i<162&&seen<5;i++){
                 await p.waitForTimeout(500);
-                if(results.length>seen) {seen=results.length;await visual('speech'+seen);}
+                if(results.length>seen) {
+                  seen=results.length;
+                  const info=await visual('speech'+seen);
+                  if(seen<=3 && (!info.visible||!info.source?.includes('talk.gif'))) process.exitCode=1;
+                  if(seen===3 && !/break the ice/i.test(info.latest)) process.exitCode=1;
+                  if(seen===5 && (!info.visible||!info.source?.includes('oblivious.gif'))) process.exitCode=1;
+                }
               }
               console.log('RESULT',JSON.stringify({results,reports}));
               const input=p.locator('.guru-reply-form input');
@@ -105,7 +111,9 @@ jobs:
                 await submit.click({timeout:24000});
                 await p.waitForTimeout(850);
                 const current=await visual('exact'+i);
-                if(!current.visible)process.exitCode=1;
+                if(!current.visible||current.scroll>current.screen)process.exitCode=1;
+                if(i===2&&!current.source?.includes('rain.gif'))process.exitCode=1;
+                if(i===3&&!current.source?.includes('ball'))process.exitCode=1;
                 if(i===2&&current.source?.includes('rain.gif')){
                   const img=box.locator('img[src*="rain.gif"]').first();
                   const one=await img.screenshot();await p.waitForTimeout(350);
@@ -120,7 +128,7 @@ jobs:
                   console.log('TEST ball-motion',x1,x2);if(x1===x2)process.exitCode=1;
                 }
               }
-              if(results.length!==3||reports.length!==3||results.some(t=>t>=3000||t<250))process.exitCode=1;
+              if(results.length!==5||reports.length!==5||results.some(t=>t>=3000||t<250))process.exitCode=1;
             }finally{audio.kill();await browser.close()}
           })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
           JS
