@@ -1030,6 +1030,12 @@ router.post("/tts", async (req, res) => {
     } catch (e) {
       failures.push(e instanceof Error ? e.message : String(e));
     }
+    // A live clip that missed its ~1.7s first-audio budget must not wait on the
+    // slow full-clip Gemini render (up to 12s per model). Edge TTS is the fast
+    // fallback, and it then locks the voice for the rest of the call.
+    if (wantStream) {
+      try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    }
     // Fallback to Gemini TTS then Edge
     try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }

@@ -658,6 +658,14 @@ function contextualNativeTurnFallback(
       ? "आप सही कह रहे हैं—मैं एक ही जवाब दोहरा रही थी। अब मैं आपकी नई बात का सीधा जवाब दूँगी।"
       : "आप सही कह रहे हैं—मैं एक ही जवाब दोहरा रहा था। अब मैं आपकी नई बात का सीधा जवाब दूँगा।";
   }
+  if (
+    language === "Hindi"
+    && /(?:kya\s+(?:karu|karun|bolu|bolun|kahu|kahun|bolna|karna)|kuch\s+(?:samajh|samjh)|samajh\s+nahi|क्या\s*(?:करूँ|करूं|बोलूँ|बोलूं|बोलना|करना)|समझ\s*(?:में\s*)?नहीं)/iu.test(userMessage)
+  ) {
+    // The learner is asking what to do next. Give one concrete, easy step
+    // instead of asking them to point at a word.
+    return "कोई बात नहीं, हम बिल्कुल आसान से शुरू करते हैं। बस यह बोलिए: “Hello, my name is” और उसके बाद अपना नाम जोड़िए।";
+  }
   return NATIVE_TURN_FALLBACKS[language]?.[voiceGender];
 }
 

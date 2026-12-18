@@ -102,7 +102,10 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   }
   const illustrated = (visualRequest && text.length >= 8)
     || (text.length >= 28 && (contextual || scenarioRequest || /\b(?:try saying|for example|instead of|you (?:can|could) say|a better way)\b/i.test(text)));
-  const context = illustrated ? activityLesson("Learning in context", text) : undefined;
+  // Title the card with the sentence or phrase actually being taught, not a generic label.
+  const focus = text.match(/["“]([^"”]{3,80})["”]/)?.[1]?.trim()
+    ?? text.match(/\bfor example[,:]?\s+([^.!?]{6,80})/i)?.[1]?.trim();
+  const context = illustrated ? activityLesson(focus ?? "Learning in context", text) : undefined;
   if (!target) return context;
   const word = WORD_MAP.get(target);
   const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
