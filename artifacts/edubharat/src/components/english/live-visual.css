@@ -81,3 +81,17 @@
 @keyframes lv-nod { 0%, 40%, 100% { transform: rotate(0); } 62% { transform: rotate(7deg); } }
 @keyframes lv-syllable { 0%, 70%, 100% { transform: translateY(0); } 35% { transform: translateY(-5px); } }
 @keyframes lv-thought { from { transform: scale(.6); } to { transform: scale(1); } }
+@keyframes lv-roll {
+  0%, 10% { transform: translate(28px,138px) rotate(-360deg); }
+  70%, 100% { transform: translate(var(--lv-end,164px),138px); }
+}
+@keyframes lv-over {
+  0%, 8% { transform: translate(28px,138px); animation-timing-function: ease-out; }
+  40% { transform: translate(160px,23px); animation-timing-function: ease-in; }
+  72%, 100% { transform: translate(284px,138px); }
+}
+@keyframes lv-onto {
+  0%, 8% { transform: translate(28px,138px); animation-timing-function: ease-out; }
+  45% { transform: translate(82px,45px); animation-timing-function: ease-in; }
+  72%, 100% { transform: translate(164px,67px); }
+}

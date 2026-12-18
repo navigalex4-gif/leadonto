@@ -170,17 +170,43 @@ function GifPoster({ src, title, onError }: { src: string; title: string; onErro
     role="img" aria-label={`Illustration of ${title}`} />;
 }
 
+function TableMotion({direction, playing, sentence}: {direction: string; playing: boolean; sentence: string}) {
+  const [started, setStarted] = useState(playing);
+  useEffect(() => { if (playing) setStarted(true); }, [playing]);
+  const above = direction === "over";
+  const top = direction === "on" || direction === "onto";
+  const end = above ? 284 : direction === "beside" ? 76 : 164;
+  const height = top ? 67 : 138;
+  return <div className="bg-teal-50">
+    <svg viewBox="0 0 320 180" role="img" aria-label={sentence} className="block w-full">
+      <path fill="#d1e5dd" d="M0 151h320v29H0z"/>
+      <path stroke="#885742" strokeWidth="10" d="M106 85v66M222 85v66"/>
+      <rect x="91" y="80" width="146" height="12" rx="5" fill="#bd7852"/>
+      <path d={above ? "M28 138Q160 -92 284 138" : top ? "M28 138Q60 6 164 67" : "M28 138H"+end} fill="none" strokeDasharray="4 5" stroke="#217c78" strokeWidth="2"/>
+      <g style={{transform: "translate("+end+"px,"+height+"px)", animationName: !started ? "none" : above ? "lv-over" : top ? "lv-onto" : "lv-roll", animationDuration: "3.5s", animationIterationCount: "infinite", animationPlayState: playing ? "running" : "paused", ...{ "--lv-end": end+"px" }}}>
+        <circle r="13" fill="#e95932"/><path d="M-10 7Q0 -5 10 -7" stroke="#ffde8d" strokeWidth="4" fill="none"/>
+      </g>
+    </svg>
+    <p className="px-3 pb-2 text-sm font-bold text-teal-900">{sentence}</p>
+  </div>;
+}
+
 export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; className?: string }) {
   const [playing, setPlaying] = useState(() => typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [version, setVersion] = useState(0);
   const [failed, setFailed] = useState(false);
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
-  const needsStoryboard = lesson.scene === "definition" ||
+  const movement = lesson.example.match(/\bball (?:rolls?|rolled|is rolling|bounces?|bounced|is|moves?|moved) (under|over|onto|on|beside) (?:a|the) table\b/i)?.[1]?.toLowerCase();
+  // Use a clip only when its action illustrates the expression itself.
+  const exactClips = ["Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "Break the ice", "At a crossroads", "Postpone", "Bridge the gap"];
+  const needsStoryboard = lesson.scene === "definition" || !exactClips.includes(lesson.title) ||
     (failed && ["onto", "emotion", "oblivious"].includes(lesson.scene));
   return <div className={`min-w-0 ${className}`}>
     <div className="relative overflow-hidden rounded-xl border border-teal-100 bg-teal-50 shadow-2xs">
-      {needsStoryboard ? (
+      {movement ? (
+        <TableMotion key={version} direction={movement} playing={playing} sentence={lesson.example} />
+      ) : needsStoryboard ? (
         <ContextStoryboard key={version} lesson={lesson} playing={playing} />
       ) : !playing && !failed ? (
         <GifPoster src={src} title={lesson.title} onError={() => setFailed(true)} />
@@ -229,10 +255,10 @@ export type LiveVisualActions = {
 function LessonCard({ lesson, language, text, close, actions }: { lesson: VisualLesson; language: string; text: string; close: () => void; actions?: LiveVisualActions }) {
   const [quiz, setQuiz] = useState(false);
   const [saved, setSaved] = useState(false);
-  const blank = recallExample(lesson);
+  const blank = lesson.context ? undefined : recallExample(lesson);
   const spoken = text.toLowerCase().replace(/[’‘]/g, "'");
   const alreadyExplained = spoken.includes(lesson.meaning.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, ""));
-  const practiceLine = lesson.example || lesson.contrast?.say || lesson.title;
+  const practiceLine = lesson.contrast?.say || lesson.example || (lesson.context ? text : lesson.title);
   return (
     <section aria-label="Visual explanation" className="lv-card relative rounded-2xl border border-teal-200 bg-gradient-to-br from-white to-teal-50/40 p-2.5 shadow-sm">
       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -330,7 +356,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, language: s
     return (
       <div className="lv-wrap w-full min-w-0 max-w-3xl text-left">
         {open === turn ? (
-          <LessonCard lesson={turn.visual} language={language} text={turn.text} close={() => setOpen(null)} actions={actions} />
+          <LessonCard key={turn.text} lesson={turn.visual} language={language} text={turn.text} close={() => setOpen(null)} actions={actions} />
         ) : (
           <button type="button" onClick={() => setOpen(turn)}
             className="inline-flex min-h-8 items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950">

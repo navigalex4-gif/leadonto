@@ -2831,10 +2831,10 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
   const hasUserMessages = convHistory.some(m => m.role === "user");
   const feedbackRow = hasUserMessages && convHistory.at(-1)?.role === "ai" && levelCheckQuestionIdx === null && (
     <div role="group" aria-label="How was that explanation?" className="flex flex-wrap items-center gap-1.5">
-      {latestTeacher && !latestTeacher.visual && latestTeacher.text.length >= 24 && (
+      {latestTeacher && !latestTeacher.visual && latestTeacher.text.trim().length >= 3 && (
         <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100"
           onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
-            ? { ...turn, visual: activityLesson("Learning in context", turn.text) }
+            ? { ...turn, visual: teacherTurn(turn.text, true, "show a visual").visual ?? activityLesson("Learning in context", turn.text) }
             : turn))}>
           See it
         </button>

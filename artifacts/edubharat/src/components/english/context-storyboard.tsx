@@ -12,6 +12,35 @@ const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 
 // Direction matters for language contrasts. Keep these demonstrations deterministic.
 const comparisons: Record<string, Plan> = {
+  "reliable": { setting: "office", frames: [
+    { action: "talk", prop: "clock", caption: "Anita promises to send the report by noon." },
+    { action: "write", prop: "laptop", caption: "At 11:45 she sends it, just as she promised." },
+    { action: "receive", prop: "document", caption: "Her team can count on her. Anita is reliable." },
+  ] },
+  "opportunity": { setting: "office", frames: [
+    { action: "notice", prop: "document", caption: "An internship opens at a design studio." },
+    { action: "write", prop: "laptop", caption: "I apply. It’s an opportunity to learn from designers." },
+  ] },
+  "confident": { setting: "classroom", frames: [
+    { action: "practice", prop: "document", caption: "Riya practises her speech with notes." },
+    { action: "talk", prop: "none", caption: "Now she feels confident enough to speak without them." },
+  ] },
+  "Meticulous": { setting: "office", frames: [
+    { action: "write", prop: "document", caption: "Ravi checks each name and number on the form." },
+    { action: "notice", prop: "document", caption: "He spots one wrong digit. He’s meticulous about details." },
+  ] },
+  "Under the weather": { setting: "home", frames: [
+    { action: "wait", prop: "cup", caption: "I have a sore throat and feel a little ill." },
+    { action: "talk", prop: "phone", caption: "I call work. “I’m under the weather today.”" },
+  ] },
+  "A piece of cake": { setting: "classroom", frames: [
+    { action: "write", prop: "document", caption: "I solve every question in five minutes." },
+    { action: "celebrate", prop: "document", caption: "The test was a piece of cake. It was easy!" },
+  ] },
+  "Call it a day": { setting: "office", frames: [
+    { action: "write", prop: "laptop", caption: "We finish the last report." },
+    { action: "walk", prop: "bag", caption: "Let’s call it a day and go home." },
+  ] },
   "Borrow or lend": { setting: "classroom", frames: [
     { action: "offer", prop: "book", caption: "Asha lends her book to Ravi. It goes from Asha to Ravi." },
     { action: "receive", prop: "book", caption: "Ravi borrows the book from Asha. He’ll return it tomorrow." },
@@ -35,7 +64,9 @@ function fallback(lesson: VisualLesson): Plan {
   const prop: Prop = /\b(caste|discriminat\w*|exclu\w*|barrier)\b/.test(text) ? "barrier" : /\b(phone|call|ringing|message)\b/.test(text) ? "phone" : /\b(book|read|study)\b/.test(text) ? "book" : /\b(coffee|tea|drink)\b/.test(text) ? "cup" : /\b(report|document|letter|email|resume|interview)\b/.test(text) ? "document" : /\b(time|late|wait|deadline)\b/.test(text) ? "clock" : /\b(pay|money|price|cost)\b/.test(text) ? "money" : /\b(laptop|computer|online)\b/.test(text) ? "laptop" : /\b(parcel|deliver|package)\b/.test(text) ? "parcel" : /\b(rain|umbrella)\b/.test(text) ? "umbrella" : /\b(bag|travel|journey)\b/.test(text) ? "bag" : "none";
   const actions: Action[] = prop === "barrier" ? ["walk","separate"] : /\b(oblivious|unaware|ignore|distract)\b/.test(text) ? ["ignore","notice"] : /\b(compare|choice|rather|option|difference)\b/.test(text) ? ["think","compare"] : /\b(give|offer|request|deliver|borrow|lend|buy|sell)\b/.test(text) ? ["offer","receive"] : /\b(wait|delay|late|deadline)\b/.test(text) ? ["wait","notice"] : /\b(write|grammar|correct|edit|spell)\b/.test(text) ? ["write","practice"] : /\b(success|achieve|celebrate|congratulat\w*)\b/.test(text) ? ["practice","celebrate"] : /\b(travel|walk|arrive|leave|commute)\b/.test(text) ? ["walk","notice"] : ["think","talk"];
   const lines = lesson.meaning.replace(/^(?:picture this|imagine this)[.!:]\s+/i, "").split(/(?<=[.!?।])\s+/);
-  const captions = [lines[0] || lesson.title, lesson.example || lines[1] || lesson.meaning];
+  const first = lines[0] || lesson.title;
+  const next = lesson.example && lesson.example !== first ? lesson.example : lines[1];
+  const captions = [first, next || (lesson.context ? "Say the same idea in your own words." : "Can you use “" + lesson.title + "” in a sentence?")];
   return { setting, frames: actions.map((action, i) => {
     const line = captions[i]!;
     return { action, prop, caption: line.length > 130 ? line.slice(0, 127).replace(/\s+\S*$/, "") + "…" : line };
@@ -124,7 +155,7 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
       : undefined;
   const localPlan = comparison ?? planned ?? fallback(lesson);
   const plan = localPlan;
-  const isGenericFallback = !comparison && !planned && localPlan.frames[0]?.action === "think" && localPlan.frames[1]?.action === "talk";
+  const isGenericFallback = !comparison && !planned;
   useEffect(()=>{
     if (!playing || comparison || cache.has(source) || !isGenericFallback) return;
     const ctrl=new AbortController();
@@ -135,10 +166,10 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
       .catch(()=>{}).finally(()=>clearTimeout(timer)); },200);
     return ()=>{clearTimeout(debounce);clearTimeout(timer);ctrl.abort();};
   },[source,playing,comparison,isGenericFallback]);
-  useEffect(()=>{if(!playing)return;const t=window.setInterval(()=>setStep(n=>(n+1)%plan.frames.length),2400);return ()=>clearInterval(t);},[playing,plan.frames.length,source]);
+  useEffect(()=>{if(!playing)return;const t=window.setInterval(()=>setStep(n=>(n+1)%plan.frames.length),Math.max(2700, Math.min(7500, (plan.frames[step]?.caption.length ?? 0) * 64)));return ()=>clearInterval(t);},[playing,plan.frames.length,source,step,planned]);
   const frame=plan.frames[step%plan.frames.length]!;
   const action=frame.action;
-  const left=action==="walk"?101:action==="separate"?69:89;
+  const left=action==="walk"?135:action==="separate"?69:89;
   const right=action==="separate"?252:action==="connect"?192:232;
   const showBubble=["talk","listen","practice","offer","receive"].includes(action);
   const ox=frame.prop==="barrier"?160:action==="offer"?124:action==="receive"?198:action==="ignore"?251:160;
@@ -161,9 +192,9 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
       {action==="write"&&<path d="M119 118l24-18" stroke="#e4a552" strokeWidth="4" strokeLinecap="round"/>}
     </svg>
     <div className="px-2.5 pb-2 pt-1 text-xs font-medium text-slate-700">
-      <div className="flex items-center justify-between gap-2"><span className="font-bold text-teal-900">{comparison ? (step === 0 ? "First" : "Then") : step===0?"Picture this":step===plan.frames.length-1?"Try it":"What happens next"}</span><span>{step%plan.frames.length+1}/{plan.frames.length}</span></div>
+      <div className="flex items-center justify-between gap-2"><span className="font-bold text-teal-900">{comparison ? (step === 0 ? "First" : step===plan.frames.length-1 ? "Result" : "Then") : step===0?"Picture this":step===plan.frames.length-1?"Try it":"What happens next"}</span><span>{step%plan.frames.length+1}/{plan.frames.length}</span></div>
       <p className="mt-1 min-h-10 leading-snug">{frame.caption}</p>
-      <div aria-hidden="true" className="mt-2 flex gap-1">{plan.frames.map((_,i)=><span key={i} className={"h-1 flex-1 rounded-full "+(i===step%plan.frames.length?"bg-teal-600":"bg-teal-100")}/>)}</div>
+      <div className="mt-1 flex gap-1">{plan.frames.map((_,i)=><button key={i} type="button" aria-label={"Show step " + (i+1)} aria-pressed={i===step} onClick={()=>setStep(i)} className="flex-1 py-2"><span className={"block h-1.5 rounded-full "+(i===step?"bg-teal-600":"bg-teal-100")}/></button>)}</div>
     </div>
   </div>;
 }

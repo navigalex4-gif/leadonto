@@ -43,7 +43,7 @@ test("each animation opens only in a live teaching context", () => {
   assert.equal(lessonForReply("Opportunity means a chance.")?.word?.hindi, "अवसर / मौका");
   assert.equal(lessonForReply("Notice the single word onto. It sounds like on to.")?.scene, "onto");
   assert.equal(lessonForReply("Overwhelmed means feeling you have too much to handle.")?.scene, "emotion");
-  assert.equal(lessonForReply("Confident means sure of your abilities.")?.scene, "summit");
+  assert.equal(lessonForReply("Confident means sure of your abilities.")?.scene, "definition");
   assert.equal(lessonForReply("My name is Ravi means an introduction.") , undefined);
 });
 
@@ -147,4 +147,21 @@ test("contextual storyboards cover role play and activities without basic greeti
   assert.equal(lessonForReply("Imagine you are organising a community event. Compare the available venues and discuss why one is suitable.")?.scene, "definition");
   assert.equal(activityLesson("Workplace practice","You need to explain a project delay to your manager.").scene,"definition");
   assert.equal(lessonForReply("My name is Ravi."),undefined);
+});
+
+test("match a learner's subject even when the teacher paraphrases it", () => {
+  assert.equal(lessonForReply("It means taking great care over details.", "What does meticulous mean?")?.title, "Meticulous");
+  assert.equal(lessonForReply("A chance to do something.", "What does opportunity mean?")?.scene, "definition");
+  assert.equal(lessonForReply("Reliable means someone you can trust.")?.scene, "definition");
+  assert.equal(lessonForReply("It means a small amount.", "What does bit mean?")?.title, "Bit");
+});
+test("animate the actual example, including short visual requests", () => {
+  assert.equal(lessonForReply("The ball rolls under the table.", "Show me an animation")?.example, "The ball rolls under the table.");
+  assert.equal(lessonForReply("Try saying “I went to the market yesterday.”")?.example, "I went to the market yesterday.");
+  assert.equal(lessonForReply("Instead of 'he go', say 'he goes'.")?.contrast?.say, "he goes");
+  assert.equal(lessonForReply("Imagine you are at a cafe. You order tea.")?.context, true);
+});
+test("avoid attaching an incidental topic to a new or negated request", () => {
+  assert.equal(resolveRequestedLesson("Show an animation of reliable, not commute", [])?.title, undefined);
+  assert.equal(lessonForReply("For example, I met a deadline.", "Explain diligent")?.title, "Diligent");
 });

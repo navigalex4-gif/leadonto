@@ -121,7 +121,7 @@ function enrichLesson(lesson: VisualLesson, reply = ""): VisualLesson {
   if (!contrast && reply) {
     const m = reply.match(/\binstead of\s+["“‘']?([^"”’.,!?]{4,60})["”’']?(?:[,;]?\s*(?:try|you can|say|use)\s+["“‘']?([^"”’.!?]{4,70})["”’']?)/i);
     if (m?.[1] && m?.[2]) {
-      contrast = { avoid: m[1].trim(), say: m[2].trim() };
+      contrast = { avoid: m[1].trim().replace(/\x27$/, ""), say: m[2].trim().replace(/\x27$/, "") };
     }
   }
   const memoryTip = lesson.memoryTip
@@ -189,11 +189,12 @@ export function isBasicVisualTarget(text: string) {
   return /^(?:hello|hi|hey|good morning|good afternoon|good evening|good night|thank you|thanks|sorry|please|yes|no|name|my name|my name is(?: .*)?|what is your name|where are you from|i am(?: a)? (?:student|teacher|fine|happy|from .+)|im(?: a)? (?:student|teacher|fine|happy|from .+)|how are you|i live in .+|water|food|school|home|book|pen|friend|family|student|teacher|learn|remember|understand|simple|daily|important|useful|happy|sad|eat|drink|go|come|work|good|bad|introduce|greet)$/.test(normalized);
 }
 
-const vocabulary: Record<string, Scene> = {
-  presentation: "talk", colleague: "talk", responsibility: "talk", opportunity: "fork",
-  destination: "bus", punctual: "calendar", schedule: "calendar", promotion: "summit",
-  motivated: "summit", challenge: "summit", professional: "talk", reliable: "bus",
-};
+function askedTerm(student: string) {
+  const match = student.trim().match(/(?:what does (.+?) mean|(?:meaning of|define|explain|animation of|gif of) (.+?))[?.!]*$/i);
+  const term = (match?.[1] ?? match?.[2] ?? "").replace(/^(?:the )?(?:word|phrase|idiom) /i, "").replace(/^["“‘']|["”’']$/g, "").trim().toLowerCase();
+  if (!/^[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4}$/.test(term) || /^(?:this|that|it|again|how|why|what|the difference|more|in |my |your )\b|\b(?:with|using|please|hindi|english)\b/i.test(term)) return;
+  return term;
+}
 
 export function activityLesson(title: string, content: string): VisualLesson {
   const text = content.replace(/\s+/g, " ").trim().slice(0, 1600);
@@ -207,16 +208,21 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const definition = text.match(/(?:^|[.!?]\s+)(?:the (?:word|phrase|idiom) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,7})["”']?\s+(?:means|refers to|is (?:an idiom|a phrase) (?:for|meaning))\s+/i);
   const named = text.match(/\b(?:the (?:single )?(?:word|phrase|idiom)|(?:word|phrase|idiom) to practise is)\s+["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})["”']?(?=[.,!?;:]|\s+(?:means|sounds|is|in Hindi|in English|again)\b|$)/i);
   const quoted = text.match(/\b(?:try saying|use the phrase|repeat after me|practise the phrase|practice the phrase)\s*[:,-]?\s*["“]([^"”]{2,80})["”]/i);
-  const target = (definition?.[1] || named?.[1] || quoted?.[1])?.trim().toLowerCase();
-  if (target && isBasicVisualTarget(target)) return;
+  const subject = askedTerm(student);
+  const defined = definition?.[1]?.trim().toLowerCase();
+  const target = (defined && !/^(?:it|this|that|the word|this word|the phrase)$/.test(defined)
+    ? defined : subject || named?.[1] || quoted?.[1])?.trim().toLowerCase();
+  if (!visualRequest && target && isBasicVisualTarget(target)) return;
   const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
   const contextual = /\b(?:imagine|suppose|let's (?:pretend|act out|tell a story)|you(?: are|'re) (?:at|in) (?:an? |the )?|here(?: is|'s) (?:a |the )?(?:situation|scenario|story)|role[ -]?play|picture (?:this|yourself|your|a)|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|in a real situation)\b/i.test(text);
   const scenarioRequest = /\b(?:role[ -]?play|tell (?:me |us )?(?:a |another )?story|another example|give me an example|explain (?:it|that) more simply)\b/i.test(student);
-  if (!teaching && !requested && !contextual && !visualRequest && !scenarioRequest) return;
+  if (!subject && !teaching && !requested && !contextual && !visualRequest && !scenarioRequest) return;
   if (!target && !visualRequest && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
+  const motion = text.match(/[^.!?]*\bball (?:rolls?|rolled|is rolling|bounces?|bounced|is|moves?|moved) (?:under|over|onto|on|beside) (?:a|the) table\b[^.!?]*[.!?]?/i)?.[0]?.trim();
+  if (motion) return { ...activityLesson("Where is the ball?", text), example: motion };
   for (const [pattern, scene, title, meaning, example] of lessons) {
-    if (!pattern.test(target || text) && !(requested && pattern.test(student) && pattern.test(text))) continue;
+    if (!pattern.test(target || text)) continue;
     if (!target && !teaching && !pattern.test(student) && !visualRequest) continue;
     if (title === "Miss the bus" && /\b(?:chance|opportunity)\b/i.test(text)) continue;
     const word = WORD_MAP.get(title.toLowerCase());
@@ -226,15 +232,19 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   }
   const illustrated = (visualRequest && text.length >= 8)
     || (text.length >= 28 && (contextual || scenarioRequest || /\b(?:try saying|for example|instead of|you (?:can|could) say|a better way)\b/i.test(text)));
-  const context = illustrated ? enrichLesson(activityLesson("Learning in context", text), text) : undefined;
+  const context = illustrated || subject ? enrichLesson({
+    ...activityLesson(subject ? subject[0]!.toUpperCase() + subject.slice(1) : "Learning in context", text),
+    example: quoted?.[1] || text.match(/(?:for example|try saying)[,:]?\s+["“]?([^"”!?]+[.!?]?)/i)?.[1] || text.split(/(?<=[.!?])\s+/).find(line => !line.endsWith("?")) || "",
+  }, text) : undefined;
   if (!target) return context;
   const word = WORD_MAP.get(target);
-  const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
-  const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
-  if (word && scene) return enrichLesson({ title: word.word, meaning: word.meaning, example: word.example, scene, word }, text);
+  if (word) {
+    const heard = text.match(/\bfor example[,:]?\s+([^.!?]+[.!?]?)/i)?.[1];
+    return enrichLesson({ title: word.word, meaning: word.meaning, example: heard?.toLowerCase().includes(target) ? heard : word.example, scene: "definition", word }, text);
+  }
   // Open vocabulary: animate the teacher's real definition and example even
   // when no curated illustration exists. Never attach an unrelated GIF.
-  if (definition && target.length >= 4 && target.split(" ").length <= 5 && !isBasicVisualTarget(target)) {
+  if (definition && target.length >= 2 && target.split(" ").length <= 5 && !isBasicVisualTarget(target)) {
     const after = text.slice((definition.index ?? 0) + definition[0].length);
     const meaning = after.split(/(?<=[.!?])\s+|\bfor example\b|\be\.g\./i)[0]?.trim().replace(/[.!?]+$/, "");
     const example = after.match(/\b(?:for example|e\.g\.)[,:]?\s+([^.!?]+[.!?]?)/i)?.[1]?.trim() ?? "";
@@ -254,6 +264,11 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
   const question = student.replace(/’/g, "'").replace(/\s+/g, " ").trim();
   const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain)\b|मतलब|अर्थ/i.test(question);
   if (!explicit && !asksMeaning) return;
+  if (explicit && /\bball\b.*\btable\b/i.test(question)) {
+    const sentence = question.match(/(?:the |a )?ball (?:rolls|rolled|is rolling|bounces|bounced|is|moves|moved) (?:under|over|onto|on|beside) (?:a|the) table\b/i)?.[0];
+    if (sentence) return lessonForReply(sentence[0]!.toUpperCase() + sentence.slice(1) + ".", "show a visual");
+    return;
+  }
 
   // Match the entire expression first. Only a request without a new subject can refer back.
   const subject = question
