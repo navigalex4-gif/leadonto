@@ -41,7 +41,8 @@ jobs:
                 const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
               }
             });
-            p.on('response',r=>{const u=new URL(r.url());if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status())});
+            await p.route('**/api/tts*',route=>{let u=new URL(route.request().url());u.searchParams.set('provider','edge');return route.continue({url:u.href})});
+            p.on('response',r=>{const u=new URL(r.url());if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'], r.headers()['x-tts-cache'])});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             await p.addInitScript(wavs=>{
               let index=0;
