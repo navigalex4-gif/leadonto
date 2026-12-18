@@ -2158,7 +2158,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           // language chunk to finish before treating TTS as stuck.
           // Audio completion is normally released by TTS onEnd. Keep a short
           // watchdog so a missing audio callback cannot strand the mic.
-          const safetyMs = liveChatRef.current ? 95_000 + cleanResponse.length * 90 : Math.max(cleanResponse.length * 70 + 8_000, 35_000);
+          const safetyMs = liveChatRef.current ? Math.min(20_000 + cleanResponse.length * 70, 45_000) : Math.max(cleanResponse.length * 70 + 8_000, 35_000);
           speakSafetyTimerRef.current = setTimeout(releaseTurn, safetyMs);
           // Voice the reply in English by default — the AI is instructed to speak
           // MOSTLY English here, so a native neural voice (e.g. Malayalam) reading

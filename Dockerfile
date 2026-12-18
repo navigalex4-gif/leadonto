@@ -20,6 +20,8 @@ COPY --from=builder /app/artifacts/api-server/dist ./artifacts/api-server/dist
 COPY --from=builder /app/artifacts/edubharat/dist/public ./artifacts/api-server/dist/public
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/artifacts/api-server/node_modules ./artifacts/api-server/node_modules
+# DB schema + drizzle-kit so Railway's pre-deploy step can create/update tables.
+COPY --from=builder /app/lib/db ./lib/db
 
 ENV NODE_ENV=production
 ENV NODE_OPTIONS="--enable-source-maps"
