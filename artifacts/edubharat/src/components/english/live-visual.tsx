@@ -176,7 +176,7 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
 // Shared optional visual panel for any completed learning activity.
 export function ActivityVisual({title,content}:{title:string;content:string}) {
   const [open,setOpen]=useState(false);
-  const lesson=lessonForReply(content) ?? activityLesson(title,content);
+  const lesson=content.length < 220 ? lessonForReply(content) ?? activityLesson(title,content) : activityLesson(title,content);
   if(!content.trim()) return null;
   return <div className="my-2 rounded-xl border border-teal-200 bg-white p-2">
     <button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-bold text-teal-900">

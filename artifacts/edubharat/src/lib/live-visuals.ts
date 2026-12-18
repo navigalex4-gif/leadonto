@@ -80,7 +80,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   if (target && isBasicVisualTarget(target)) return;
   const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|past tense|simple past|irregular verb|neither|either|role.play|imagine|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
-  const contextual = /\b(?:imagine (?:you|we|a|that)|let's (?:role.play|pretend|act out)|role.play|picture yourself|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|story:|in a real situation)\b/i.test(text);
+  const contextual = /\b(?:imagine (?:you|we|a|that)|suppose (?:you|we|that)|let's (?:role.play|pretend|act out|tell a story)|you are at|here is a situation|role.play|picture yourself|in this scenario|for instance|instead of .{4,80}(?:say|use)|compare .{4,90}(?:with|and)|story:|in a real situation)\b/i.test(text);
   if (!teaching && !requested && !contextual) return;
   // A simple self-introduction or an unrelated example must not open a card.
   if (!target && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
@@ -91,7 +91,8 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
     const word = WORD_MAP.get(title.toLowerCase());
     return { title, scene, meaning, example, word };
   }
-  if (!target) return contextual && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
+  const meaningfulContext = contextual || (requestedVisual(student) && /\b(?:for example|for instance|imagine|means|refers to|picture|consider|suppose|first|then)\b/i.test(text));
+  if (!target) return meaningfulContext && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
   const word = WORD_MAP.get(target);
   const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
   const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
@@ -106,7 +107,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
       return { title: target.charAt(0).toUpperCase() + target.slice(1), meaning, example, scene: "definition" };
     }
   }
-  return contextual && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
+  return meaningfulContext && text.length >= 65 ? activityLesson("Learning in context", text) : undefined;
 }
 
 export function requestedVisual(text: string): boolean {

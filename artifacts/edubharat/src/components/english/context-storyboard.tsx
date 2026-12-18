@@ -98,12 +98,12 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
     setStep(0);
     if(cache.has(source))return;
     const ctrl=new AbortController();
-    const timer=window.setTimeout(()=>ctrl.abort(),9000);
-    void fetch(BASE+"/api/ai/visual-plan",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:source}),signal:ctrl.signal})
+    const timer=window.setTimeout(()=>ctrl.abort(),9500);
+    const debounce=window.setTimeout(()=>{ void fetch(BASE+"/api/ai/visual-plan",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:source}),signal:ctrl.signal})
       .then(async res=>res.ok?parsePlan(await res.json()):null)
       .then(result=>{if(!result||ctrl.signal.aborted)return; if(cache.size>=40){const first=cache.keys().next().value;if(first)cache.delete(first);}cache.set(source,result);setResolved({source,plan:result});setStep(0);})
-      .catch(()=>{}).finally(()=>clearTimeout(timer));
-    return ()=>{clearTimeout(timer);ctrl.abort();};
+      .catch(()=>{}).finally(()=>clearTimeout(timer)); },350);
+    return ()=>{clearTimeout(debounce);clearTimeout(timer);ctrl.abort();};
   },[source]);
   useEffect(()=>{if(!playing)return;const t=window.setInterval(()=>setStep(n=>(n+1)%plan.frames.length),2400);return ()=>clearInterval(t);},[playing,plan.frames.length,source]);
   const frame=plan.frames[step%plan.frames.length]!;
