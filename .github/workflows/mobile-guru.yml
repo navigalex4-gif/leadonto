@@ -2,143 +2,69 @@ name: Mobile Hindi practice
 on:
   push:
     branches: [test/hindi-guru-dfd23ce]
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  measure:
+  checkout-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
-      - name: Prepare synthetic microphone and audio monitor
+      - uses: actions/checkout@v4
+        with:
+          ref: 762297480718407970d9c1f533026bee60f943e4
+          persist-credentials: false
+      - name: Render the exact popup component in Chrome before release
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq pulseaudio pulseaudio-utils
-          npm install --no-save playwright-core@1.56.1
-          # Prepare the learner separately so test inputs do not consume the teacher's quota.
-          python3 -m venv /tmp/voice
-          /tmp/voice/bin/pip install --quiet edge-tts
-
-
-
-      - name: Measure speech end to first output
-        run: |
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=teacher
-          pactl set-default-sink teacher
-          node <<'JS'
-          const {chromium}=require('playwright-core'),fs=require('fs'),{spawn}=require('child_process');
+          mkdir -p "$RUNNER_TEMP/render/out" "$RUNNER_TEMP/render/artifacts"
+          cp -r artifacts/edubharat "$RUNNER_TEMP/render/artifacts"
+          cd "$RUNNER_TEMP/render"
+          npm install --no-save esbuild@0.27.3 playwright-core@1.56.1 react@19.1.0 react-dom@19.1.0 lucide-react@0.545.0
+          cat >out/popup-harness.tsx <<'SOURCE'
+          import React from "react";
+          import { createRoot } from "react-dom/client";
+          import { useLiveVisuals } from "@/components/english/live-visual";
+          import { teacherTurn, quickLesson, resolveRequestedLesson, activityLesson } from "@/lib/live-visuals";
+          const root=createRoot(document.getElementById("root")!);
+          const because="Try adding a reason to your last line. Start the second part with because.";
+          const cases=[
+           ["I was late for work.",because],["I’m nervous before my interview.","How do you feel about meeting the manager?"],["Show me a picture of a confused person.","Confused means you aren’t sure what to do."],["Show me a photo of a job interview.","Here’s an example of a job interview."],["I stayed home because it was raining.","Good use of because!"],["He go","Instead of 'he go', say 'he goes'."],["I like playing cricket.",because],["Can I see a photo of a busy market?","The market is full of people."], ["I am learning English.", because],["What does oblivious mean?","Oblivious means not noticing what is happening around you."],["Show an animation of the ball rolling under the table.","The ball is rolling under the table."],["I woke up.","Try saying “I finished my homework before dinner.”"],["hey","Hi, how are you?"],["Explain resilient.", "Resilient means able to recover. For example, the team kept practising after a defeat."],["I feel nervous.","Try saying, I felt nervous before the interview."],["Show a gif of an excited person","You got your first job."],["I really enjoy photography.",because]
+          ];
+          function View({turn,utterance}:{turn:any,utterance:string}){
+          const render=useLiveVisuals(turn,'Hindi',{onTryPhrase:t=>document.querySelector('input')!.value=t,onRemembered:()=>{},onSpeakSlow:()=>{}});
+          return <><aside>Priya Ma’am</aside><p className="line">{utterance}</p>{render(turn)}<div id="action"><input placeholder="Type your reply"/></div></>
+          }
+          window.go=(n)=>{const [student,reply]=cases[n];const turn=teacherTurn(reply,true,student);const quick=quickLesson(student,"Hindi",[]);turn.visual=quick?.visual??resolveRequestedLesson(student,[])??turn.visual;
+          root.render(<View turn={turn} utterance={reply}/>)};
+          window.go(0);
+          SOURCE
+          cat >out/popup-check.cjs <<'TEST'
+          const {buildSync}=require("esbuild"),assert=require('node:assert/strict'),fs=require("fs");
+          buildSync({entryPoints:["out/popup-harness.tsx"],platform:"browser",bundle:true,outfile:"out/site/bundle.js",alias:{"@":process.cwd()+"/artifacts/edubharat/src"},define:{"import.meta.env.BASE_URL":'"/"'},jsx:"automatic"})
+          const {chromium}=require("playwright-core");
+          const html='<html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/bundle.css"><style>*{box-sizing:border-box}body{margin:0;background:#effbf6;font-family:Arial;color:#1d2d45}#root{width:min(100%,928px);padding:10px}aside{font-weight:700;font-size:14px}.line{padding:10px;margin:6px 0;border-radius:15px;border:1px solid #dfe6e6;background:#f9fafc}#action input{width:100%;padding:10px;border:1px solid #ddd;border-radius:12px}p{margin:0}button{font-family:inherit}.min-w-0{min-width:0}.w-full{width:100%}.block{display:block}</style><div id="root"></div><script src="/bundle.js"></script></html>';
           (async()=>{
-            const browser=await chromium.launch({channel:'chrome',ignoreDefaultArgs:['--mute-audio'],args:['--autoplay-policy=no-user-gesture-required']});
-            const p=await browser.newPage({viewport:{width:360,height:740},isMobile:true,hasTouch:true,deviceScaleFactor:2});
-            const audio=spawn('parec',['--device=teacher.monitor','--format=s16le','--rate=16000','--channels=1','--latency-msec=20']);
-            let end=0,turn=0,results=[],reports=[];
-            audio.stdout.on('data',b=>{
-              if(!end)return;
-              let sum=0;for(let i=0;i+1<b.length;i+=2)sum+=b.readInt16LE(i)**2;
-              if(Math.sqrt(sum/(b.length/2))>110){
-                const elapsed=Date.now()-end;
-                results.push(elapsed);console.log('OUTPUT',turn,elapsed);end=0;
-              }
-            });
-            p.on('console',async msg=>{
-              if(msg.text().includes('voice-latency')&&!msg.text().includes('first-reply-audio'))console.log('TEST app',msg.text(),await msg.args()[1]?.jsonValue());if(msg.text().includes('first-reply-audio')){
-                const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
-              }
-            });
-            p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
-            p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-ttfb']||r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'),r.headers()['x-tts-build'])});
-            await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
-            const student=[];
-            for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.', 'I met a new colleague at work today.', 'What does oblivious mean?']){
-              const voice=/[अ-ह]/.test(text)?'hi-IN-MadhurNeural':'en-IN-PrabhatNeural';
-              const clip='learner-'+student.length+'.mp3';
-              try {
-                require('child_process').execFileSync('/tmp/voice/bin/edge-tts',['--voice',voice,'--text',text,'--write-media',clip],{timeout:10000,stdio:'ignore'});
-                const pcm=fs.readFileSync(clip);
-                if(pcm.length>1000){student.push(pcm.toString('base64'));console.log('TEST student',voice);continue;}
-              } catch {}
-              const reply=await p.request.post('https://leadonto.com/api/tts?voice=guru',{data:{text,language:/[अ-ह]/.test(text)?'Hindi':'English',gender:'male',voiceStyle:'rohit'}});
-              if(!reply.ok())throw Error('Student '+reply.status());
-              console.log('TEST student',reply.headers()['x-tts-provider'],reply.headers()['x-tts-voice'],reply.headers()['x-tts-fallback']);
-              student.push((await reply.body()).toString('base64'));
-            }
-            await p.addInitScript(wavs=>{
-              let index=0;
-              const ctx=new AudioContext(),mic=ctx.createMediaStreamDestination();
-              navigator.mediaDevices.getUserMedia=async()=>{await ctx.resume();return mic.stream.clone()};
-              const clips=wavs.map(w=>ctx.decodeAudioData(Uint8Array.from(atob(w),c=>c.charCodeAt(0)).buffer));
-              const orig=MediaRecorder.prototype.start;
-              MediaRecorder.prototype.start=function(...args){
-                const ret=orig.apply(this,args);
-                if(!args.length||index>=clips.length)return ret;
-                const i=index++;
-                setTimeout(async()=>{
-                  const src=ctx.createBufferSource();src.buffer=await clips[i];src.connect(mic);
-                  const samples=src.buffer.getChannelData(0);let n=samples.length-1;
-                  while(n>0&&Math.abs(samples[n])<0.015)n--;
-                  const at=Date.now()+Math.round(n*1000/ctx.sampleRate);
-                  src.start();setTimeout(()=>window.finishedInput(i+1,at),Math.max(0,at-Date.now()));
-                },1400);return ret;
-              };
-            },student);
-            try{
-              await p.goto('https://leadonto.com/english-guru/app?lang=Hindi',{waitUntil:'domcontentloaded'});
-              const start=p.locator('.guru-call-controls button:has(.lucide-phone-call)').or(p.getByRole('button',{name:/Start Live Call|लाइव कॉल|लाइव बातचीत|लाइव शुरू/})).first();
-              console.log('STATE',(await p.locator('body').innerText()).slice(0,420).replace(/\s+/g,' '));await start.first().waitFor({timeout:12000});
-              await p.waitForTimeout(3000);
-              await start.click();
-              await p.waitForTimeout(2500);
-              if(await start.isVisible())await start.click();
-
-              const box=p.locator('[data-testid=guru-latest-conversation]');
-              const visual=async label=>{
-                let info=await box.evaluate(el=>{
-                  const v=el.querySelector('[aria-label="Visual explanation"]');
-                  const m=v?.querySelector('img,svg[role="img"],canvas');
-                  const r=m?.getBoundingClientRect();
-                  const top=document.querySelector('.guru-call-controls')?.getBoundingClientRect().bottom;
-                  const bottom=document.querySelector('.guru-reply-form')?.getBoundingClientRect().top;
-                  const visible=!!r&&r.width>20&&r.height>30&&r.top>=(top??0)-2&&r.bottom<=(bottom??innerHeight)+2;
-                  return {visible,source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,300).replace(/\s+/g,' ')};
-                });
-                console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
-              };
-              let seen=0;
-              for(let i=0;i<162&&seen<5;i++){
-                await p.waitForTimeout(500);
-                if(results.length>seen) {
-                  seen=results.length;
-                  const info=await visual('speech'+seen);
-                  if(seen<=3 && (!info.visible||!info.source?.includes('talk.gif'))) process.exitCode=1;
-                  if(seen===3 && !/break the ice/i.test(info.latest)) process.exitCode=1;
-                  if(seen===5 && (!info.visible||!info.source?.includes('oblivious.gif')||!/आसपास/.test(info.latest)||!/oblivious/i.test(info.latest))) process.exitCode=1;
-                }
-              }
-              console.log('RESULT',JSON.stringify({results,reports}));
-              const input=p.locator('.guru-reply-form input');
-              const submit=p.locator('.guru-reply-form button[type=submit]');
-              for(const [i,phrase] of ['अरे बोल sir','जी.','तेज़ बारिश का GIF दिखाओ','Show an animation of the ball rolling under the table.'].entries()) {
-                await input.fill(phrase);
-                await submit.click({timeout:24000});
-                await p.waitForTimeout(850);
-                const current=await visual('exact'+i);
-                if(!current.visible||current.scroll>current.screen)process.exitCode=1;
-                if(i===2&&!current.source?.includes('rain.gif'))process.exitCode=1;
-                if(i===3&&!current.source?.includes('ball'))process.exitCode=1;
-                if(i===2&&current.source?.includes('rain.gif')){
-                  const img=box.locator('img[src*="rain.gif"]').first();
-                  const one=await img.screenshot();await p.waitForTimeout(350);
-                  const two=await img.screenshot();
-                  console.log('TEST rain-motion',!one.equals(two));
-                  if(one.equals(two))process.exitCode=1;
-                }
-                if(i===3&&current.source?.includes('ball')){
-                  const ball=box.locator('svg[aria-label*="ball"] circle').first();
-                  const x1=(await ball.boundingBox()).x;await p.waitForTimeout(900);
-                  const x2=(await ball.boundingBox()).x;
-                  console.log('TEST ball-motion',x1,x2);if(x1===x2)process.exitCode=1;
-                }
-              }
-              if(results.length!==5||reports.length!==5||results.some(t=>t>=3000||t<250)||reports.some(t=>t>=3000))process.exitCode=1;
-            }finally{audio.kill();await browser.close()}
-          })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
-          JS
+           const b=await chromium.launch({channel:'chrome',args:['--no-sandbox']});
+           const p=await b.newPage({viewport:{width:745,height:435}});let failures=[];p.setDefaultTimeout(4500);
+           p.on('pageerror',e=>failures.push(e.message));
+           await p.route('http://local/**',r=>{const path=new URL(r.request().url()).pathname;if(path==='/')return r.fulfill({contentType:"text/html",body:html});return r.fulfill({path:(path.includes("learning-scenes")?'artifacts/edubharat/public':'out/site')+path})});
+           await p.goto('http://local/');await p.waitForTimeout(1000);
+           for (const width of [745,360]){
+             await p.setViewportSize({width,height:505});
+             for(let i=0;i<17;i++){
+              await p.evaluate(n=>window.go(n),i);await p.waitForTimeout(310);
+              const val=await p.evaluate(()=>{const box=document.querySelector('dialog');return [document.documentElement.scrollWidth,box?.dataset.focus,box?.querySelector('img')?.getAttribute('src')||box?.querySelector('[data-picture]')?.dataset.picture,Math.round(box?.getBoundingClientRect().height||0)]});
+              console.log(width,i,val.join(" "));if(val[0]>width||(!val[1]&&i!==12)||(val[1]&&i===12))failures.push(i);
+              if([0,1,2,3,5,6,8,11].includes(i)){await p.waitForTimeout(450);if((width===745&&[0,1].includes(i))||(width===360&&[2,6,8].includes(i))) console.log('SNAP'+width+'-'+i,(await p.locator('#root').screenshot({type:'jpeg',quality:71})).toString('base64'))}
+             }
+             await p.evaluate(()=>window.go(0));await p.getByText("Try it",{exact:true}).click();
+             assert.equal(await p.locator('input').inputValue(),'I was late for work because ');
+             await p.keyboard.press("Escape");assert.equal(await p.locator('dialog[open]').count(),0);
+             await p.getByText(/View visual/).click();await p.getByLabel("Close visual").click();
+             await p.evaluate(()=>window.go(2));await p.getByText('GIF',{exact:true}).click();
+             await p.waitForSelector('img[src*="feel-confused.gif"]');await p.getByText('Photo',{exact:true}).click();await p.waitForSelector('[data-picture="confused"]');
+             await p.evaluate(()=>window.go(4));await p.getByLabel('Pause animation').click();await p.waitForSelector('canvas');await p.getByLabel("Replay").click();await p.waitForSelector('img[src*="rain.gif"]');
+           }
+           await b.close();console.log('Failures',failures);assert.equal(failures.length,0);
+          })().catch(e=>{console.error(e);process.exit(1)});
+          TEST
+          node out/popup-check.cjs
