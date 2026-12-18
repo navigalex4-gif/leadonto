@@ -1,0 +1,76 @@
+name: Guest voice timing
+on:
+  push:
+    branches: [test/voice-timing-32d3b5d]
+permissions: {}
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Prepare synthetic microphone and audio monitor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng pulseaudio pulseaudio-utils
+          npm install --no-save playwright-core@1.56.1
+          espeak-ng -s 145 -w 1.wav "What does reliable mean?"
+          espeak-ng -s 145 -w 2.wav "I travelled by train to Delhi yesterday."
+          espeak-ng -s 145 -w 3.wav "How can I ask my manager for a day off?"
+      - name: Measure speech end to first output
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=teacher
+          pactl set-default-sink teacher
+          node <<'JS'
+          const {chromium}=require('playwright-core'),fs=require('fs'),{spawn}=require('child_process');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome',ignoreDefaultArgs:['--mute-audio'],args:['--autoplay-policy=no-user-gesture-required']});
+            const p=await browser.newPage();
+            const audio=spawn('parec',['--device=teacher.monitor','--format=s16le','--rate=16000','--channels=1','--latency-msec=20']);
+            let end=0,turn=0,results=[],reports=[];
+            audio.stdout.on('data',b=>{
+              if(!end)return;
+              let sum=0;for(let i=0;i+1<b.length;i+=2)sum+=b.readInt16LE(i)**2;
+              if(Math.sqrt(sum/(b.length/2))>110){
+                const elapsed=Date.now()-end;
+                results.push(elapsed);console.log('OUTPUT',turn,elapsed);end=0;
+              }
+            });
+            p.on('console',async msg=>{
+              if(msg.text().includes('first-reply-audio')){
+                const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
+              }
+            });
+            p.on('response',r=>{const u=new URL(r.url());if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status())});
+            await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
+            await p.addInitScript(wavs=>{
+              let index=0;
+              const ctx=new AudioContext(),mic=ctx.createMediaStreamDestination();
+              navigator.mediaDevices.getUserMedia=async()=>{await ctx.resume();return mic.stream.clone()};
+              const clips=wavs.map(w=>ctx.decodeAudioData(Uint8Array.from(atob(w),c=>c.charCodeAt(0)).buffer));
+              const orig=MediaRecorder.prototype.start;
+              MediaRecorder.prototype.start=function(...args){
+                const ret=orig.apply(this,args);
+                if(index>=clips.length)return ret;
+                const i=index++;
+                setTimeout(async()=>{
+                  const src=ctx.createBufferSource();src.buffer=await clips[i];src.connect(mic);
+                  const samples=src.buffer.getChannelData(0);let n=samples.length-1;
+                  while(n>0&&Math.abs(samples[n])<0.015)n--;
+                  const at=Date.now()+Math.round(n*1000/ctx.sampleRate);
+                  src.start();setTimeout(()=>window.finishedInput(i+1,at),Math.max(0,at-Date.now()));
+                },1400);return ret;
+              };
+            },[1,2,3].map(i=>fs.readFileSync(i+'.wav').toString('base64')));
+            try{
+              await p.goto('https://leadonto.com/english-guru/app',{waitUntil:'domcontentloaded'});
+              await p.getByRole('button',{name:'Start Live Call',exact:true}).click();
+              for(let i=0;i<100&&results.length<3;i++){
+                await p.waitForTimeout(1000);
+                if(i%12===5)console.log('STATE',(await p.locator('body').innerText()).slice(0,550).replace(/\s+/g,' '));
+              }
+              console.log('RESULT',JSON.stringify({results,reports}));
+              if(results.length!==3||reports.length!==3||results.some(t=>t>=3000||t<250))process.exitCode=1;
+            }finally{audio.kill();await browser.close()}
+          })().catch(e=>{console.error(e.message);process.exit(1)})
+          JS
