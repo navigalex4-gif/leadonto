@@ -57,7 +57,7 @@ export function findPicture(source: string) {
 }
 
 function exampleIn(text: string, token: string) {
-  const line = text.split(/(?<=[.!?।])\s+/).find(part => part.toLowerCase().includes(token.toLowerCase()) && !part.endsWith("?"));
+  const line = text.split(/(?<=[.!?।])\s+/).find(part => part.toLowerCase().includes(token.toLowerCase()) && (!part.endsWith("?") || /(?:^|say[,: ]+|saying[,: ]+)(?:could i|can i|how much|which platform|excuse me|which way|how do i)\b/i.test(part)));
   if (!line) return;
   const actual = clean(line.replace(/^.*?(?:try saying|for example|you (?:can|could) say|say this|we say|कहिए|बोलिए|जैसे)[,: ]+/iu, ""));
   if (actual.length<8 || actual.length>175 || !actual.toLowerCase().includes(token.toLowerCase()) || mediaCue.test(actual)
@@ -78,6 +78,26 @@ function asPicture(hit: NonNullable<ReturnType<typeof findPicture>>, source: str
       puzzled:["Unsure how to make sense of something.","I was puzzled by his reply.","उलझन में"],
       thrilled:["Extremely excited and happy.","I was thrilled to get the job.","बहुत उत्साहित"],
       delighted:["Very pleased.","I was delighted to see her.","बहुत खुश"],
+      nervousness:["The feeling of being worried before something important.","I took a breath to calm my nervousness.","घबराहट"],
+      anxiety:["A feeling of worry or unease.","I felt some anxiety before the exam.","चिंता"],
+      astonished:["Very surprised by something unexpected.","I was astonished by the result.","हैरान"],
+      amazed:["Very surprised, often in a good way.","I was amazed by her performance.","चकित"],
+      shocked:["Very surprised by upsetting news.","I was shocked to hear about the accident.","स्तब्ध"],
+      surprise:["A feeling caused by something unexpected.","I gasped in surprise.","हैरानी"],
+      confusion:["A feeling of not knowing what something means.","The last-minute change caused confusion.","उलझन"],
+      perplexed:["Confused by something difficult to understand.","I was perplexed by his answer.","उलझन में"],
+      excitement:["An eager, happy feeling.","She jumped with excitement.","उत्साह"],
+      overjoyed:["Extremely happy.","I was overjoyed when I got the job.","बेहद खुश"],
+      cheerful:["In a good mood.","She sounded cheerful on the phone.","प्रसन्न"],
+      joyful:["Feeling great happiness.","It was a joyful moment.","आनंद से भरा"],
+      unhappy:["Sad or dissatisfied.","She was unhappy with the result.","दुखी"],
+      heartbroken:["Deeply sad after a loss.","He was heartbroken when his dog died.","बहुत दुखी"],
+      sorrowful:["Feeling or showing deep sadness.","She looked sorrowful as we said goodbye.","दुखी"],
+      annoyed:["A little angry.","I was annoyed by the constant noise.","नाराज़"],
+      irritated:["Annoyed by something that keeps bothering you.","I felt irritated by the interruptions.","चिढ़ा हुआ"],
+      fatigued:["Very tired after effort.","I was fatigued after the long shift.","थका हुआ"],
+      "worn out":["Very tired.","I felt worn out after work.","बहुत थका हुआ"],
+      "at ease":["Relaxed and comfortable.","The friendly welcome made me feel at ease.","सहज"],
       relief:["The feeling when a worry ends.","What a relief to find my phone!","राहत"],
       anger:["A strong feeling of being upset.","I took a breath to calm my anger.","गुस्सा"],
     };
@@ -160,6 +180,8 @@ export function focusLesson(reply: string, student: string): VisualLesson | unde
   if (/\binstead of\b/i.test(reply)) return;
   const given = findPicture(reply);
   const studentPic = findPicture(student);
+  if (given && studentPic && given.picture.id===studentPic.picture.id && exampleIn(student,studentPic.token)
+      && !/\b(?:instead of|means|refers to|try saying|you (?:can|could) say|for example)\b/i.test(reply)) return asPicture(studentPic,student);
   if (given && !/^(?:what |why |when |how |could you |do you |are you |did you )/i.test(reply) && !/\b(?:means|refers to)\b/i.test(reply))
     return asPicture(given,reply);
   if (studentPic && !/\b(?:means|refers to|instead of)\b/i.test(reply) && !/\?$/.test(student.trim())

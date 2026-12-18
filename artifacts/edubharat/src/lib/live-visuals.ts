@@ -271,7 +271,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
 // Only correct common voice transcription substitutions in explicit visual commands.
 export function spokenVisualRequest(text: string) {
   if (!/\b(?:show|play|display|give|explain|teach)\b|दिखा|समझा/iu.test(text)) return text;
-  return text.replace(/\b(?:gift|jiff|jeef) (?=(?:of|on|for|about) (?:break (?:the|that) (?:eyes|ice)|oblivious|miss the bus|commute|downpour)\b)/gi, "GIF ")
+  return text.replace(/\b(?:gift|jiff|jeef) (?=(?:of|on|for|about) (?:(?:a |an )?(?:nervous|happy|sad|angry|excited|confused|relieved|tired|surprised)|break (?:the|that) (?:eyes|ice)|oblivious|miss the bus|commute|downpour)\b)/gi, "GIF ")
     .replace(/\b(gif|animation|visual) (?:of|on|for|about) break (?:the|that) (?:ice|eyes)\b/gi, "$1 of break the ice");
 }
 
@@ -301,6 +301,10 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
   if (/^(?:because|the word because)$/i.test(subject) || /^(?:show me |a |an |please )*(?:gif|animation|picture|image) (?:of|for) because[?.!]*$/i.test(question)) {
     const recent=history.slice(-3).findLast(t=>t.role==="user" && !requestedVisual(t.text));
     return addReason(recent?.text ?? "");
+  }
+  if (explicit && /\bbecause\b/i.test(subject)) {
+    const actual = reasonLesson(subject);
+    if (actual) return actual;
   }
   const match = lessons.find(([pattern]) => {
     const hit = pattern.exec(subject);
@@ -354,6 +358,9 @@ export function visualForConversation(reply: string, student: string): VisualLes
       /\b(?:means|refers to|idiom|phrase|break the ice)\b/i.test(text))) return lesson;
   const focus = focusLesson(text, student);
   if (focus) return focus;
+  // Coaching directions by themselves are not learner examples.
+  if (lesson?.context && /^(?:try adding|give me (?:another|one more)|add (?:a|one|another)|think of a time|let.s practi[cs]e)\b/i.test(text)
+      && !/(?:[“"]\w|for example|try saying|you (?:can|could) say)/i.test(text)) return;
   if (lesson && !lesson.context) {
     const pic = findPicture(lesson.title);
     if (pic) return { ...lesson, picture:pic.picture };
@@ -404,6 +411,16 @@ export function quickLesson(student: string, language: string, history: Conversa
   if (language !== "Hindi") return;
   const line = student.trim().replace(/[.,?!।॥…]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
   const last = history.findLast(turn => turn.role === "ai");
+  const asksReason = /^(?:(?:what does (?:the word )?because mean|(?:what is (?:the )?)?meaning of because|define because|explain because|show (?:me )?(?:an? )?(?:gif|picture|photo|animation|visual) (?:of|for) because)(?: in hindi)?|because का (?:मतलब|अर्थ)(?: क्या है| बताओ| बताइए)?)$/iu.test(line.replace(/["“”'‘’]/g,""));
+  if (asksReason) {
+    const recent = history.slice(-3).findLast(t=>t.role==="user" && !requestedVisual(t.text));
+    const visual = addReason(recent?.text ?? "");
+    return { role:"ai", text:"वजह बताने के लिए because लगाइए। " + visual.example, visual };
+  }
+  if (requestedVisual(student) && /\bbecause\b/i.test(line)) {
+    const visual = resolveRequestedLesson(student,history);
+    if (visual?.link) return { role:"ai", text:"यहाँ because के साथ वजह बताई गई है। " + visual.example, visual };
+  }
   if ((requestedVisual(student) || /^(?:what does .+ mean|meaning of|define )|का मतलब/i.test(line)) && !/ (?:in|into) (?!hindi$)[a-z]+$/i.test(line)) {
     const visual = pictureRequest(student);
     if (visual && !/\b(?:break the ice|oblivious|miss the bus|downpour|instead of .+ say)\b/i.test(line))
@@ -423,13 +440,12 @@ export function quickLesson(student: string, language: string, history: Conversa
       const cause = reason[0]!.toUpperCase()+reason.slice(1);
       const sentence = previous.link.initial
         ? result + " because " + reason + "."
-        : "Because " + (cause.startsWith("I ") ? cause : cause[0]!.toLowerCase()+cause.slice(1)) + ", " + (/^I\\b/.test(result) ? result : result[0]!.toLowerCase()+result.slice(1)) + ".";
+        : "Because " + (cause.startsWith("I ") ? cause : cause[0]!.toLowerCase()+cause.slice(1)) + ", " + (/^I\b/.test(result) ? result : result[0]!.toLowerCase()+result.slice(1)) + ".";
       return { role:"ai", text:"इसी बात को इस तरह भी कह सकते हैं। " + sentence, visual:reasonLesson(sentence) ?? previous };
     }
     if (/\b(?:because|add(?:ing)? a reason|give a reason)\b|कारण बताइए/iu.test(context)) {
-      if (previous?.scene === "bus") return shortLesson("A downpour", "अब बारिश को वजह बनाइए।", "I stayed home because it was pouring down.", "rain");
-      if (previous?.scene === "rain") return shortLesson("Postpone", "वजह को पहले भी रख सकते हैं।", "Because it was raining, we postponed the match.", "calendar");
-      return shortLesson("Miss the bus", "वजह बताने के लिए because लगाइए।", "I was late because I missed the bus.", "bus");
+      const visual = reasonLesson(context) ?? addReason(history.slice(-4).findLast(t=>t.role==="user" && !requestedVisual(t.text))?.text ?? "");
+      return {role:"ai",text:"वजह बताने के लिए because लगाइए। " + visual.example, visual};
     }
     if (previous?.example && !/^(?:अब आप बोलिए|अब इसे)/.test(last?.text ?? "") && !["Please go ahead", "Yes, please"].includes(previous.title)) {
       return { role: "ai", text: "अब आप बोलिए। " + previous.example, visual: { ...previous } };

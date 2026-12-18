@@ -70,3 +70,24 @@ test("explicit replay follows the most recent visual and never reuses it for a n
   assert.equal(resolveRequestedLesson("Show me a picture of an unfamiliar object.",history),undefined);
   assert.equal(resolveRequestedLesson("Show me a picture of a train station.",history)?.picture?.id,"station");
 });
+
+test("Hindi reason questions and replays retain the original example",()=>{
+  const h=[{role:"user" as const, text:"I stayed home."},teacherTurn("Tell me why.",true)];
+  for(const q of ["What does because mean?","because का मतलब क्या है?", "Explain ‘because’ in Hindi."]) {
+    const a=quickLesson(q,"Hindi",h)!;
+    assert.equal(a.visual?.link?.result,"I stayed home");
+    assert.equal(a.visual?.link?.reason,"it was raining");
+    const b=quickLesson("जी हाँ","Hindi",[...h,a])!;
+    assert.match(b.text,/Because it was raining, I stayed home/);
+    assert.equal(b.visual?.link?.initial,true);
+  }
+  const v=quickLesson("Show a GIF of I stayed home because it was raining.", "Hindi", [])?.visual;
+  assert.equal(v?.link?.sample,false);
+  assert.equal(v?.scene,"rain");
+});
+test("keep the specific word and the actual example instead of a nearby emotion or instruction",()=>{
+  assert.equal(visualForConversation("Try adding one more detail.","okay"),undefined);
+  assert.equal(pictureRequest("What does heartbroken mean?")?.title,"Heartbroken");
+  assert.equal(visualForConversation("You sound excited.", "I am excited about moving to Delhi.")?.example,"I am excited about moving to Delhi.");
+  assert.equal(visualForConversation("Try saying, Could I have a latte, please?", "I'm in a café")?.example,"Could I have a latte, please?");
+});
