@@ -3,7 +3,7 @@ import { Volume2, MessageSquarePlus, X, BookOpen, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WORD_MAP, CATEGORY_THEME, type WordPowerEntry } from "@/lib/word-power";
 import { isBasicVisualTarget, lessonForReply } from "@/lib/live-visuals";
-import { Artwork } from "./live-visual";
+import { SceneMedia } from "./live-visual";
 import "./live-visual.css";
 
 export function WordPowerText({
@@ -62,7 +62,7 @@ export function WordPowerText({
 function WordArt({ entry }: { entry: WordPowerEntry }) {
   const theme = CATEGORY_THEME[entry.category];
   const lesson = lessonForReply(`${entry.word} means ${entry.meaning}.`);
-  if (lesson) return <svg viewBox="0 0 240 136" preserveAspectRatio="xMidYMid slice" className="h-full w-full" role="img" aria-label={`Animated scene for ${entry.word}`}><Artwork lesson={lesson} /></svg>;
+  if (lesson) return <SceneMedia lesson={lesson} className="p-2" />;
   const gid = `wg-${entry.category}`;
   return (
     <svg viewBox="0 0 320 140" className="lv-word-art h-full w-full" role="img" aria-label={`${theme.label}: ${entry.word}`}>
@@ -155,8 +155,8 @@ export function WordPowerPopup({
       aria-modal="true"
       aria-label={`Word Power card for ${entry.word}`}
     >
-      <div className="w-full max-w-sm overflow-hidden rounded-3xl border bg-white shadow-2xl">
-        <div className="relative h-48">
+      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl border bg-white shadow-2xl">
+        <div className="relative min-h-48">
           <WordArt entry={entry} />
           <button
             type="button"

@@ -41,6 +41,10 @@ test("each animation opens only in a live teaching context", () => {
   }
   assert.equal(lessonForReply("We can break the ice with a joke.", "Explain break the ice.")?.scene, "talk");
   assert.equal(lessonForReply("Opportunity means a chance.")?.word?.hindi, "अवसर / मौका");
+  assert.equal(lessonForReply("Notice the single word onto. It sounds like on to.")?.scene, "onto");
+  assert.equal(lessonForReply("Overwhelmed means feeling you have too much to handle.")?.scene, "emotion");
+  assert.equal(lessonForReply("Confident means sure of your abilities.")?.scene, "summit");
+  assert.equal(lessonForReply("My name is Ravi means an introduction.") , undefined);
 });
 
 test("stated forms override a profile, never a name or a quoted example", () => {

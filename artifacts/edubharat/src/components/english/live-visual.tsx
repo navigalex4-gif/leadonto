@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ImagePlay, X } from "lucide-react";
+import { ImagePlay, X, RotateCcw, Pause, Play } from "lucide-react";
 import type { ConversationTurn, VisualLesson } from "@/lib/live-visuals";
 import "./live-visual.css";
 
@@ -150,13 +150,34 @@ export function Artwork({ lesson }: { lesson: VisualLesson }) {
 }
 
 
+export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; className?: string }) {
+  const [playing, setPlaying] = useState(() => typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [version, setVersion] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
+  const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
+  return <div className={`min-w-0 ${className}`}>
+    <div className="relative overflow-hidden rounded-xl bg-teal-50">
+      {playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
+        className="block w-full aspect-video object-contain" onError={() => setFailed(true)} /> :
+        <svg viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`} className="lv-still block w-full aspect-video">
+          <Artwork lesson={lesson.scene === "onto" ? { ...lesson, scene: "bridge" } : lesson.scene === "emotion" ? { ...lesson, scene: "talk" } : lesson} />
+        </svg>}
+      <span className="absolute left-2 top-2 rounded-full bg-slate-950/75 px-2 py-1 text-[10px] font-bold text-white">{playing && !failed ? "ANIMATED SCENE" : "SCENE"}</span>
+    </div>
+    <div className="mt-2 flex flex-wrap gap-2">
+      <button type="button" onClick={() => { setFailed(false); setPlaying(true); setVersion(n => n + 1); }} className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-1.5 text-xs font-bold text-teal-900"><RotateCcw size={14} /> Replay</button>
+      <button type="button" onClick={() => setPlaying(p => !p)} className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold text-slate-700">{playing ? <Pause size={14} /> : <Play size={14} />}{playing ? "Pause" : "Play"}</button>
+    </div>
+  </div>;
+}
+
 type OpenVisual = { lesson: VisualLesson; automatic: boolean };
 
 // The lesson stays attached to its transcript turn. Only the open card is temporary.
 export function useLiveVisuals(latest: ConversationTurn | undefined, live: boolean, paused: boolean, speaking: boolean, language: string) {
   const [open, setOpen] = useState<OpenVisual | null>(null);
   const previous = useRef<ConversationTurn | undefined>(undefined);
-  const [replay, setReplay] = useState(0);
   useEffect(() => {
     if (!live || paused) { setOpen(null); previous.current = undefined; return; }
     // Wait until the tutor finishes; do not consume the opportunity while audio is playing.
@@ -182,7 +203,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
     if (!lesson) return null;
     const expanded = open?.lesson === lesson;
     return (
-      <div className="lv-wrap w-full min-w-0 max-w-2xl text-left">
+      <div className="lv-wrap w-full min-w-0 max-w-3xl text-left">
         <button type="button" aria-expanded={expanded}
           className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950 py-1.5"
           onClick={() => setOpen(expanded ? null : { lesson, automatic: false })}>
@@ -192,16 +213,12 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
         {expanded && (
           <div key={lesson.title} role="region" aria-label="Visual explanation" aria-live="polite"
             className="lv-card relative grid items-center gap-3 rounded-2xl border border-teal-200 bg-white p-3 shadow-md">
-            <svg key={replay} role="img" aria-label={`Animated scene for ${lesson.title}`} viewBox="0 0 240 136" strokeLinecap="round" strokeLinejoin="round"
-              className="w-full rounded-xl bg-gradient-to-br from-amber-50 to-teal-100 text-slate-800">
-              <Artwork lesson={lesson} />
-            </svg>
+            <SceneMedia lesson={lesson} />
             <div className="min-w-0 text-[13px] sm:text-sm leading-snug text-slate-700">
               <h3 className="pr-6 font-extrabold text-teal-900 text-sm sm:text-base">{lesson.title}</h3>
               <p>{lesson.meaning}</p>
               {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
               {lesson.example && <p className="mt-1 font-semibold text-slate-900">{lesson.example}</p>}
-              <button type="button" onClick={() => setReplay(value => value + 1)} className="mt-2 rounded-full bg-teal-100 px-3 py-1.5 text-xs font-bold text-teal-900">Replay scene</button>
             </div>
             <button type="button" aria-label="Close visual" onClick={() => setOpen(null)}
               className="absolute right-0 top-0 rounded-full p-2 text-slate-500 hover:bg-slate-100">

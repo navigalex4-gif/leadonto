@@ -1,6 +1,6 @@
 .lv-wrap { container-type: inline-size; }
 .lv-card {
-  grid-template-columns: minmax(0, 56%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 60%) minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
 .lv-card svg { display: block; overflow: hidden; }
@@ -63,3 +63,6 @@
   .lv-word-art > g { transform-box: fill-box; transform-origin: center; animation: lv-word-motion 3s ease-in-out 3; }
 }
 @keyframes lv-word-motion { 0%, 100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.07) translateY(-4px); } }
+
+.lv-still, .lv-still * { animation: none !important; }
+@container (max-width: 520px) { .lv-card { grid-template-columns: 1fr; } }

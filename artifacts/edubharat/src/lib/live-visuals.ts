@@ -1,6 +1,6 @@
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
-export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge";
+export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge" | "onto" | "emotion";
 export type VisualLesson = {
   title: string;
   meaning: string;
@@ -13,6 +13,12 @@ export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: Vis
 type Lesson = [RegExp, Scene, string, string, string];
 // A scene illustrates the actual sense of the phrase, never a random noun from the example.
 const lessons: Lesson[] = [
+  [/\b(?:i['’]m on it|i am on it|we['’]re on it)\b/i, "talk", "I'm on it", "I will take care of the task now.", "Can you send the report? I’m on it."],
+  [/\b(?:onto something|on to something)\b/i, "fork", "Onto something", "Beginning to discover a useful idea or solution.", "I think we’re onto something."],
+  [/\bonto\b/i, "onto", "Onto", "Movement to a position on a surface. For taking responsibility for a task, say “I’m on it”, not “I’m onto it”.", "She stepped onto the platform."],
+  [/\b(?:overwhelmed|overwhelm)\b/i, "emotion", "Overwhelmed", "Feeling that you have too much to manage.", "I felt overwhelmed on my first day at work."],
+  [/\b(?:relieved|relief)\b/i, "emotion", "Relieved", "Feeling less worried because something has improved.", "I felt relieved when the interview ended."],
+  [/\b(?:take it easy|take a breather)\b/i, "boat", "Take a breather", "Have a short rest before continuing.", "We took a breather after a long meeting."],
   [/\b(?:resilien(?:t|ce)|bounce back)\b/i, "summit", "Resilience", "The ability to recover after something difficult.", "She showed resilience by training again after a setback."],
   [/\b(?:serene|tranquill?ity|tranquil)\b/i, "boat", "Serene", "Calm and peaceful.", "The lake looked serene at sunrise."],
   [/\b(?:see eye to eye)\b/i, "talk", "See eye to eye", "Agree with someone about something.", "We don’t see eye to eye on the budget."],
@@ -42,7 +48,7 @@ const lessons: Lesson[] = [
 // Common greetings, introductions and elementary words never need an illustration.
 export function isBasicVisualTarget(text: string) {
   const normalized = text.toLowerCase().replace(/[’']/g, "").replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
-  return /^(?:hello|hi|hey|good morning|good afternoon|good evening|good night|thank you|thanks|sorry|please|yes|no|name|my name|my name is(?: .*)?|what is your name|where are you from|i am(?: a)? (?:student|teacher|fine|happy|from .+)|im(?: a)? (?:student|teacher|fine|happy|from .+)|how are you|i live in .+|water|food|school|home|book|pen|friend|family|student|teacher)$/.test(normalized);
+  return /^(?:hello|hi|hey|good morning|good afternoon|good evening|good night|thank you|thanks|sorry|please|yes|no|name|my name|my name is(?: .*)?|what is your name|where are you from|i am(?: a)? (?:student|teacher|fine|happy|from .+)|im(?: a)? (?:student|teacher|fine|happy|from .+)|how are you|i live in .+|water|food|school|home|book|pen|friend|family|student|teacher|learn|remember|understand|simple|daily|important|useful|happy|sad|eat|drink|go|come|work|good|bad|introduce|greet)$/.test(normalized);
 }
 
 const vocabulary: Record<string, Scene> = {
@@ -55,9 +61,11 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const text = reply.replace(/’/g, "'").replace(/\s+/g, " ").trim();
   if (!text || /\b(?:i (?:missed|didn't catch) (?:that|the end)|what you mean by|say (?:that|it) (?:again|once more)|finish (?:just )?(?:your|the) (?:thought|last part))\b/i.test(text)) return;
   const definition = text.match(/(?:^|[.!?]\s+)(?:the (?:word|phrase|idiom) )?["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,7})["”']?\s+(?:means|refers to|is (?:an idiom|a phrase) (?:for|meaning))\s+/i);
-  const target = definition?.[1]?.trim().toLowerCase();
+  const named = text.match(/\b(?:the (?:single )?(?:word|phrase|idiom)|(?:word|phrase|idiom) to practise is)\s+["“‘']?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,4})["”']?(?=[.,!?;:]|\s+(?:means|sounds|is|in Hindi|in English|again)\b|$)/i);
+  const quoted = text.match(/\b(?:try saying|use the phrase|repeat after me|practise the phrase|practice the phrase)\s*[:,-]?\s*["“]([^"”]{2,80})["”]/i);
+  const target = (definition?.[1] || named?.[1] || quoted?.[1])?.trim().toLowerCase();
   if (target && isBasicVisualTarget(target)) return;
-  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase)\b/i.test(text);
+  const teaching = /\b(?:means|refers to|idiom|phrasal verb|try saying|you (?:can|could) say|instead of|for example|more natural way|a better way|use the phrase|notice the (?:single )?word|the (?:word|phrase)|repeat after me|practise the phrase|practice the phrase)\b/i.test(text);
   const requested = /\b(?:meaning|mean|explain|define|show me|what is|how (?:do|can) i say)\b|मतलब|अर्थ/i.test(student);
   if (!teaching && !requested) return;
   // A simple self-introduction or an unrelated example must not open a card.
@@ -67,11 +75,12 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
     if (!target && !teaching && !pattern.test(student)) continue;
     if (title === "Miss the bus" && /\b(?:chance|opportunity)\b/i.test(text)) continue;
     const word = WORD_MAP.get(title.toLowerCase());
-    return { title: target ? target.charAt(0).toUpperCase() + target.slice(1) : title, scene, meaning, example, word };
+    return { title, scene, meaning, example, word };
   }
   if (!target) return;
   const word = WORD_MAP.get(target);
-  const scene = vocabulary[target];
+  const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
+  const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
   if (word && scene) return { title: word.word, meaning: word.meaning, example: word.example, scene, word };
   return undefined;
 }
