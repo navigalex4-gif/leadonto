@@ -267,8 +267,8 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
 // Only correct common voice transcription substitutions in explicit visual commands.
 export function spokenVisualRequest(text: string) {
   if (!/\b(?:show|play|display|give|explain|teach)\b|दिखा|समझा/iu.test(text)) return text;
-  return text.replace(/\b(?:gift|jiff|jeef) (?=(?:of|on|for|about) (?:break the (?:eyes|ice)|oblivious|miss the bus|commute|downpour)\b)/gi, "GIF ")
-    .replace(/\b(gif|animation|visual) (?:of|on|for|about) break the eyes\b/gi, "$1 of break the ice");
+  return text.replace(/\b(?:gift|jiff|jeef) (?=(?:of|on|for|about) (?:break (?:the|that) (?:eyes|ice)|oblivious|miss the bus|commute|downpour)\b)/gi, "GIF ")
+    .replace(/\b(gif|animation|visual) (?:of|on|for|about) break (?:the|that) (?:ice|eyes)\b/gi, "$1 of break the ice");
 }
 
 export function requestedVisual(text: string): boolean {
@@ -378,8 +378,9 @@ export function quickLesson(student: string, language: string, history: Conversa
   if (language !== "Hindi") return;
   const line = student.trim().replace(/[.,?!।॥…]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
   const last = history.findLast(turn => turn.role === "ai");
-  const prompt = /^(?:(?:अरे|अरे यार|अब|तो|हाँ|हां|जी|आप|please|arey|arre|are|haan|han|ji) )*(?:बोल|बोलो|बोलिए|बोलिये|बताओ|बताइए|सुनाओ|आगे बोलो|आगे बताओ|बोल ना|bolo|bol|batao|boliye|go ahead|continue)(?: (?:सर|मैम|मैडम|न|ना|भी|जी|sir|maam|madam|please))*$/iu.test(line);
-  const yes = /^(?:जी|जी हाँ|जी हां|जी जी|हाँ जी|हां जी|हाँ|हां|हां हां|जी सर|जी मैम|ठीक है|ji|ji haan|haan ji|haan|han ji|हां सर)$/iu.test(line);
+  const prompt = /^(?:(?:अरे|अरे यार|अब|तो|हाँ|हां|जी|आप|please|arey|arre|are|aray|arrey|haan|han|ji) )*(?:बोल|बोलो|बोलिए|बोलिये|बताओ|बताइए|सुनाओ|आगे बोलो|आगे बताओ|बोल ना|bolo|bol|bollo|batao|boliye|go ahead|continue)(?: (?:सर|मैम|मैडम|न|ना|भी|जी|sir|maam|madam|please))*$/iu.test(line);
+  const yes = /^(?:जी|जी हाँ|जी हां|जी जी|हाँ जी|हां जी|हाँ|हां|हां हां|जी सर|जी मैम|ठीक है|ji|ji haan|jee|jee haan|haan ji|haan|han ji|हां सर)$/iu.test(line)
+    || (!!last?.visual && /^(?:yeah|yes|yes please|sure|go on|okay|ok)$/iu.test(line));
   const replay = /^(?:मुझे |वो |वही |इसका |फिर से |एक बार और |दोबारा )*(?:जिफ़?|गिफ़?|जीआईएफ|जी आई एफ|एनिमेशन|एनीमेशन|चित्र|gif|animation)(?: (?:फिर से|दिखाओ|दिखाइए|चलाओ|दिखाना|प्लीज|दोबारा))*$/iu.test(line);
   if (replay && last?.visual) return { ...last, visual: { ...last.visual } };
   if (prompt || yes || replay) {

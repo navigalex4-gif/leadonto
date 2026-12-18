@@ -951,7 +951,10 @@ router.post("/tts", async (req, res) => {
     const cancel = () => close.abort();
     res.once("close", cancel);
     try {
-      search: for (const model of models) {
+      // Reserve a try for each remaining model when several credentials
+      // share a quota. A failing Lite key pool must not starve Flash/2.5.
+      const attemptLimit = Math.max(5, models.length);
+      search: for (const [modelIndex, model] of models.entries()) {
         const interactions = /^gemini-3\.8/.test(model);
         const mode: TtsTransportMode = interactions ? "interactions" : "generateContent_plain";
         const cacheId = `gemini:${model}:${mode}:${character}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
@@ -966,7 +969,8 @@ router.post("/tts", async (req, res) => {
           if (isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
-          if (remaining < 120 || attempts >= 5) break search;
+          if (remaining < 120 || attempts >= attemptLimit) break search;
+          if (attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
           attempts++;
           const first = new AbortController();
           const timer = setTimeout(() => first.abort(), remaining);

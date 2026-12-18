@@ -1042,6 +1042,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speech = useSpeechRecognition(recognitionLang, {
     realtime: true,
     silenceMs: pauseMs,
+    prepareDuringPause: true,
     onVoicedFrame: liveChat && prefs.address === "voice" && !livePaused
       ? (data, rate, now) => voiceWording.sample(data, rate, now) : undefined,
     helperLanguage: uiLang,
@@ -1993,7 +1994,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                 ? (nativeInputDetected ? "/api/ai/conversation?provider=coach&fast=1" : "/api/ai/conversation?fast=1")
                 : "/api/ai/conversation?provider=coach",
               maxTokens: nativeInputDetected ? 140 : liveChatRef.current ? 85 : 140,
-              firstContentMs: liveChatRef.current ? 1_650 : undefined,
+              // Account for recognition time too. Leave room for the first
+              // playable sentence when the conversation provider is slow.
+              firstContentMs: liveChatRef.current
+                ? (voiceEnd ? Math.max(720, Math.min(1_550, voiceEnd + 2_060 - Date.now())) : 1_650)
+                : undefined,
               timeoutMs: liveChatRef.current ? 4_500 : 14_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,

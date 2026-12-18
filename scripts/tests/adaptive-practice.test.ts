@@ -210,3 +210,47 @@ test("live ASR confusions are resolved only inside visual requests", () => {
   assert.equal(quickLesson("अरे बोलो सर", "Hindi", [])?.visual?.title, "Please go ahead");
   assert.equal(quickLesson("अरे बोल sir", "Hindi", [])?.visual?.scene, "talk");
 });
+
+test("voice prompts recognise mixed-script requests and keep literal gifts intact", () => {
+  for (const words of ["Show me a gift on break that ice.", "Show me a GIF of break the eyes.", "Show me a jiff of break the ice."]) {
+    assert.equal(resolveRequestedLesson(words, [])?.title, "Break the ice", words);
+  }
+  assert.equal(spokenVisualRequest("Show me a gift for my father."), "Show me a gift for my father.");
+  assert.equal(spokenVisualRequest("We tried to break that ice."), "We tried to break that ice.");
+  assert.equal(quickLesson("हाँ, जी।", "Hindi", [])?.visual?.title, "Yes, please");
+  const invite = quickLesson("Arre bolo sir", "Hindi", []);
+  assert.equal(invite?.visual?.title,"Please go ahead");
+  assert.equal(quickLesson("Yeah.", "Hindi", [invite!])?.visual?.title, "I’m listening");
+  assert.equal(quickLesson("Yeah, I went to Mumbai", "Hindi", [invite!]), undefined);
+});
+
+test("preparing a transcript never submits a pause, an old session or a superseded recording", async () => {
+  const { PendingSpeech } = await import("../../artifacts/edubharat/src/lib/pending-speech");
+  const pending = new PendingSpeech();
+  let staleSignal: AbortSignal | undefined;
+  pending.prepare(10, async (signal) => { staleSignal = signal; return "partial"; });
+  pending.cancel();
+  assert(staleSignal?.aborted);
+  assert.equal(await pending.take(10), "");
+  pending.prepare(15, async () => "old");
+  assert.equal(await pending.take(22), "");
+  pending.prepare(35, async () => "complete");
+  assert.equal(await pending.take(35), "complete");
+  assert.equal(await pending.take(35), "");
+  pending.prepare(38, async () => { throw new Error("try full recording"); });
+  assert.equal(await pending.take(38), "");
+  let release: (text: string) => void = () => {};
+  pending.prepare(60, async () => new Promise<string>(resolve => { release = resolve; }));
+  const delayed = pending.take(60);
+  pending.cancel();
+  release("late");
+  assert.equal(await delayed, "");
+});
+
+test("stale or visibly cut off captions never supersede a complete spoken request", async () => {
+  const { completeCaption } = await import("../../artifacts/edubharat/src/lib/pending-speech");
+  assert.equal(completeCaption("Show me a gif of break...", 1500, 1000), "");
+  assert.equal(completeCaption("Show me a gif of break", 900, 1000), "");
+  assert.equal(completeCaption("Show me a gif of break the ice.", 1500, 1000), "Show me a gif of break the ice.");
+  assert.equal(completeCaption("जी।", 1500, 1000), "जी।");
+});
