@@ -13,9 +13,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng pulseaudio pulseaudio-utils
           npm install --no-save playwright-core@1.56.1
-          espeak-ng -s 145 -w 1.wav "What does reliable mean?"
-          espeak-ng -s 145 -w 2.wav "I travelled by train to Delhi yesterday."
-          espeak-ng -s 145 -w 3.wav "How can I ask my manager for a day off?"
+          espeak-ng -s 145 -w 1.wav "What does opportunity mean?"
+          espeak-ng -s 145 -w 2.wav "I like playing badminton with my friends."
+          espeak-ng -s 145 -w 3.wav "How can I introduce myself in a job interview?"
       - name: Measure speech end to first output
         run: |
           pulseaudio --start --exit-idle-time=-1
@@ -41,6 +41,7 @@ jobs:
                 const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
               }
             });
+            p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
             p.on('response',r=>{const u=new URL(r.url());if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             await p.addInitScript(wavs=>{
