@@ -54,6 +54,7 @@ export function findPicture(source: string) {
     }).filter(x => !!x);
     if (hits.length) return hits.sort((a,b) => a.at-b.at)[0];
   }
+  return undefined;
 }
 
 function exampleIn(text: string, token: string) {
@@ -145,6 +146,7 @@ export function reasonLesson(text: string): VisualLesson | undefined {
     const result = n && clause(n[1]!);
     if (n && result && !/^(?:means|is a|is used|is the|to show|to give|it links)\b/i.test(n[2]!)) return linked(result,n[2]!,false,false,sentence);
   }
+  return undefined;
 }
 
 export function addReason(line: string): VisualLesson {
@@ -186,4 +188,5 @@ export function focusLesson(reply: string, student: string): VisualLesson | unde
     return asPicture(given,reply);
   if (studentPic && !/\b(?:means|refers to|instead of)\b/i.test(reply) && !/\?$/.test(student.trim())
     && (studentPic.picture.sheet==="feelings" || /\b(?:at|in|interview|traffic|order|directions|bought|waiting)\b/i.test(student) || /घबरा|गुस्स|बाज़?ार|इंटरव्यू/u.test(student))) return asPicture(studentPic, student);
+  return undefined;
 }
