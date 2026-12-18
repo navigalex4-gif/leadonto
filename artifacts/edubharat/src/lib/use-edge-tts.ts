@@ -713,6 +713,13 @@ function prefetchChunkToCache(
  * greeting or static phrase so playback begins instantaneously when triggered.
  */
 function namedSpeechChunks(text: string, language: string, options: GoogleSpeakOptions): SpeechChunk[] {
+  if (options.guruVoice) {
+    // Keep short bilingual examples together for Gemini. Split longer answers at
+    // sentence boundaries so follow-up audio can load during playback.
+    return splitSentenceChunks(text).map(sentence => ({ text: sentence,
+      language: options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(sentence)
+        ? options.nativeLanguage : language }));
+  }
   return !options.nativeLanguage && !/[\u0900-\u0D7F\u0600-\u06FF]/u.test(text)
     ? splitSentenceChunks(text.trim()).map(sentence => ({ text: sentence, language }))
     : [{ text: text.trim(), language }];
@@ -901,10 +908,16 @@ function playChunkChain(
     ? options.nativeLanguage : language;
   // Reserve time for device startup; fall back to any matching browser voice if
   // an offline local-only voice isn't pre-installed (e.g. Linux / mobile Chrome).
-  const backup = playback && !index && !options.queueSpeech
+  const candidate = playback && !index && !options.queueSpeech
     ? (chooseBrowserVoice(fallbackLanguage, gender, true) ?? chooseBrowserVoice(fallbackLanguage, gender, false))
     : null;
-  const timeout = backup && playback ? Math.max(0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
+  // Android often exposes only a system voice with unknown gender. Don't abort
+  // server speech for a voice our locked-tutor playback check will reject.
+  const backup = candidate && (!LOCKED_TUTOR_VOICES.has(options.voiceStyle ?? "") ||
+    (matchesGender(candidate, gender) && candidate.lang.toLowerCase().startsWith(
+      (BROWSER_LANGUAGE_CODES[fallbackLanguage] ?? "en-IN").slice(0, 2).toLowerCase())))
+    ? candidate : null;
+  const timeout = backup && playback ? Math.max(options.guruVoice ? 650 : 0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
   const hangTimer = setTimeout(() => {
     if (_abort !== ctrl || myGen !== _speakGen) return;
     if (backup && playback) playback.deviceVoice = backup;
@@ -942,7 +955,13 @@ function playChunkChain(
     if (cachedBlob) return cachedBlob;
     const inFlight = _audioBlobInFlight.get(blobCacheKey);
     if (inFlight) {
-      const hit = await inFlight;
+      // Waiting on a stale prefetch must respect this turn's own deadline.
+      const hit = await new Promise<Blob | null>((resolve, reject) => {
+        const abort = () => reject(new DOMException("Playback deadline", "AbortError"));
+        if (ctrl.signal.aborted) return abort();
+        ctrl.signal.addEventListener("abort", abort, { once: true });
+        inFlight.then(resolve, reject).finally(() => ctrl.signal.removeEventListener("abort", abort));
+      });
       if (myGen !== _speakGen) return null;
       if (ctrl.signal.aborted) throw new DOMException("Playback deadline", "AbortError");
       if (hit) return hit;

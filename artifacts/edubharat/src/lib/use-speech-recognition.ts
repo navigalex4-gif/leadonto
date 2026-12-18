@@ -260,7 +260,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       liveLastEventAtRef.current = performance.now();
     };
     socket.onmessage = (event) => {
-      if (generation !== generationRef.current || !shouldContinueRef.current || liveSocketRef.current !== socket) return;
+      if (generation !== generationRef.current || !shouldContinueRef.current || liveSocketRef.current !== socket || liveFinalizingRef.current) return;
       let message: { type?: string; text?: string };
       try { message = JSON.parse(String(event.data)) as typeof message; } catch { return; }
       if (message.type === "error" || message.type === "closed") {
@@ -486,6 +486,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       const form = new FormData();
       form.append("audio", blob, `preview.${blob.type.includes("mp4") ? "mp4" : "webm"}`);
       form.append("language", language);
+      form.append("helperLanguage", helperLanguage);
       form.append("mode", "preview");
       const response = await fetch(`${base}/api/stt`, {
         method: "POST",
@@ -512,7 +513,7 @@ export function useSpeechRecognition(language = "English", options?: SpeechRecog
       if (previewAbortRef.current === controller) previewAbortRef.current = null;
       previewInFlightRef.current = false;
     }
-  }, [base, language]);
+  }, [base, helperLanguage, language]);
 
   const startCapture = useCallback(async () => {
     if (!shouldContinueRef.current || !isSupported || captureStartingRef.current) return;

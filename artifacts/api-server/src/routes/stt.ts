@@ -301,7 +301,7 @@ async function transcribeWithDeepgram(
       "Content-Type": contentType,
     },
     body: buffer,
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(helperLanguage === "Hindi" ? 1400 : 5000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
@@ -340,7 +340,8 @@ router.post("/stt", upload.single("audio"), async (req: Request, res: Response) 
   // credentials have not been added to Railway.
   const gemini = { name: "Gemini Flash audio transcription", run: () => transcribeWithGemini(req.file!.buffer, mimeType, language, helperLanguage) };
   const providers = language === "English"
-    ? helperLanguage !== "English" ? [gemini, deepgram, google] : [deepgram, google, gemini]
+    ? helperLanguage === "Hindi" ? [deepgram, gemini, google]
+      : helperLanguage !== "English" ? [gemini, deepgram, google] : [deepgram, google, gemini]
     : [google, deepgram, gemini];
 
   for (const provider of providers) {

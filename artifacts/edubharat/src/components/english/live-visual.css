@@ -95,3 +95,19 @@
   45% { transform: translate(82px,45px); animation-timing-function: ease-in; }
   72%, 100% { transform: translate(164px,67px); }
 }
+
+/* Keep the example within the phone viewport between sticky call controls and composer. */
+@container (max-width: 475px) {
+  .lv-card { padding: .4rem; }
+  .lv-card > div:first-child { margin-bottom: .2rem; }
+  .lv-card h3 { min-width: 0; font-size: .8rem; line-height: 1.1rem; }
+  .lv-card .lv-content { gap: .25rem; }
+  .lv-card img, .lv-card canvas, .lv-card svg[role="img"] {
+    width: auto;
+    max-width: 100%;
+    height: min(18dvh, 132px);
+    margin-inline: auto;
+    aspect-ratio: 16/9;
+    object-fit: contain;
+  }
+}

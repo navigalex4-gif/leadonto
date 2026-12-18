@@ -170,3 +170,43 @@ test("live motion requests work with conversational wording", () => {
   assert.equal(resolveRequestedLesson(request, [])?.example, "The ball is rolling under the table.");
   assert.equal(lessonForReply("Picture this, a small ball rolling under the table.", request)?.title, "Where is the ball?");
 });
+
+import { quickLesson, visualForConversation } from "../../artifacts/edubharat/src/lib/live-visuals";
+
+test("Hindi conversational cues continue a reason exercise instead of repeating a clarification", () => {
+  const history = [teacherTurn("Try adding a reason to your last line. Start the next part with because.", true)];
+  const first = quickLesson("अरे बोल sir", "Hindi", history);
+  assert(first?.visual);
+  assert.match(first.text, /because/i);
+  assert.match(first.text, /[अ-ह]/u);
+  const next = quickLesson("जी.", "Hindi", [...history, first]);
+  assert(next?.visual);
+  assert.notEqual(next.text, first.text);
+  assert.match(next.text, /because/i);
+  assert.notEqual(next.visual.example, first.visual.example);
+  assert(!quickLesson("जी, मेरा नाम रवि है", "Hindi", history));
+  assert(!quickLesson("जीवन का मतलब क्या है?", "Hindi", history));
+  assert(!quickLesson("What does the word yes mean?", "English", []));
+});
+
+test("Hindi GIF, mixed-script, and ordinary bilingual examples choose the requested sense", () => {
+  assert.equal(quickLesson("break the ice का मतलब बताओ", "Hindi", [])?.visual?.title, "Break the ice");
+  assert.equal(quickLesson("बस छूट गई, अंग्रेजी में कैसे बोलें?", "Hindi", [])?.visual?.scene, "bus");
+  const weather = quickLesson("तेज़ बारिश का GIF दिखाओ", "Hindi", []);
+  assert.equal(weather?.visual?.scene, "rain");
+  assert.equal(quickLesson("फिर से जिफ दिखाओ", "Hindi", [weather!])?.visual?.scene, "rain");
+  assert.equal(visualForConversation("उदाहरण के लिए बोलिए, I missed the bus.", "ऐसे कैसे कहेंगे?")?.scene, "bus");
+  assert.equal(visualForConversation("इसे ऐसे कहें। I finished my homework before dinner.", "जी")?.example, "I finished my homework before dinner.");
+  assert.equal(visualForConversation("Could you say that again?", "hmm"), undefined);
+  assert.equal(visualForConversation("Hi, how are you?", "Hi"), undefined);
+});
+
+import { spokenVisualRequest } from "../../artifacts/edubharat/src/lib/live-visuals";
+
+test("live ASR confusions are resolved only inside visual requests", () => {
+  assert.equal(resolveRequestedLesson("Show me a gift on Break the Eyes.", [])?.title, "Break the ice");
+  assert.equal(spokenVisualRequest("I bought a gift for my friend"), "I bought a gift for my friend");
+  assert.equal(quickLesson("जी.", "Hindi", [])?.visual?.title, "Yes, please");
+  assert.equal(quickLesson("अरे बोलो सर", "Hindi", [])?.visual?.title, "Please go ahead");
+  assert.equal(quickLesson("अरे बोल sir", "Hindi", [])?.visual?.scene, "talk");
+});

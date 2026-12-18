@@ -308,6 +308,7 @@ export function SuggestedReplyChips({
 
 export function TutorBubble({
   text,
+  visual,
   nativeLanguage,
   showNative,
   onToggleNative,
@@ -326,6 +327,7 @@ export function TutorBubble({
   compact = false,
 }: {
   text: string;
+  visual?: import("react").ReactNode;
   nativeLanguage: string;
   showNative: boolean;
   onToggleNative: () => void;
@@ -355,6 +357,7 @@ export function TutorBubble({
           learnedWords={learnedWords}
         />
       </div>
+      {visual && <div className="mt-1.5">{visual}</div>}
       {showNative && (
         <div className="mt-1 rounded-lg border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1.5 text-[11px] sm:text-xs text-indigo-950">
           <span className="font-bold text-indigo-800 mr-1.5">

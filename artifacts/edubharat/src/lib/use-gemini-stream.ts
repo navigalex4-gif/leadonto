@@ -5,6 +5,8 @@ export type StreamOptions = {
   endpoint?: string;
   /** Abort a conversational turn that cannot produce a useful reply quickly. */
   timeoutMs?: number;
+  /** Only bound the wait for the first meaningful text on a live call. */
+  firstContentMs?: number;
   /** Explicit helper language for the current AI response. */
   responseLanguage?: string;
   /** Forces a native-script-first response for the latest learner turn. */
@@ -65,6 +67,9 @@ export function useGeminiStream() {
         ? setTimeout(() => controller.abort(), options.timeoutMs)
         : null;
 
+      const firstContentTimer = options?.firstContentMs
+        ? setTimeout(() => controller.abort(), options.firstContentMs) : undefined;
+      let fullText = "";
       setIsStreaming(true);
       setText("");
       setError(null);
@@ -89,11 +94,11 @@ export function useGeminiStream() {
 
         if (!response.ok) throw new Error(`Server error ${response.status}`);
 
-        let fullText = "";
         let firstChunk = true;
         for await (const chunk of parseSSE(response, controller.signal)) {
           if (requestId !== requestIdRef.current) return "";
-          if (firstChunk) {
+          if (firstChunk && chunk.trim()) {
+            clearTimeout(firstContentTimer);
             firstChunk = false;
             console.info("[voice-latency] first-ai-token");
           }
@@ -104,6 +109,11 @@ export function useGeminiStream() {
         if (!fullText.trim()) throw new Error("AI returned no content");
         return fullText;
       } catch (err) {
+        // A slow tail must not replace an already spoken sentence with a different answer.
+        if (options?.firstContentMs && requestId === requestIdRef.current) {
+          const complete = fullText.match(/^[\s\S]*[.!?।！？](?=\s|$)/u)?.[0]?.trim();
+          if (complete) return complete;
+        }
         // AbortError is intentional (user cancelled / language change) — don't surface as error
         if (err instanceof Error && err.name === "AbortError") {
           if (requestId === requestIdRef.current && options?.endpoint === "/api/ai/english-tools") {
@@ -120,6 +130,7 @@ export function useGeminiStream() {
         setError(friendly);
         return "";
       } finally {
+        clearTimeout(firstContentTimer);
         if (timeoutId !== null) clearTimeout(timeoutId);
         if (requestId === requestIdRef.current) {
           setIsStreaming(false);

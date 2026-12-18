@@ -12,6 +12,14 @@ const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 
 // Direction matters for language contrasts. Keep these demonstrations deterministic.
 const comparisons: Record<string, Plan> = {
+  "Yes, please": { setting: "cafe", frames: [
+    { action: "offer", prop: "cup", caption: "Would you like some tea?" },
+    { action: "receive", prop: "cup", caption: "Yes, please. I’d love some tea." },
+  ] },
+  "No, thank you": { setting: "cafe", frames: [
+    { action: "offer", prop: "cup", caption: "Would you like some more tea?" },
+    { action: "talk", prop: "none", caption: "No, thank you." },
+  ] },
   "reliable": { setting: "office", frames: [
     { action: "talk", prop: "clock", caption: "Anita promises to send the report by noon." },
     { action: "write", prop: "laptop", caption: "At 11:45 she sends it, just as she promised." },

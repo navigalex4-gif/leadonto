@@ -32,7 +32,7 @@ import { submitUserFeedback, trackFirstValue, trackFunnel, withAcquisition } fro
 import { exportConversationPdf, exportConversationWord } from "@/lib/export-conversation";
 import {
   Mic, MessageCircle, Loader2, StopCircle, ChevronRight, ChevronDown,
-  Users, FileText, FileDown, XCircle, Flame, Sparkles, Trophy, Globe, Volume2, HelpCircle,
+  Users, FileText, FileDown, XCircle, Flame, Trophy, Globe, Volume2, HelpCircle,
   Radio, Play, Pause, Send, PhoneCall, BookOpen, Briefcase, AlertCircle, CheckCircle2,
 } from "lucide-react";
 import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/lib/english-tools";
@@ -51,7 +51,7 @@ import {
   recallInstruction,
   shouldUseSlowerPace,
 } from "@/lib/live-coaching";
-import { teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
+import { quickLesson, visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -265,7 +265,7 @@ const KNOWN_TRANSLATION_FALLBACKS: Record<string, Record<string, string>> = {
 function isTranslationRecoveryMessage(text: string): boolean {
   const normalized = text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   return (
@@ -280,7 +280,7 @@ function isTranslationRecoveryMessage(text: string): boolean {
       [male, female].some((message) =>
         message
           .toLowerCase()
-          .replace(/[^\p{L}\p{N}\s]/gu, " ")
+          .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
           .replace(/\s+/g, " ")
           .trim() === normalized,
       ),
@@ -466,7 +466,7 @@ const NATIVE_LANGUAGE_CONFIRMATIONS: Record<string, { male: string; female: stri
 };
 
 function looksLikeGenericNativeAcknowledgement(text: string): boolean {
-  const normalized = text.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const normalized = text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
   return [
     "समझ गया चलिए धीरे धीरे अभ्यास करते हैं",
     "समझ गई चलिए धीरे धीरे अभ्यास करते हैं",
@@ -485,8 +485,9 @@ function looksLikeGenericNativeAcknowledgement(text: string): boolean {
 }
 
 function isUnclearLearnerInput(text: string): boolean {
-  const cleaned = text.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const cleaned = text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
   if (!cleaned) return true;
+  if (/^(?:जी|हाँ|हां|जी हाँ|जी हां|हाँ जी|हां जी|नहीं|ठीक है|अच्छा)$/u.test(cleaned)) return false;
   if (/^(?:u+h+|u+m+|h+m+|e+r+|a+h+|h+u+h+|o+h+|inaudible|noise|pardon|sorry|what|huh)(?:\s+(?:u+h+|u+m+|h+m+|e+r+|a+h+|pardon|sorry|what|huh))*$/iu.test(cleaned)) {
     return true;
   }
@@ -1260,7 +1261,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       ...opts,
       guruVoice: true,
       streamAudio: liveChatRef.current,
-      firstAudioTimeoutMs: liveChatRef.current ? 9_000 : undefined,
+      firstAudioTimeoutMs: liveChatRef.current ? 4_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
       speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Use the rhythm of a one-to-one conversation. Acknowledge the learner warmly, pause briefly at a change of thought, and give a practice phrase space to be heard. Let emphasis follow meaning.`,
@@ -1346,7 +1347,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     "Take your time. Try just the first few words when you’re ready.",
     "I’m listening. One short sentence is enough to start.",
   ];
-  const normalizeReply = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  const normalizeReply = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   /** Word-overlap ratio (0–1) used to spot a paraphrased repeat of an earlier reply. */
   const similarity = (a: string, b: string) => {
     if (!a || !b) return 0;
@@ -1561,7 +1562,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // recorder handoff. Without this guard one utterance creates two AI turns,
     // which looks like the tutor is repeating itself.
     if (!isSilenceProbe && !typed) {
-      const normalizedPhrase = phrase.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+      const normalizedPhrase = phrase.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       const now = Date.now();
       if (
         normalizedPhrase.length >= 4
@@ -1589,7 +1590,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // matches what the AI just said, is the mic hearing the speaker — not the user.
     // Drop it so the teacher never "replies to its own voice".
     if (!isSilenceProbe && !typed && !deliberateRepeat && Date.now() - lastAiSpeechEndRef.current < 6000) {
-      const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+      const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       const p = norm(phrase);
       const ai = norm(lastAiSpeechRef.current);
       if (p.length >= 6 && ai) {
@@ -1614,7 +1615,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // Measure the silence interval as well as recognition, generation and playback.
     const voiceEnd = !isSilenceProbe && !typed ? speechRef.current.lastVoicedAt() : 0;
     const transcriptAt = Date.now();
-    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2250 } : undefined;
+    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2450 } : undefined;
     const onAudioStart = voiceEnd ? () => {
       const elapsedMs = Date.now() - voiceEnd;
       console.info("[voice-latency] first-reply-audio", { elapsedMs, recognitionMs: transcriptAt - voiceEnd, underThreeSeconds: elapsedMs < 3000 });
@@ -1632,7 +1633,9 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     setConvFlowState("ai-thinking");
     void (async () => {
       try {
-        const userMsg = isSilenceProbe ? "" : typed ? phrase : collapseRepeatedSpeech(phrase);
+        const userMsg = isSilenceProbe ? "" : typed ? phrase : spokenVisualRequest(collapseRepeatedSpeech(phrase));
+        const quick = !isSilenceProbe && levelCheckQuestionIdx === null
+          ? quickLesson(userMsg, uiLang, convHistoryRef.current) : undefined;
         const directLanguageCommand = !isSilenceProbe && isDirectHelperLanguageCommand(userMsg);
         const languageRequest = !isSilenceProbe
           ? requestedHelperLanguage(userMsg) ?? (directLanguageCommand && uiLang !== "English" ? uiLang : null)
@@ -1722,7 +1725,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         );
         const translationLanguage = languageRequest
           ?? (continuesPriorLanguageTask && priorLanguageTask ? priorLanguageTask.language : uiLang);
-        const translationRequested = !isSilenceProbe
+        const translationRequested = !quick && !isSilenceProbe
           && (
             continuesPriorLanguageTask
             || isNativeTranslationRequest(userMsg, translationLanguage, Boolean(previousReferencedMessage))
@@ -1742,7 +1745,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         // confirmation sentence, turn after turn — the "tutor is stuck repeating
         // itself" bug.
         const isDirectLanguageRequest = Boolean(
-          languageRequest
+          !quick && languageRequest
           && directLanguageCommand
           && (uiLang !== "English" || /^(?:please\s+)?(?:(?:can|could) you\s+)?(?:switch(?: the helper language)? to|speak(?: to me)?(?: in)?|respond in|reply in|use)\s+\w+(?:\s+(?:please|from now on))?[.!?]*$/i.test(userMsg.trim()))
           && languageRequest !== uiLang
@@ -1787,7 +1790,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         const nativeInputDetected = Boolean(nativeInputLanguage);
         const learnerStuck = practiceTurn && /(?:समझ\s*(?:में\s*)?(?:नहीं|नही)|क्या\s*बोल|पता\s*नहीं|क्या\s*सिखा|\b(?:i don[’']t understand|i do not understand|what should i say|i am confused|i[’']m confused|i don[’']t know what to say|stop repeating)\b)/iu.test(userMsg);
         const clipped = practiceTurn && incompleteEnding(userMsg);
-        const inputLooksUnclear = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && !preference && !practisingLine && (clipped || isUnclearLearnerInput(userMsg));
+        const inputLooksUnclear = !quick && !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && !preference && !practisingLine && (clipped || isUnclearLearnerInput(userMsg));
         const feedback = practiceTurn ? feedbackInstruction(userMsg) : "";
         const memory = practiceTurn && !preference && !inputLooksUnclear
           ? rateMove(user?.id, lastMove.current, userMsg, lastAiSpeechRef.current)
@@ -1846,10 +1849,10 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
               ? "silence"
               : "conversation";
         const visualRequest = !isSilenceProbe && requestedVisual(userMsg);
-        const requestedLesson = !isSilenceProbe && !isDirectLanguageRequest
-          ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined;
+        const requestedLesson = quick?.visual ?? (!isSilenceProbe && !isDirectLanguageRequest
+          ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined);
         // A translated reply still gets the English illustration. Keep its spoken language intact.
-        const localLesson = !translationRequested && !nativeInputDetected ? requestedLesson : undefined;
+        const localLesson = quick?.visual ?? (!translationRequested && !nativeInputDetected ? requestedLesson : undefined);
         // Keep early speech local to this turn, including when a request is cancelled.
         let spokenFirstText = "";
         let firstSentenceDonePlaying = false;
@@ -1857,7 +1860,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         let response = "";
         let structuredLanguageSucceeded = false;
         if (localLesson) {
-          response = explainLesson(localLesson);
+          response = quick?.text ?? explainLesson(localLesson);
         } else if (isSilenceProbe) {
           response = practisingLine
             ? "Take your time. Try saying just the first part, then finish the line when you’re ready."
@@ -1990,6 +1993,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                 ? (nativeInputDetected ? "/api/ai/conversation?provider=coach&fast=1" : "/api/ai/conversation?fast=1")
                 : "/api/ai/conversation?provider=coach",
               maxTokens: nativeInputDetected ? 140 : liveChatRef.current ? 85 : 140,
+              firstContentMs: liveChatRef.current ? 1_650 : undefined,
               timeoutMs: liveChatRef.current ? 4_500 : 14_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
@@ -2003,9 +2007,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
         // contract before using the local, actionable fallback.
         if (
           turnKind === "conversation"
-          && !liveChatRef.current
-          &&
-          nativeInputDetected
+          && !liveChatRef.current && !quick
+          && nativeInputDetected
           && (
             !isUsableNativeResponse(response, responseHelperLanguage)
           )
@@ -2040,10 +2043,17 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               ?? `Please say the English sentence once more, and I’ll translate it clearly into ${translationLanguage}.`;
           }
         }
+        if (turnKind === "conversation" && !quick && nativeInputDetected && !spokenFirstText
+          && responseHelperLanguage === "Hindi" && !isUsableNativeResponse(response, "Hindi")) {
+          const previous = convHistoryRef.current.findLast(t => t.role === "ai");
+          const line = previous?.visual?.example;
+          response = line && !previous?.text.startsWith("पिछले उदाहरण")
+            ? "पिछले उदाहरण को एक बार बोलकर देखिए। " + line
+            : "आखिरी बात साफ़ नहीं मिली। सवाल छोटा करके पूछिए, जैसे इसका मतलब क्या है? What does this mean?";
+        }
         if (
-          turnKind === "conversation"
-          &&
-          nativeInputDetected
+          turnKind === "conversation" && !quick
+          && nativeInputDetected
           && !isUsableNativeResponse(response, responseHelperLanguage)
         ) {
            response = contextualNativeTurnFallback(userMsg, responseHelperLanguage, tutor.voiceGender)
@@ -2176,8 +2186,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           } else if (structuredLanguageSucceeded && (explanationRequested || visualRequest) && translationSource) {
             teacherReply.visual ??= teacherTurn(translationSource, true, "show a visual").visual;
           }
+          if (practiceTurn && !preference && !requestedLesson && (!inputLooksUnclear || visualRequest)) {
+            teacherReply.visual = visualForConversation(cleanResponse, userMsg) ?? teacherReply.visual;
+          }
           const scene = teacherReply.visual;
-          if (scene && !requestedLesson && !visualRequest && !translationRequested && !feedback
+          if (scene && !liveChatRef.current && !requestedLesson && !visualRequest && !translationRequested && !feedback
             && convHistoryRef.current.slice(-3).some(t => sameVisual(t.visual, scene))) {
             delete teacherReply.visual;
           }
@@ -2837,7 +2850,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
             ? { ...turn, visual: teacherTurn(turn.text, true, "show a visual").visual ?? activityLesson("Learning in context", turn.text) }
             : turn))}>
-          See it
+          {uiLang === "Hindi" ? "उदाहरण देखें" : "See it"}
         </button>
       )}
       {feedbackOptions.map(({ label, message }) => (
@@ -2934,8 +2947,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           speak={speak}
           convHistory={convHistory}
           visuals={<>
-            {feedbackRow}
             {currentTeacher >= 0 && renderVisual(convHistory[currentTeacher]!)}
+            {feedbackRow}
             {earlierVisuals.length > 0 && (
               <details className="text-sm text-teal-800">
                 <summary className="cursor-pointer py-1 font-semibold">Earlier visuals ({earlierVisuals.length})</summary>
@@ -3449,10 +3462,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                       {isStreaming && (
                         <div className="flex justify-start">
                           <div className="max-w-[94%] rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-800 shadow-2xs">
-                            <div className="flex items-center gap-1.5 mb-1 text-[11px] font-bold text-orange-700">
-                              <Sparkles className="h-3.5 w-3.5 animate-spin" />
-                              <span>{copy.thinkingLabel}</span>
-                            </div>
                             {aiText && (uiLang !== "English" || !hasNonLatinLetters(aiText)) ? (
                               <WordPowerText
                                 text={sanitizeNativeDisplay(formatGeneratedText(aiText), uiLang !== "English")}
@@ -3462,7 +3471,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                             ) : (
                               <div className="flex items-center gap-2 text-xs text-slate-500 py-0.5">
                                 <Loader2 className="h-4 w-4 animate-spin text-orange-600" />
-                                <span>{copy.thinkingLabel}</span>
+                                <span>{uiLang === "Hindi" ? "जवाब तैयार हो रहा है…" : copy.thinkingLabel}</span>
                               </div>
                             )}
                           </div>
@@ -3475,6 +3484,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                             fullWidth
                             compact={liveChat}
                             text={cleanLatestText}
+                            visual={renderVisual(latestMsg)}
                             nativeLanguage={uiLang}
                             showNative={Boolean(showNativeFor[latestIdx])}
                             translatedText={cachedLatestMeaning}
@@ -3492,7 +3502,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                           />
 
                           {feedbackRow}
-                          {renderVisual(latestMsg)}
 
                           {!hasUserMessages && !isStreaming && (
                             <div className="rounded-xl border border-orange-200/80 bg-gradient-to-br from-orange-50/70 to-amber-50/40 p-2.5 space-y-2">

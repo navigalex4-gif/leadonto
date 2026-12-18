@@ -199,7 +199,7 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
   const movement = tableMotion(lesson.example)?.direction;
   // Use a clip only when its action illustrates the expression itself.
-  const exactClips = ["Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "Break the ice", "At a crossroads", "Postpone", "Bridge the gap"];
+  const exactClips = ["Please go ahead", "I’m listening", "Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "Break the ice", "At a crossroads", "Postpone", "Bridge the gap"];
   const needsStoryboard = lesson.scene === "definition" || !exactClips.includes(lesson.title) ||
     (failed && ["onto", "emotion", "oblivious"].includes(lesson.scene));
   return <div className={`min-w-0 ${className}`}>
@@ -337,7 +337,7 @@ function LessonCard({ lesson, language, text, close, actions }: { lesson: Visual
 
 // Use the turn as identity. Replaying an earlier lesson must never open two copies.
 export function useLiveVisuals(latest: ConversationTurn | undefined, language: string, actions?: LiveVisualActions) {
-  const [open, setOpen] = useState<ConversationTurn | null>(null);
+  const [open, setOpen] = useState<ConversationTurn | null>(() => latest?.visual ? latest : null);
   useEffect(() => {
     setOpen(latest?.visual ? latest : null);
   }, [latest]);

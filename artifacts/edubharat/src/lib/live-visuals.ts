@@ -264,11 +264,19 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   return context;
 }
 
+// Only correct common voice transcription substitutions in explicit visual commands.
+export function spokenVisualRequest(text: string) {
+  if (!/\b(?:show|play|display|give|explain|teach)\b|दिखा|समझा/iu.test(text)) return text;
+  return text.replace(/\b(?:gift|jiff|jeef) (?=(?:of|on|for|about) (?:break the (?:eyes|ice)|oblivious|miss the bus|commute|downpour)\b)/gi, "GIF ")
+    .replace(/\b(gif|animation|visual) (?:of|on|for|about) break the eyes\b/gi, "$1 of break the ice");
+}
+
 export function requestedVisual(text: string): boolean {
-  return /\b(?:gifs?|animations?|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|एनिमेशन|चित्र|जीआईएफ/i.test(text);
+  return /\b(?:gifs?|animations?|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल/i.test(text);
 }
 
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
+  student = spokenVisualRequest(student);
   const explicit = requestedVisual(student);
   const question = student.replace(/’/g, "'").replace(/\s+/g, " ").trim();
   const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain)\b|मतलब|अर्थ/i.test(question);
@@ -324,4 +332,87 @@ export function recallExample(lesson: VisualLesson) {
 
 export function teacherTurn(text: string, live: boolean, student = ""): ConversationTurn {
   return { role: "ai", text, visual: live ? lessonForReply(text, student) : undefined };
+}
+
+// Use the line the teacher actually spoke, even when it follows a Hindi explanation.
+export function visualForConversation(reply: string, student: string): VisualLesson | undefined {
+  const text = reply.trim();
+  if (!text || /(?:could you (?:say|repeat)|didn't catch|couldn't hear|आवाज़ साफ़ नहीं|कौन सा शब्द|एक बार फिर कहें)/iu.test(text)) return;
+  const example = text.match(/(?:^|[।!?]\s*|[,:]\s*|(?:बोलिए|कहें|बोलें|उदाहरण|जैसे|ऐसे|कहिए)\s*)["“]?([A-Za-z][A-Za-z ’'’,\-]{5,}[.!?])/u)?.[1]?.trim();
+  if (example && /[\u0900-\u0d7f\u0600-\u06ff]/u.test(text) && !isBasicVisualTarget(example)) {
+    const lesson = lessonForReply(example, "show a visual");
+    if (lesson) return { ...lesson, example };
+  }
+  const lesson = lessonForReply(reply, student);
+  if (lesson) return lesson;
+  if (isBasicVisualTarget(text) || /^(?:hi|hey|hello|good morning|what is your name)\b/i.test(text)) return;
+  // A real conversational example can arrive without a definition or "for example" cue.
+  if (text.length >= 12 && /\b(?:missed the bus|commut(?:e|ed|ing)|break the ice|burned the midnight oil|raining cats and dogs|rolled under|ball (?:is )?rolling|downpour|oblivious|at a crossroads)\b/i.test(text)) {
+    const contextual = lessonForReply(text, "show a visual");
+    if (contextual) return { ...contextual, example: example || contextual.example };
+  }
+  if (/(?:उदाहरण|अंग्रेज़?ी में|ऐसे (?:बोल|कह)|इसे कह|कल्पना कीजिए|मान लीजिए|जैसे कि|\b(?:try this|say this|try adding|you might say|repeat this|let’s practise|let's practise|think of a time)\b)/iu.test(text))
+    return { ...activityLesson("Learning in context", text), example: example ?? "" };
+  return undefined;
+}
+
+const hindiScenes: [RegExp, string, string][] = [
+  [/बस (?:छूट|निकल)|बस मिस/u, "Miss the bus", "मेरी बस छूट गई।"],
+  [/(?:तेज़?|भारी|मूसलाधार) बारिश|ज़?ोर से बारिश/u, "A downpour", "बहुत तेज़ बारिश हो रही है।"],
+  [/बातचीत शुरू|बात शुरू|झिझक (?:दूर|तोड़)|ब्रेक द आइस/u, "Break the ice", "पहली मुलाकात में झिझक दूर करके बातचीत शुरू करना।"],
+  [/ख़?बर नहीं|बेख़?बर|ऑब्लिवियस/u, "Oblivious", "आसपास क्या हो रहा है, इसका ध्यान न होना।"],
+  [/आना जाना|आना[\-–]जाना|रोज़? का सफ़?र/u, "Commute", "रोज़ घर से काम या कॉलेज तक का सफ़र।"],
+  [/टालना|टाल दिया|पोस्टपोन/u, "Postpone", "किसी काम को बाद की तारीख तक टालना।"],
+  [/हार न मान|लगातार कोशिश/u, "Perseverance", "मुश्किलों के बावजूद कोशिश करते रहना।"],
+  [/देर रात तक पढ़/u, "Burn the midnight oil", "देर रात तक पढ़ाई या काम करना।"],
+  [/उधार (?:दे|ले)/u, "Borrow or lend", "उधार लेना यानी borrow और देना यानी lend।"],
+  [/समय पर|वक़्त पर/u, "On time or in time", "तय समय पर यानी on time और समय रहते यानी in time।"],
+];
+
+function shortLesson(title: string, meaning: string, example: string, scene: Scene): ConversationTurn {
+  return { role: "ai", text: meaning + " " + example, visual: { title, meaning, example, scene } };
+}
+
+// Short requests to continue are valid turns. Keep the current lesson in focus.
+export function quickLesson(student: string, language: string, history: ConversationTurn[]): ConversationTurn | undefined {
+  if (language !== "Hindi") return;
+  const line = student.trim().replace(/[.,?!।॥…]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const last = history.findLast(turn => turn.role === "ai");
+  const prompt = /^(?:(?:अरे|अरे यार|अब|तो|हाँ|हां|जी|आप|please|arey|arre|are|haan|han|ji) )*(?:बोल|बोलो|बोलिए|बोलिये|बताओ|बताइए|सुनाओ|आगे बोलो|आगे बताओ|बोल ना|bolo|bol|batao|boliye|go ahead|continue)(?: (?:सर|मैम|मैडम|न|ना|भी|जी|sir|maam|madam|please))*$/iu.test(line);
+  const yes = /^(?:जी|जी हाँ|जी हां|जी जी|हाँ जी|हां जी|हाँ|हां|हां हां|जी सर|जी मैम|ठीक है|ji|ji haan|haan ji|haan|han ji|हां सर)$/iu.test(line);
+  const replay = /^(?:मुझे |वो |वही |इसका |फिर से |एक बार और |दोबारा )*(?:जिफ़?|गिफ़?|जीआईएफ|जी आई एफ|एनिमेशन|एनीमेशन|चित्र|gif|animation)(?: (?:फिर से|दिखाओ|दिखाइए|चलाओ|दिखाना|प्लीज|दोबारा))*$/iu.test(line);
+  if (replay && last?.visual) return { ...last, visual: { ...last.visual } };
+  if (prompt || yes || replay) {
+    const previous = last?.visual;
+    const context = history.filter(t => t.role === "ai").slice(-3).map(t => t.text).join(" ");
+    if (/\b(?:because|add(?:ing)? a reason|give a reason)\b|कारण बताइए/iu.test(context)) {
+      if (previous?.scene === "bus") return shortLesson("A downpour", "अब बारिश को वजह बनाइए।", "I stayed home because it was pouring down.", "rain");
+      if (previous?.scene === "rain") return shortLesson("Postpone", "वजह को पहले भी रख सकते हैं।", "Because it was raining, we postponed the match.", "calendar");
+      return shortLesson("Miss the bus", "वजह बताने के लिए because लगाइए।", "I was late because I missed the bus.", "bus");
+    }
+    if (previous?.example && !/^(?:अब आप बोलिए|अब इसे)/.test(last?.text ?? "") && !["Please go ahead", "Yes, please"].includes(previous.title)) {
+      return { role: "ai", text: "अब आप बोलिए। " + previous.example, visual: { ...previous } };
+    }
+    if (prompt || /बोलो|बोल sir|go ahead|please speak/i.test(last?.text ?? "")) {
+      if (previous?.title === "Please go ahead") return shortLesson("I’m listening", "आप बताना चाहते हैं कि आप सुन रहे हैं। कहिए।", "Yes, I’m listening.", "talk");
+      return shortLesson("Please go ahead", "किसी से विनम्रता से बोलने को कहें।", "Please go ahead. I’m listening.", "talk");
+    }
+    if (yes && previous?.title === "Yes, please") return shortLesson("No, thank you", "मना करना हो तो कहिए।", "No, thank you.", "talk");
+    if (yes) return shortLesson("Yes, please", "कोई चाय के लिए पूछे तो हाँ ऐसे कहें।", "Yes, please. I’d love some tea.", "talk");
+    return shortLesson("Break the ice", "झिझक दूर करके बातचीत शुरू करना।", "I told a joke to break the ice.", "talk");
+  }
+  if (!/[\u0900-\u097f]/u.test(line) || /(?:नहीं दिखा|मत दिखा|की जगह|के बजाय|मत बताओ)/u.test(line)) return;
+  const ask = requestedVisual(line) || /मतलब|अर्थ|कैसे (?:बोल|कह)|समझा|समझाइ|अंग्रेज़?ी में|इंग्लिश में|उदाहरण/u.test(line);
+  if (!ask) return;
+  for (const [pattern, title, hindi] of hindiScenes) {
+    const entry = lessons.find(item => item[2] === title);
+    if (!entry || (!pattern.test(line) && !entry[0].test(line))) continue;
+    const example = title === "Miss the bus" ? "I missed the bus." : title === "A downpour" ? "It’s pouring down." : entry[4];
+    return shortLesson(title, hindi, example, entry[1]);
+  }
+  const word = line.match(/[a-z]+(?:'[a-z]+)?/gi)?.filter(w => !/^(?:gif|animation|please|visual)$/.test(w));
+  const item = word?.length === 1 ? WORD_MAP.get(word[0]!) : undefined;
+  if (item?.hindi) return { role: "ai", text: item.word + " का मतलब है " + item.hindi.replace(/\s*\/\s*/g, " या ") + "। " + item.example,
+    visual: { title: item.word, word: item, meaning: item.meaning, example: item.example, scene: "definition" } };
+  return;
 }

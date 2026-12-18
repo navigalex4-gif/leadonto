@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "live-stream-v11";
+const TTS_BUILD = "guru-gemini-stream-v12";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -281,12 +281,19 @@ async function streamGeminiAudioEndpoint(
   onFirstAudio: () => void,
   onPcmChunk: (chunk: Buffer) => void,
   signal: AbortSignal,
+  interactions = false,
 ): Promise<Buffer> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const base = "https://generativelanguage.googleapis.com/v1beta/";
+  const url = base + (interactions ? "interactions" : `models/${model}:streamGenerateContent?alt=sse`);
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify(interactions ? {
+      model, stream: true, store: false,
+      input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
+      response_format: { type: "audio" },
+      generation_config: { speech_config: [{ voice }] },
+    } : {
       contents: [{ parts: [{ text, ...(useStyle && style ? { speech_metadata: { style } } : {}) }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
@@ -319,6 +326,9 @@ async function streamGeminiAudioEndpoint(
     const rawJson = dataLines.join("");
     if (rawJson === "[DONE]") return;
     let payload: {
+      event_type?: string;
+      error?: unknown;
+      delta?: { type?: string; data?: string };
       candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>;
     };
     try {
@@ -326,7 +336,10 @@ async function streamGeminiAudioEndpoint(
     } catch {
       return;
     }
-    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+    if (payload.error || payload.event_type === "error") throw new Error("Gemini stream failed");
+    const parts = payload.event_type === "step.delta" && payload.delta?.type === "audio"
+      ? [{ inlineData: { data: payload.delta.data } }]
+      : payload?.candidates?.[0]?.content?.parts ?? [];
     for (const part of parts) {
       const encoded = part?.inlineData?.data;
       if (!encoded) continue;
@@ -704,12 +717,13 @@ function resolveEdgeVoice(
   return { voice, voiceLabel: `${voice}(${character || gender})` };
 }
 
-async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false): Promise<{ audio: Buffer; voice: string }> {
+async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false, guru = false): Promise<{ audio: Buffer; voice: string }> {
   let audio: Buffer;
   try {
-    audio = await runEdgeWorkerRequest({ text, voice }, fast ? 3_500 : 9_500);
+    audio = await runEdgeWorkerRequest({ text, voice }, guru ? 2200 : fast ? 3_500 : 9_500);
     if (audio.length < 100) throw new Error("Edge TTS worker returned insufficient audio");
-  } catch {
+  } catch (error) {
+    if (guru) throw error;
     audio = await generateEdgeCli(text, voice);
   }
   return { audio, voice: voiceLabel };
@@ -814,6 +828,7 @@ router.post("/tts", async (req, res) => {
   const style = `${indianAccentGuidance}Tone: Warm, confident, articulate, conversational.${typeof speechStyle === "string" && speechStyle.trim() ? ` ${speechStyle.trim().slice(0, 160)}` : ""}`.trim();
   // Every named teacher and interviewer keeps one Gemini voice and one model across turns.
   const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
+  const guru = req.query.voice === "guru" && guruVoices.has(character);
   const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
     ? `${voiceSession}:${character}` : null;
   const now = Date.now();
@@ -824,7 +839,7 @@ router.post("/tts", async (req, res) => {
     if (now - entry.touched > TUTOR_SESSION_TTL) edgeSessions.delete(key);
   }
   // Parallel sentence preparation must share the first successful voice.
-  if (sessionKey) {
+  if (sessionKey && !guru) {
     while (selectingVoice.has(sessionKey)) await selectingVoice.get(sessionKey);
     if (res.destroyed) return;
     if (!tutorSessions.has(sessionKey) && !edgeSessions.has(sessionKey)) {
@@ -841,20 +856,19 @@ router.post("/tts", async (req, res) => {
     }
   }
   const lockedSession = sessionKey ? tutorSessions.get(sessionKey) : undefined;
-  const lockedEdge = sessionKey ? edgeSessions.get(sessionKey) : undefined;
+  const lockedEdge = sessionKey && !guru ? edgeSessions.get(sessionKey) : undefined;
   const remember = (clip: Pick<AudioClip, "route" | "provider" | "voiceLabel">) => {
     if (!sessionKey || res.destroyed) return;
     if (clip.route) {
       if (tutorSessions.size >= 5000 && !tutorSessions.has(sessionKey)) tutorSessions.delete(tutorSessions.keys().next().value!);
       tutorSessions.set(sessionKey, { ...clip.route, touched: Date.now() });
-    } else if (clip.provider === "edge") {
+    } else if (!guru && clip.provider === "edge") {
       if (edgeSessions.size >= 5000 && !edgeSessions.has(sessionKey)) edgeSessions.delete(edgeSessions.keys().next().value!);
       edgeSessions.set(sessionKey, { voice: clip.voiceLabel.split("(")[0]!, touched: Date.now() });
     }
   };
-  const guruEnglish = req.query.voice === "guru" && effectiveScriptLang === "English" && guruVoices.has(character);
   const preferEdge = Boolean(lockedEdge) || (!lockedSession && req.query.provider === "edge");
-  const fastTts = req.query.fast === "1" || req.query.stream === "1";
+  const fastTts = guru || req.query.fast === "1" || req.query.stream === "1";
   const wantStream = req.query.stream === "1" && !preferEdge;
   const resolvedEdge = lockedEdge ? { voice: lockedEdge.voice, voiceLabel: `${lockedEdge.voice}(${character})` }
     : resolveEdgeVoice(cleaned, language, voiceGender, character);
@@ -865,44 +879,6 @@ router.post("/tts", async (req, res) => {
   const cacheKey = preferEdge
     ? edgeKey
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-  // Prepare and play the same named Indian English voice, including queued sentences.
-  // Helper languages and other products retain their existing provider selection.
-  const variant = guruEnglish
-    && !preferEdge && !lockedSession ? guruVoices.get(character) : undefined;
-  if (variant && !res.destroyed) {
-    const name = "en-IN-Wavenet-" + variant;
-    const key = "guru:" + name + ":" + cleaned;
-    const hit = AUDIO_CACHE.get(key);
-    if (hit) {
-      sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
-      return;
-    }
-    if (Date.now() >= guruRetryAt) {
-      let pending = IN_FLIGHT_TTS.get(key);
-      if (!pending) {
-        pending = generateCloudTts(cleaned, language, voiceGender, character, true, name)
-          .then(({ audio, voiceLabel }) => {
-            const clip = { audio, voiceLabel, provider: "google-cloud", contentType: "audio/mpeg" };
-            if (AUDIO_CACHE.size >= 800) AUDIO_CACHE.delete(AUDIO_CACHE.keys().next().value!);
-            AUDIO_CACHE.set(key, clip);
-            return clip;
-          }).finally(() => IN_FLIGHT_TTS.delete(key));
-        IN_FLIGHT_TTS.set(key, pending);
-      }
-      try {
-        const clip = await pending;
-        if (!res.destroyed) sendAudio(res, clip.audio, clip.contentType, clip.provider, clip.voiceLabel, {
-          "X-TTS-Cache": "MISS", "X-TTS-Timing": (Date.now() - reqStartedAt) + "ms",
-        });
-        return;
-      } catch (error) {
-        const code = error instanceof Error ? error.message.match(/HTTP (\d{3})/)?.[1] : undefined;
-        res.setHeader("X-TTS-Fallback", code ?? "unavailable");
-        guruRetryAt = Date.now() + 30_000;
-        if (res.destroyed) return;
-      }
-    }
-  }
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     remember(cached);
@@ -924,10 +900,12 @@ router.post("/tts", async (req, res) => {
     AUDIO_CACHE.set(key, { audio, contentType, provider, voiceLabel, route });
   };
 
-  const tryEdge = async () => {
+  const loadEdge = async (): Promise<AudioClip> => {
+    const cachedEdge = AUDIO_CACHE.get(edgeKey);
+    if (cachedEdge) return cachedEdge;
     let pending = IN_FLIGHT_TTS.get(edgeKey);
     if (!pending) {
-      pending = generateEdge(cleaned, resolvedEdge, fastTts)
+      pending = generateEdge(cleaned, resolvedEdge, fastTts, guru)
         .then((generated) => {
           const item = { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice };
           saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, edgeKey);
@@ -938,12 +916,123 @@ router.post("/tts", async (req, res) => {
         });
       IN_FLIGHT_TTS.set(edgeKey, pending);
     }
-    const result = await pending;
+    return pending;
+  };
+  const tryEdge = async () => {
+    const result = await loadEdge();
     remember(result);
     sendAudio(res, result.audio, result.contentType, result.provider, result.voiceLabel, {
       "X-TTS-Cache": "MISS",
       "X-TTS-Timing": `${Date.now() - reqStartedAt}ms`,
     });
+  };
+
+  // One response owns the audio channel. Never splice a backup into a stream
+  // that has started, or let one failed request lock all later turns to Edge.
+  const tryGuru = async (): Promise<boolean> => {
+    const keys = getCandidateApiKeys();
+    const models = [...new Set([
+      lockedSession?.model, process.env["GEMINI_TTS_MODEL"]?.trim(),
+      "gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
+    ].filter((m): m is string => !!m && /^gemini-[a-z0-9.-]+$/.test(m)))];
+    const order = keys.map((_, i) => i).sort((a, b) => Number(b === lockedSession?.keyIndex) - Number(a === lockedSession?.keyIndex));
+    const startedAt = Date.now();
+    const deadline = startedAt + (wantStream ? 1250 : 2050);
+    let committed = false;
+    let standby: Promise<AudioClip | undefined> | undefined;
+    let attempts = 0;
+    let reason = keys.length ? "unavailable" : "unconfigured";
+    const prepareBackup = () => {
+      if (!res.destroyed && !committed && !standby) standby = loadEdge().catch(() => undefined);
+    };
+    // A slow stream should not add its full timeout to the backup latency.
+    const warmup = setTimeout(prepareBackup, wantStream ? 420 : 900);
+    const close = new AbortController();
+    const cancel = () => close.abort();
+    res.once("close", cancel);
+    try {
+      search: for (const model of models) {
+        const interactions = /^gemini-3\.8/.test(model);
+        const mode: TtsTransportMode = interactions ? "interactions" : "generateContent_plain";
+        const cacheId = `gemini:${model}:${mode}:${character}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+        const hit = AUDIO_CACHE.get(cacheId);
+        if (hit && !res.destroyed) {
+          remember(hit);
+          sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
+          return true;
+        }
+        for (const keyIndex of order) {
+          const apiKey = keys[keyIndex]!;
+          if (isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
+          if (res.destroyed) return true;
+          const remaining = deadline - Date.now();
+          if (remaining < 120 || attempts >= 5) break search;
+          attempts++;
+          const first = new AbortController();
+          const timer = setTimeout(() => first.abort(), remaining);
+          const label = `${model}:${geminiVoice}(${character})`;
+          const route = { model, mode, keyIndex, touched: Date.now() };
+          let received = false;
+          try {
+            const wav = await streamGeminiAudioEndpoint(model, cleaned, geminiVoice,
+              effectiveScriptLang === "English"
+                ? "Warm conversational Indian English, clear and natural, like a private tutor."
+                : "Speak naturally in " + effectiveScriptLang + " and Indian English, keeping the same voice and reading both languages as written.",
+              apiKey, false, () => {
+                clearTimeout(timer);
+                received = true;
+                if (!wantStream || res.destroyed) return;
+                clearTimeout(warmup);
+                committed = true;
+                remember({ provider: "gemini", voiceLabel: label, route });
+                res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
+                res.setHeader("Cache-Control", "no-store");
+                res.setHeader("X-TTS-Provider", "gemini");
+                res.setHeader("X-TTS-Voice", label);
+                res.setHeader("X-TTS-Model", label);
+                res.setHeader("X-TTS-Mode", "stream_" + mode);
+                res.setHeader("X-TTS-Build", TTS_BUILD);
+                res.setHeader("X-TTS-TTFB", (Date.now() - reqStartedAt) + "ms");
+                res.setHeader("X-Accel-Buffering", "no");
+              }, data => {
+                if (committed && !res.writableEnded && !res.destroyed) res.write(data);
+              }, AbortSignal.any([first.signal, close.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions);
+            if (res.destroyed) return true;
+            saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
+            if (committed) res.end();
+            else {
+              remember({ provider: "gemini", voiceLabel: label, route });
+              sendAudio(res, wav, "audio/wav", "gemini", label, { "X-TTS-Mode": mode, "X-TTS-Timing": (Date.now() - startedAt) + "ms" });
+            }
+            return true;
+          } catch (err) {
+            if (res.destroyed) return true;
+            if (committed) {
+              if (!res.writableEnded) res.destroy();
+              return true;
+            }
+            markEndpointCooldown(model, "guru_" + mode, apiKey, err);
+            const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
+            reason = first.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
+            if (code === "400" || code === "404") break;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+      if (res.destroyed) return true;
+      res.setHeader("X-TTS-Fallback", "gemini-" + reason);
+      prepareBackup();
+      const backup = await standby;
+      if (res.destroyed) return true;
+      if (!backup) return false;
+      sendAudio(res, backup.audio, backup.contentType, backup.provider, backup.voiceLabel,
+        { "X-TTS-Timing": (Date.now() - reqStartedAt) + "ms" });
+      return true;
+    } finally {
+      clearTimeout(warmup);
+      res.off("close", cancel);
+    }
   };
 
   const tryGeminiStream = async (): Promise<boolean> => {
@@ -1066,15 +1155,21 @@ router.post("/tts", async (req, res) => {
     const cloudKey = "cloud:" + character + ":" + voiceGender + ":" + language + ":" + cleaned;
     const cachedCloud = AUDIO_CACHE.get(cloudKey);
     if (cachedCloud) { sendAudio(res, cachedCloud.audio, cachedCloud.contentType, cachedCloud.provider, cachedCloud.voiceLabel); return; }
-    const result = await generateCloudTts(cleaned, language, voiceGender, character, fastTts);
+    const variant = guru && effectiveScriptLang === "English" ? guruVoices.get(character) : undefined;
+    const result = await generateCloudTts(cleaned, language, voiceGender, character, fastTts, variant ? "en-IN-Wavenet-" + variant : undefined);
     if (sessionKey) { tutorSessions.delete(sessionKey); edgeSessions.delete(sessionKey); }
     saveCache(result.audio, "audio/mpeg", "google-cloud", result.voiceLabel, cloudKey);
     sendAudio(res, result.audio, "audio/mpeg", "google-cloud", result.voiceLabel);
   };
-  if (preferEdge || (guruEnglish && !lockedSession)) {
+  if (guru) {
+    if (await tryGuru()) return;
+    if (Date.now() >= guruRetryAt) {
+      try { await tryCloud(); return; } catch { guruRetryAt = Date.now() + 60_000; }
+    }
+  } else if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    if (!fastTts || guruEnglish) {
+    if (!fastTts) {
       try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     }
   } else if (fastTts) {
