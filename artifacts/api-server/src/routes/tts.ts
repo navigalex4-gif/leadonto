@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-gemini-stream-v12";
+const TTS_BUILD = "guru-gemini-stream-v13";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -932,21 +932,34 @@ router.post("/tts", async (req, res) => {
   const tryGuru = async (): Promise<boolean> => {
     const keys = getCandidateApiKeys();
     const models = [...new Set([
-      lockedSession?.model, process.env["GEMINI_TTS_MODEL"]?.trim(),
-      "gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
+      // Keep the tutor's voice fixed, but let a recovered Lite endpoint
+      // handle the next turn after a temporary quota or availability issue.
+      process.env["GEMINI_TTS_MODEL"]?.trim(), "gemini-3.8-flash-lite-tts",
+      lockedSession?.model, "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
     ].filter((m): m is string => !!m && /^gemini-[a-z0-9.-]+$/.test(m)))];
     const order = keys.map((_, i) => i).sort((a, b) => Number(b === lockedSession?.keyIndex) - Number(a === lockedSession?.keyIndex));
     const startedAt = Date.now();
-    const deadline = startedAt + (wantStream ? 1250 : 2050);
+    const deadline = startedAt + (wantStream ? 1850 : 2050);
     let committed = false;
     let standby: Promise<AudioClip | undefined> | undefined;
     let attempts = 0;
     let reason = keys.length ? "unavailable" : "unconfigured";
+    const backupWins = new AbortController();
+    let readyTimer: ReturnType<typeof setTimeout> | undefined;
+    let finished = false;
     const prepareBackup = () => {
-      if (!res.destroyed && !committed && !standby) standby = loadEdge().catch(() => undefined);
+      if (res.destroyed || committed || standby || finished) return;
+      standby = loadEdge().catch(() => undefined);
+      // Prefer Gemini for the first 850 ms. Thereafter keep it running
+      // until a playable backup actually exists. Never switch mid-sentence.
+      if (wantStream) void standby.then(clip => {
+        if (!clip || committed || finished || res.destroyed) return;
+        readyTimer = setTimeout(() => {
+          if (!finished && !committed && !res.destroyed) backupWins.abort();
+        }, Math.max(0, startedAt + 850 - Date.now()));
+      });
     };
-    // A slow stream should not add its full timeout to the backup latency.
-    const warmup = setTimeout(prepareBackup, wantStream ? 420 : 900);
+    const warmup = setTimeout(prepareBackup, wantStream ? 180 : 750);
     const close = new AbortController();
     const cancel = () => close.abort();
     res.once("close", cancel);
@@ -969,7 +982,7 @@ router.post("/tts", async (req, res) => {
           if (isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
-          if (remaining < 120 || attempts >= attemptLimit) break search;
+          if (backupWins.signal.aborted || remaining < 120 || attempts >= attemptLimit) break search;
           if (attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
           attempts++;
           const first = new AbortController();
@@ -1000,7 +1013,7 @@ router.post("/tts", async (req, res) => {
                 res.setHeader("X-Accel-Buffering", "no");
               }, data => {
                 if (committed && !res.writableEnded && !res.destroyed) res.write(data);
-              }, AbortSignal.any([first.signal, close.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions);
+              }, AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions);
             if (res.destroyed) return true;
             saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
             if (committed) res.end();
@@ -1017,7 +1030,7 @@ router.post("/tts", async (req, res) => {
             }
             markEndpointCooldown(model, "guru_" + mode, apiKey, err);
             const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
-            reason = first.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
+            reason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
             if (code === "400" || code === "404") break;
           } finally {
             clearTimeout(timer);
@@ -1034,6 +1047,8 @@ router.post("/tts", async (req, res) => {
         { "X-TTS-Timing": (Date.now() - reqStartedAt) + "ms" });
       return true;
     } finally {
+      finished = true;
+      clearTimeout(readyTimer);
       clearTimeout(warmup);
       res.off("close", cancel);
     }

@@ -254,3 +254,28 @@ test("stale or visibly cut off captions never supersede a complete spoken reques
   assert.equal(completeCaption("Show me a gif of break the ice.", 1500, 1000), "Show me a gif of break the ice.");
   assert.equal(completeCaption("जी।", 1500, 1000), "जी।");
 });
+
+test("known English meanings with a Hindi helper use the same sense for voice and motion", () => {
+  const answer = quickLesson("What does oblivious mean?", "Hindi", []);
+  assert.equal(answer?.visual?.scene, "oblivious");
+  assert.match(answer!.text, /आसपास/);
+  assert.match(answer!.text, /oblivious/i);
+  assert(answer!.text.includes(answer!.visual!.example));
+  assert.equal(quickLesson("What does break the ice mean?", "Hindi", [])?.visual?.scene, "talk");
+  assert.equal(quickLesson("What does oblivious mean in Marathi?", "Hindi", []), undefined);
+  assert.equal(quickLesson("Translate what I said before", "Hindi", []), undefined);
+});
+
+test("a slow partial recording releases the complete recording within the remaining time", async () => {
+  const { PendingSpeech } = await import("../../artifacts/edubharat/src/lib/pending-speech");
+  const pending = new PendingSpeech();
+  let aborted = false;
+  const started = Date.now();
+  pending.prepare(180, signal => new Promise(resolve => {
+    signal.addEventListener("abort", () => { aborted = true; resolve("never use this"); });
+  }));
+  assert.equal(await pending.take(180, 25), "");
+  assert(aborted);
+  assert(Date.now() - started < 800);
+  assert.equal(pending.active, false);
+});

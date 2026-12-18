@@ -18,14 +18,20 @@ export class PendingSpeech {
     this.item = { stamp, controller, text };
   }
 
-  async take(stamp: number): Promise<string> {
+  async take(stamp: number, waitMs = 250): Promise<string> {
     const candidate = this.item;
     if (!candidate) return "";
     if (candidate.stamp !== stamp) {
       this.cancel();
       return "";
     }
-    const text = await candidate.text;
+    // A stalled first upload must not burn the whole turn budget before
+    // trying the complete container. The microphone has already stopped.
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const text = await Promise.race([candidate.text, new Promise<string>(resolve => {
+      timeout = setTimeout(() => { candidate.controller.abort(); resolve(""); }, waitMs);
+    })]);
+    clearTimeout(timeout);
     if (this.item !== candidate) return "";
     this.item = undefined;
     return candidate.controller.signal.aborted ? "" : text;

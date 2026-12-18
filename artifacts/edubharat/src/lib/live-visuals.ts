@@ -402,6 +402,18 @@ export function quickLesson(student: string, language: string, history: Conversa
     if (yes) return shortLesson("Yes, please", "कोई चाय के लिए पूछे तो हाँ ऐसे कहें।", "Yes, please. I’d love some tea.", "talk");
     return shortLesson("Break the ice", "झिझक दूर करके बातचीत शुरू करना।", "I told a joke to break the ice.", "talk");
   }
+  // A vocabulary question has its own named subject. Never translate the
+  // previous chat line or prompt for a sentence when we know this word.
+  if (/^(?:what does .+ mean|what is (?:the )?meaning of .+|meaning of .+|define .+)(?: in hindi)?$/iu.test(line)
+    && !/\b(?:in|into) (?!hindi$)[a-z]+$/i.test(line)) {
+    const entry = resolveRequestedLesson(student, []);
+    const gloss = entry && (hindiScenes.find(([, title]) => title === entry.title)?.[2] ?? entry.word?.hindi);
+    if (entry && gloss) {
+      const meaning = gloss.replace(/\s*\/\s*/g, " या ").replace(/[।.]+$/, "");
+      return { role: "ai", text: entry.title + " का मतलब है " + meaning + "। " + (entry.example ?? ""),
+        visual: { ...entry, meaning } };
+    }
+  }
   if (!/[\u0900-\u097f]/u.test(line) || /(?:नहीं दिखा|मत दिखा|की जगह|के बजाय|मत बताओ)/u.test(line)) return;
   const ask = requestedVisual(line) || /मतलब|अर्थ|कैसे (?:बोल|कह)|समझा|समझाइ|अंग्रेज़?ी में|इंग्लिश में|उदाहरण/u.test(line);
   if (!ask) return;
