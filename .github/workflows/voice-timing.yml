@@ -51,7 +51,7 @@ jobs:
               const orig=MediaRecorder.prototype.start;
               MediaRecorder.prototype.start=function(...args){
                 const ret=orig.apply(this,args);
-                if(index>=clips.length)return ret;
+                if(!args.length||index>=clips.length)return ret;
                 const i=index++;
                 setTimeout(async()=>{
                   const src=ctx.createBufferSource();src.buffer=await clips[i];src.connect(mic);
@@ -67,7 +67,7 @@ jobs:
               await p.getByRole('button',{name:'Start Live Call',exact:true}).click();
               for(let i=0;i<100&&results.length<3;i++){
                 await p.waitForTimeout(1000);
-                if(i%12===5)console.log('STATE',(await p.locator('body').innerText()).slice(0,550).replace(/\s+/g,' '));
+                if(i%5===4)console.log('STATE',(await p.locator('body').innerText()).slice(550,1100).replace(/\s+/g,' '));
               }
               console.log('RESULT',JSON.stringify({results,reports}));
               if(results.length!==3||reports.length!==3||results.some(t=>t>=3000||t<250))process.exitCode=1;
