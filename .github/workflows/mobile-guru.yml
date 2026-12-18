@@ -71,11 +71,48 @@ jobs:
               await start.click();
               await p.waitForTimeout(2500);
               if(await start.isVisible())await start.click();
-              for(let i=0;i<100&&results.length<3;i++){
-                await p.waitForTimeout(1000);
-                if(i%4===2)console.log('STATE',(await p.locator('[data-testid=guru-latest-conversation]').innerText({timeout:2000})).slice(0,165).replace(/\s+/g,' '));
+
+              const box=p.locator('[data-testid=guru-latest-conversation]');
+              const visual=async label=>{
+                let info=await box.evaluate(el=>{
+                  const v=el.querySelector('[aria-label="Visual explanation"]');
+                  const m=v?.querySelector('img,svg[role="img"],canvas');
+                  const r=m?.getBoundingClientRect();
+                  const top=document.querySelector('.guru-call-controls')?.getBoundingClientRect().bottom;
+                  const bottom=document.querySelector('.guru-reply-form')?.getBoundingClientRect().top;
+                  const visible=!!r&&r.width>20&&r.height>30&&r.top>=(top??0)-2&&r.bottom<=(bottom??innerHeight)+2;
+                  return {visible,source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,225).replace(/\s+/g,' ')};
+                });
+                console.log('TEST',label,JSON.stringify(info));return info;
+              };
+              let seen=0;
+              for(let i=0;i<75&&seen<3;i++){
+                await p.waitForTimeout(500);
+                if(results.length>seen) {seen=results.length;await visual('speech'+seen);}
               }
               console.log('RESULT',JSON.stringify({results,reports}));
+              const input=p.locator('.guru-reply-form input');
+              const submit=p.locator('.guru-reply-form button[type=submit]');
+              for(const [i,phrase] of ['अरे बोल sir','जी.','तेज़ बारिश का GIF दिखाओ','Show an animation of the ball rolling under the table.'].entries()) {
+                await input.fill(phrase);
+                await submit.click({timeout:24000});
+                await p.waitForTimeout(850);
+                const current=await visual('exact'+i);
+                if(!current.visible)process.exitCode=1;
+                if(i===2&&current.source?.includes('rain.gif')){
+                  const img=box.locator('img[src*="rain.gif"]').first();
+                  const one=await img.screenshot();await p.waitForTimeout(350);
+                  const two=await img.screenshot();
+                  console.log('TEST rain-motion',!one.equals(two));
+                  if(one.equals(two))process.exitCode=1;
+                }
+                if(i===3&&current.source?.includes('ball')){
+                  const ball=box.locator('svg[aria-label*="ball"] circle').first();
+                  const x1=(await ball.boundingBox()).x;await p.waitForTimeout(900);
+                  const x2=(await ball.boundingBox()).x;
+                  console.log('TEST ball-motion',x1,x2);if(x1===x2)process.exitCode=1;
+                }
+              }
               if(results.length!==3||reports.length!==3||results.some(t=>t>=3000||t<250))process.exitCode=1;
             }finally{audio.kill();await browser.close()}
           })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
