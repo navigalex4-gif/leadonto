@@ -44,6 +44,13 @@ jobs:
             p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
             p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'))});
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
+            const student=[];
+            for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.']){
+              const reply=await p.request.post('https://leadonto.com/api/tts?voice=guru',{data:{text,language:/[अ-ह]/.test(text)?'Hindi':'English',gender:'male',voiceStyle:'arjun'}});
+              if(!reply.ok())throw Error('Student '+reply.status());
+              console.log('TEST student',reply.headers()['x-tts-provider'],reply.headers()['x-tts-voice'],reply.headers()['x-tts-fallback']);
+              student.push((await reply.body()).toString('base64'));
+            }
             await p.addInitScript(wavs=>{
               let index=0;
               const ctx=new AudioContext(),mic=ctx.createMediaStreamDestination();
@@ -62,7 +69,7 @@ jobs:
                   src.start();setTimeout(()=>window.finishedInput(i+1,at),Math.max(0,at-Date.now()));
                 },1400);return ret;
               };
-            },[1,2,3].map(i=>fs.readFileSync(i+'.wav').toString('base64')));
+            },student);
             try{
               await p.goto('https://leadonto.com/english-guru/app?lang=Hindi',{waitUntil:'domcontentloaded'});
               const start=p.locator('.guru-call-controls button:has(.lucide-phone-call)').or(p.getByRole('button',{name:/Start Live Call|लाइव कॉल|लाइव बातचीत|लाइव शुरू/})).first();
@@ -86,7 +93,7 @@ jobs:
                 console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
               };
               let seen=0;
-              for(let i=0;i<75&&seen<3;i++){
+              for(let i=0;i<106&&seen<3;i++){
                 await p.waitForTimeout(500);
                 if(results.length>seen) {seen=results.length;await visual('speech'+seen);}
               }
