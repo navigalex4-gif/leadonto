@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-gemini-stream-v13";
+const TTS_BUILD = "guru-gemini-stream-v14";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -26,6 +26,9 @@ const GLOBAL_ROUTE_TTL_MS = 3 * 60 * 1000;
 let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = null;
 let discoveryInFlight: Promise<string[]> | null = null;
 const endpointCooldownUntil = new Map<string, number>();
+// Rejecting a credential is independent of the requested model. Suppress
+// repeated failed authentication across all Guru model attempts.
+const guruAuthRetryAt = new Map<string, number>();
 let preferredGlobalRoute: { model: string; mode: TtsTransportMode; at: number } | null = null;
 
 function getPreferredGlobalRoute(): { model: string; mode: TtsTransportMode } | null {
@@ -542,8 +545,54 @@ function detectScriptLanguage(text: string): string | null {
 const EDGE_WORKER_PY = `
 import asyncio, base64, json, sys, edge_tts
 
+# The Edge service returns 24 kHz mono MP3 frames. Decode as they arrive.
+# If no decoder is installed the complete MP3 path still works.
+import ctypes as c
+try:
+    lib = c.CDLL("libmpg123.so.0")
+    lib.mpg123_init()
+    lib.mpg123_new.restype = c.c_void_p
+    lib.mpg123_new.argtypes = (c.c_char_p, c.POINTER(c.c_int))
+    lib.mpg123_open_feed.argtypes = (c.c_void_p,)
+    lib.mpg123_feed.argtypes = (c.c_void_p, c.c_char_p, c.c_size_t)
+    lib.mpg123_read.argtypes = (c.c_void_p, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t))
+    lib.mpg123_getformat.argtypes = (c.c_void_p, c.POINTER(c.c_long), c.POINTER(c.c_int), c.POINTER(c.c_int))
+    lib.mpg123_delete.argtypes = (c.c_void_p,)
+    lib.mpg123_delete.restype = None
+except (OSError, AttributeError):
+    lib = None
+
+class PcmStream:
+    def __init__(self):
+        self.handle = lib.mpg123_new(None, None) if lib else None
+        if self.handle and lib.mpg123_open_feed(self.handle) != 0:
+            self.close()
+
+    def close(self):
+        if self.handle:
+            lib.mpg123_delete(self.handle)
+            self.handle = None
+
+    def decode(self, packet):
+        if not self.handle or lib.mpg123_feed(self.handle, packet, len(packet)) != 0:
+            return b""
+        pcm = bytearray()
+        buf, used = c.create_string_buffer(16384), c.c_size_t()
+        while True:
+            status = lib.mpg123_read(self.handle, buf, len(buf), c.byref(used))
+            if status == -11:  # MPG123_NEW_FORMAT
+                rate, channels, enc = c.c_long(), c.c_int(), c.c_int()
+                if lib.mpg123_getformat(self.handle, c.byref(rate), c.byref(channels), c.byref(enc)) or (rate.value, channels.value, enc.value) != (24000, 1, 0xd0):
+                    self.close()
+                    return b""
+            if used.value:
+                pcm.extend(buf.raw[:used.value])
+            if status != -11 and (status != 0 or not used.value):
+                return bytes(pcm)
+
 async def handle(line):
     req_id = None
+    decoder = None
     try:
         req = json.loads(line)
         req_id = req.get("id")
@@ -556,14 +605,22 @@ async def handle(line):
                 connect_timeout=4,
                 receive_timeout=7,
             )
+            decoder = PcmStream() if req.get("stream") else None
             chunks = []
             async for msg in comm.stream():
                 if msg["type"] == "audio":
                     chunks.append(msg["data"])
+                    if decoder:
+                        pcm = decoder.decode(msg["data"])
+                        if pcm:
+                            print(json.dumps({"id": req_id, "pcm": base64.b64encode(pcm).decode("ascii")}), flush=True)
             audio = b"".join(chunks)
             out = {"id": req_id, "ok": len(audio) >= 100, "b64": base64.b64encode(audio).decode("ascii")}
     except Exception as exc:
         out = {"id": req_id, "ok": False, "error": str(exc)}
+    finally:
+        if decoder:
+            decoder.close()
     sys.stdout.write(json.dumps(out) + "\\n")
     sys.stdout.flush()
 
@@ -584,6 +641,7 @@ asyncio.run(main())
 `.trim();
 
 type PendingEdgeRequest = {
+  onPcm?: (chunk: Buffer) => void;
   resolve: (audio: Buffer) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -618,9 +676,13 @@ function getEdgeWorker(): ChildProcessWithoutNullStreams {
   const rl = readline.createInterface({ input: proc.stdout });
   rl.on("line", (line) => {
     try {
-      const msg = JSON.parse(line) as { id?: number; ok?: boolean; b64?: string; error?: string };
+      const msg = JSON.parse(line) as { id?: number; ok?: boolean; b64?: string; pcm?: string; error?: string };
       const pending = typeof msg.id === "number" ? pendingEdgeRequests.get(msg.id) : undefined;
       if (!pending) return;
+      if (msg.pcm) {
+        pending.onPcm?.(Buffer.from(msg.pcm, "base64"));
+        return;
+      }
       clearTimeout(pending.timer);
       pendingEdgeRequests.delete(msg.id!);
       if (!msg.ok) {
@@ -643,7 +705,7 @@ function getEdgeWorker(): ChildProcessWithoutNullStreams {
   return proc;
 }
 
-function runEdgeWorkerRequest(payload: Record<string, unknown>, timeoutMs = 9_500): Promise<Buffer> {
+function runEdgeWorkerRequest(payload: Record<string, unknown>, timeoutMs = 9_500, onPcm?: (chunk: Buffer) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let proc: ChildProcessWithoutNullStreams;
     try {
@@ -657,8 +719,8 @@ function runEdgeWorkerRequest(payload: Record<string, unknown>, timeoutMs = 9_50
       pendingEdgeRequests.delete(id);
       reject(new Error("Edge TTS worker timed out"));
     }, timeoutMs);
-    pendingEdgeRequests.set(id, { resolve, reject, timer });
-    proc.stdin.write(`${JSON.stringify({ id, ...payload })}\n`, (writeErr) => {
+    pendingEdgeRequests.set(id, { resolve, reject, timer, onPcm });
+    proc.stdin.write(`${JSON.stringify({ id, ...payload, stream: !!onPcm })}\n`, (writeErr) => {
       if (writeErr) {
         clearTimeout(timer);
         pendingEdgeRequests.delete(id);
@@ -717,10 +779,10 @@ function resolveEdgeVoice(
   return { voice, voiceLabel: `${voice}(${character || gender})` };
 }
 
-async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false, guru = false): Promise<{ audio: Buffer; voice: string }> {
+async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false, guru = false, onPcm?: (chunk: Buffer) => void): Promise<{ audio: Buffer; voice: string }> {
   let audio: Buffer;
   try {
-    audio = await runEdgeWorkerRequest({ text, voice }, guru ? 2200 : fast ? 3_500 : 9_500);
+    audio = await runEdgeWorkerRequest({ text, voice }, onPcm ? 4_000 : guru ? 2_800 : fast ? 3_500 : 9_500, onPcm);
     if (audio.length < 100) throw new Error("Edge TTS worker returned insufficient audio");
   } catch (error) {
     if (guru) throw error;
@@ -900,12 +962,12 @@ router.post("/tts", async (req, res) => {
     AUDIO_CACHE.set(key, { audio, contentType, provider, voiceLabel, route });
   };
 
-  const loadEdge = async (): Promise<AudioClip> => {
+  const loadEdge = async (onPcm?: (chunk: Buffer) => void): Promise<AudioClip> => {
     const cachedEdge = AUDIO_CACHE.get(edgeKey);
     if (cachedEdge) return cachedEdge;
     let pending = IN_FLIGHT_TTS.get(edgeKey);
     if (!pending) {
-      pending = generateEdge(cleaned, resolvedEdge, fastTts, guru)
+      pending = generateEdge(cleaned, resolvedEdge, fastTts, guru, onPcm)
         .then((generated) => {
           const item = { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice };
           saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, edgeKey);
@@ -947,19 +1009,37 @@ router.post("/tts", async (req, res) => {
     const backupWins = new AbortController();
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     let finished = false;
+    let outputEdge = false;
+    let pcmBytes = 0;
+    let edgeReady!: () => void;
+    const edgeStarted = new Promise<void>(resolve => { edgeReady = resolve; });
+    const packets: Buffer[] = [];
+    const offerBackup = () => {
+      if (!wantStream || committed || finished || res.destroyed || readyTimer) return;
+      readyTimer = setTimeout(() => {
+        if (!finished && !committed && !res.destroyed) backupWins.abort();
+      }, Math.max(0, startedAt + 800 - Date.now()));
+    };
+    const acceptEdgePcm = (data: Buffer) => {
+      if (finished || committed || res.destroyed || res.writableEnded) return;
+      if (outputEdge) { res.write(data); return; }
+      // Remove encoder padding, retaining 20 ms of audio before speech.
+      if (!pcmBytes) {
+        let at = 0;
+        while (at + 1 < data.length && Math.abs(data.readInt16LE(at)) < 64) at += 2;
+        if (at + 1 >= data.length) return;
+        data = data.subarray(Math.max(0, at - 960));
+      }
+      packets.push(data);
+      pcmBytes += data.length;
+      if (pcmBytes >= 4800) { edgeReady(); offerBackup(); }
+    };
     const prepareBackup = () => {
       if (res.destroyed || committed || standby || finished) return;
-      standby = loadEdge().catch(() => undefined);
-      // Prefer Gemini for the first 850 ms. Thereafter keep it running
-      // until a playable backup actually exists. Never switch mid-sentence.
-      if (wantStream) void standby.then(clip => {
-        if (!clip || committed || finished || res.destroyed) return;
-        readyTimer = setTimeout(() => {
-          if (!finished && !committed && !res.destroyed) backupWins.abort();
-        }, Math.max(0, startedAt + 850 - Date.now()));
-      });
+      standby = loadEdge(wantStream ? acceptEdgePcm : undefined).catch(() => undefined);
+      void standby.then(clip => { if (clip) offerBackup(); });
     };
-    const warmup = setTimeout(prepareBackup, wantStream ? 180 : 750);
+    const warmup = setTimeout(prepareBackup, wantStream ? 120 : 750);
     const close = new AbortController();
     const cancel = () => close.abort();
     res.once("close", cancel);
@@ -979,7 +1059,7 @@ router.post("/tts", async (req, res) => {
         }
         for (const keyIndex of order) {
           const apiKey = keys[keyIndex]!;
-          if (isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
+          if ((guruAuthRetryAt.get(apiKey) ?? 0) > Date.now() || isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
           if (backupWins.signal.aborted || remaining < 120 || attempts >= attemptLimit) break search;
@@ -1030,6 +1110,7 @@ router.post("/tts", async (req, res) => {
             }
             markEndpointCooldown(model, "guru_" + mode, apiKey, err);
             const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
+            if (code === "401") guruAuthRetryAt.set(apiKey, Date.now() + 5 * 60_000);
             reason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
             if (code === "400" || code === "404") break;
           } finally {
@@ -1040,6 +1121,33 @@ router.post("/tts", async (req, res) => {
       if (res.destroyed) return true;
       res.setHeader("X-TTS-Fallback", "gemini-" + reason);
       prepareBackup();
+      // Once this stream has won, send its buffered beginning and append
+      // subsequent packets directly. The completed MP3 is retained for replay.
+      if (wantStream && standby) {
+        await Promise.race([edgeStarted, standby]);
+        if (res.destroyed) return true;
+        if (pcmBytes >= 4800) {
+          outputEdge = true;
+          clearTimeout(readyTimer);
+          res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("X-TTS-Provider", "edge");
+          res.setHeader("X-TTS-Voice", resolvedEdge.voiceLabel);
+          res.setHeader("X-TTS-Model", resolvedEdge.voiceLabel);
+          res.setHeader("X-TTS-Mode", "stream_edge");
+          res.setHeader("X-TTS-Build", TTS_BUILD);
+          res.setHeader("X-TTS-TTFB", (Date.now() - reqStartedAt) + "ms");
+          res.setHeader("X-Accel-Buffering", "no");
+          for (const packet of packets) res.write(packet);
+          packets.length = 0;
+          const complete = await standby;
+          if (!res.destroyed && !res.writableEnded) {
+            if (complete) res.end();
+            else res.destroy();
+          }
+          return true;
+        }
+      }
       const backup = await standby;
       if (res.destroyed) return true;
       if (!backup) return false;
