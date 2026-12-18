@@ -165,3 +165,8 @@ test("avoid attaching an incidental topic to a new or negated request", () => {
   assert.equal(resolveRequestedLesson("Show an animation of reliable, not commute", [])?.title, undefined);
   assert.equal(lessonForReply("For example, I met a deadline.", "Explain diligent")?.title, "Diligent");
 });
+test("live motion requests work with conversational wording", () => {
+  const request = "Show an animation of the ball rolling under the table.";
+  assert.equal(resolveRequestedLesson(request, [])?.example, "The ball is rolling under the table.");
+  assert.equal(lessonForReply("Picture this, a small ball rolling under the table.", request)?.title, "Where is the ball?");
+});

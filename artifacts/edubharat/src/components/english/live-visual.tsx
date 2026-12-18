@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { BookmarkCheck, ImagePlay, Lightbulb, Mic, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
-import { activityLesson, lessonForReply, recallExample, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
+import { tableMotion, activityLesson, lessonForReply, recallExample, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
 import { ContextStoryboard } from "./context-storyboard";
 import "./live-visual.css";
 
@@ -197,7 +197,7 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
   const [failed, setFailed] = useState(false);
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
-  const movement = lesson.example.match(/\bball (?:rolls?|rolled|is rolling|bounces?|bounced|is|moves?|moved) (under|over|onto|on|beside) (?:a|the) table\b/i)?.[1]?.toLowerCase();
+  const movement = tableMotion(lesson.example)?.direction;
   // Use a clip only when its action illustrates the expression itself.
   const exactClips = ["Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "Break the ice", "At a crossroads", "Postpone", "Bridge the gap"];
   const needsStoryboard = lesson.scene === "definition" || !exactClips.includes(lesson.title) ||

@@ -189,6 +189,15 @@ export function isBasicVisualTarget(text: string) {
   return /^(?:hello|hi|hey|good morning|good afternoon|good evening|good night|thank you|thanks|sorry|please|yes|no|name|my name|my name is(?: .*)?|what is your name|where are you from|i am(?: a)? (?:student|teacher|fine|happy|from .+)|im(?: a)? (?:student|teacher|fine|happy|from .+)|how are you|i live in .+|water|food|school|home|book|pen|friend|family|student|teacher|learn|remember|understand|simple|daily|important|useful|happy|sad|eat|drink|go|come|work|good|bad|introduce|greet)$/.test(normalized);
 }
 
+export function tableMotion(text: string) {
+  const match = text.match(/\b((?:the |a )?(?:small |red |little )?ball) ((?:is )?(?:rolling|bouncing|moving)|rolls?|rolled|bounces?|bounced|is|moves?|moved) (under|over|onto|on|beside) (a|the) table\b/i);
+  if (!match) return;
+  const noun = match[1]!.toLowerCase().replace(/^ball$/, "the ball");
+  const verb = match[2]!.toLowerCase().replace(/^(rolling|bouncing|moving)$/, "is $1");
+  const direction = match[3]!.toLowerCase();
+  return { direction, sentence: noun[0]!.toUpperCase() + noun.slice(1) + " " + verb + " " + direction + " " + match[4]!.toLowerCase() + " table." };
+}
+
 function askedTerm(student: string) {
   const match = student.trim().match(/(?:what does (.+?) mean|(?:meaning of|define|explain|animation of|gif of) (.+?))[?.!]*$/i);
   const term = (match?.[1] ?? match?.[2] ?? "").replace(/^(?:the )?(?:word|phrase|idiom) /i, "").replace(/^["“‘']|["”’']$/g, "").trim().toLowerCase();
@@ -219,8 +228,8 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const scenarioRequest = /\b(?:role[ -]?play|tell (?:me |us )?(?:a |another )?story|another example|give me an example|explain (?:it|that) more simply)\b/i.test(student);
   if (!subject && !teaching && !requested && !contextual && !visualRequest && !scenarioRequest) return;
   if (!target && !visualRequest && /^(?:hi|hello|good morning|my name is|i'm from|what is your name)\b/i.test(text)) return;
-  const motion = text.match(/[^.!?]*\bball (?:rolls?|rolled|is rolling|bounces?|bounced|is|moves?|moved) (?:under|over|onto|on|beside) (?:a|the) table\b[^.!?]*[.!?]?/i)?.[0]?.trim();
-  if (motion) return { ...activityLesson("Where is the ball?", text), example: motion };
+  const motion = tableMotion(text);
+  if (motion) return { ...activityLesson("Where is the ball?", motion.sentence), example: motion.sentence };
   for (const [pattern, scene, title, meaning, example] of lessons) {
     if (!pattern.test(target || text)) continue;
     if (!target && !teaching && !pattern.test(student) && !visualRequest) continue;
@@ -264,10 +273,9 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
   const question = student.replace(/’/g, "'").replace(/\s+/g, " ").trim();
   const asksMeaning = /\b(?:meaning of|what does .+ mean|what is|define|explain)\b|मतलब|अर्थ/i.test(question);
   if (!explicit && !asksMeaning) return;
-  if (explicit && /\bball\b.*\btable\b/i.test(question)) {
-    const sentence = question.match(/(?:the |a )?ball (?:rolls|rolled|is rolling|bounces|bounced|is|moves|moved) (?:under|over|onto|on|beside) (?:a|the) table\b/i)?.[0];
-    if (sentence) return lessonForReply(sentence[0]!.toUpperCase() + sentence.slice(1) + ".", "show a visual");
-    return;
+  if (explicit) {
+    const motion = tableMotion(question);
+    if (motion) return { ...activityLesson("Where is the ball?", motion.sentence), example: motion.sentence };
   }
 
   // Match the entire expression first. Only a request without a new subject can refer back.
