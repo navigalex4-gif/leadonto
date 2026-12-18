@@ -66,3 +66,13 @@
 
 .lv-still, .lv-still * { animation: none !important; }
 @container (max-width: 520px) { .lv-card { grid-template-columns: 1fr; } }
+
+.lv-definition { background: radial-gradient(ellipse at 20% 15%,#fef3c7,transparent 55%),linear-gradient(130deg,#ccfbf1,#dbeafe); display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:210px; }
+@media(prefers-reduced-motion:no-preference){
+.lv-definition-playing .lv-definition-word{animation:lv-word-reveal 4.8s ease-in-out infinite;}
+.lv-definition-playing .lv-definition-meaning{animation:lv-meaning-reveal 4.8s ease-in-out infinite;}
+.lv-definition-playing .lv-definition-example{animation:lv-example-reveal 4.8s ease-in-out infinite;}
+}
+@keyframes lv-word-reveal{0%{opacity:.4;transform:scale(.88)} 15%,90%{opacity:1;transform:scale(1)} 100%{opacity:.4}}
+@keyframes lv-meaning-reveal{0%,12%{opacity:.25;transform:translateY(5px)} 30%,95%{opacity:1;transform:translateY(0)}}
+@keyframes lv-example-reveal{0%,30%{opacity:.25;transform:translateY(5px)} 48%,95%{opacity:1;transform:translateY(0)}}

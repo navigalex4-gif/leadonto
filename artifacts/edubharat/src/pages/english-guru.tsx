@@ -38,7 +38,7 @@ import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
-import { teacherTurn, type ConversationTurn } from "@/lib/live-visuals";
+import { teacherTurn, requestedVisual, resolveRequestedLesson, type ConversationTurn } from "@/lib/live-visuals";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -1200,7 +1200,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       onAudioError: setVoiceError,
       ...opts,
       // Three seconds is a latency target, not a cancellation deadline.
-      firstAudioTimeoutMs: liveChatRef.current ? 45_000 : undefined,
+      firstAudioTimeoutMs: liveChatRef.current ? 9_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
       voiceStyle: opts.voiceStyle ?? tutor.voiceStyle,
       speechStyle: opts.speechStyle ?? `Live spoken conversation. ${TUTOR_TTS_DELIVERY[tutor.id] ?? "Natural, warm and attentive."} Use natural Indian English pronunciation whenever speaking English. Use the rhythm of a one-to-one conversation. Acknowledge the learner warmly, pause briefly at a change of thought, and give a practice phrase space to be heard. Let emphasis follow meaning.`,
@@ -1777,9 +1777,13 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
             : isSilenceProbe
               ? "silence"
               : "conversation";
+        const visualRequest = !isSilenceProbe && requestedVisual(userMsg);
+        const localLesson = !isSilenceProbe && !isDirectLanguageRequest && !translationRequested ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined;
         let response = "";
         let structuredLanguageSucceeded = false;
-        if (isSilenceProbe) {
+        if (localLesson) {
+          response = `${localLesson.title} means ${localLesson.meaning}${/[.!?]$/.test(localLesson.meaning) ? "" : "."}${localLesson.example ? ` For example, ${localLesson.example}` : ""}`;
+        } else if (isSilenceProbe) {
           response = practisingLine
             ? "Take your time. Try saying just the first part, then finish the line when you’re ready."
             : variedFallback("", true);
@@ -1862,6 +1866,7 @@ Rules for spoken replies:
 - Make the exchange worth continuing: use a concrete detail the learner actually shared, introduce a realistic choice, small surprise, useful workplace situation, or short imaginative scene only when relevant. Vary the format instead of asking a generic question every time. Never invent facts about the learner.
 - For rehearsal, model one useful phrase at a time. Stop after asking the learner to try it; do not immediately answer for them or switch topics. On their next attempt, respond to the actual attempt, then advance or offer one small correction. No unsolicited explanations of obvious greetings or simple introductions.
 - If the learner is comfortable, gradually challenge them with authentic decisions, idioms or phrasing they can use in real life; explain an unfamiliar expression with its meaning and a relevant example. When genuinely teaching a new non-basic word or idiom, explicitly say the exact target followed by “means”, then provide a natural example. Never invent meanings; distinguish “I’m on it” (I will handle it) from “onto” (movement onto a surface) and “onto something” (discovering something). If they want to change topic or stop, respect that immediately.
+- The app renders animated vocabulary cards and GIF scenes from your definition. Never claim that GIFs or animations cannot be shown. If the learner asks for a GIF or animation, identify the exact expression they mean from the latest message or previous definition, say "[expression] means [short definition]. For example, [concrete example]." Do not just describe an imaginary visual; supply a definition the UI can render. If no expression can be identified, ask which expression they want illustrated. Basic introductions need no automatic visual.
 - When explaining a word or phrase in English, name it, say "means" and give a simple definition. Follow with "For example" and one concrete sentence. Respect the learner's requested language.
 - Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
@@ -1884,7 +1889,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               || turnGeneration !== liveTurnGenerationRef.current
               || (liveChatRef.current && livePausedRef.current)
             ) return;
-            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{45,}?[.!?।！？])(?:\s|$)/);
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{14,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
             if (!rawFirst || rawFirst.includes("?") || weakReply(rawFirst) || inputLooksUnclear
@@ -1914,9 +1919,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             });
           },
             {
-              endpoint: "/api/ai/conversation?provider=coach",
-              maxTokens: nativeInputDetected ? 240 : 220,
-              timeoutMs: liveChatRef.current ? 12_000 : 15_000,
+              endpoint: liveChatRef.current && !nativeInputDetected ? "/api/ai/conversation?fast=1" : "/api/ai/conversation?provider=coach",
+              maxTokens: nativeInputDetected ? 160 : 140,
+              timeoutMs: liveChatRef.current ? 7_000 : 15_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -1984,7 +1989,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             ?? NATIVE_RETRY_FALLBACKS[responseHelperLanguage]?.[tutor.voiceGender]
             ?? `I want to help you in ${responseHelperLanguage}. Please tell me which word or part needs a clearer explanation.`;
         }
-        if (practiceTurn && !nativeInputDetected && !preference && !clipped && response.trim()) {
+        if (practiceTurn && !localLesson && !visualRequest && !nativeInputDetected && !preference && !clipped && response.trim()) {
           // Keep the learner focused on one task. Quoted questions can be part of an example.
           if (!/["“”]/.test(response) && (response.match(/\?/g)?.length ?? 0) > 1) {
             response = response.slice(0, response.indexOf("?") + 1);
@@ -2022,7 +2027,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           .map((item) => normalizeReply(item.text));
         const currentNormalized = normalizeReply(response);
         if (
-          !preference && !clipped && (turnKind === "conversation" || turnKind === "silence")
+          !localLesson && !visualRequest && !preference && !clipped && (turnKind === "conversation" || turnKind === "silence")
           && currentNormalized.length > 0
           && recentAiReplies.some((prev) => prev === currentNormalized || similarity(prev, currentNormalized) > 0.85)
         ) {
@@ -2104,8 +2109,9 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           if (liveChatRef.current && practiceTurn && !inputLooksUnclear && memory.learn && guidedResponse && guidedResponse === response) {
             lastMove.current = selectedMove;
           }
-          const teacherReply = teacherTurn(cleanResponse, !isSilenceProbe && !preference && !isDirectLanguageRequest && !inputLooksUnclear, userMsg);
-          if (teacherReply.visual && !translationRequested && convHistoryRef.current.slice(-3).some(t => t.visual?.title === teacherReply.visual?.title)) {
+          const teacherReply = teacherTurn(cleanResponse, !isSilenceProbe && !preference && !isDirectLanguageRequest && (!inputLooksUnclear || visualRequest), userMsg);
+          if (localLesson) teacherReply.visual = localLesson;
+          if (teacherReply.visual && !localLesson && !visualRequest && !translationRequested && convHistoryRef.current.slice(-3).some(t => t.visual?.title === teacherReply.visual?.title)) {
             delete teacherReply.visual;
           }
           setConvHistory(h => [...h, teacherReply]);

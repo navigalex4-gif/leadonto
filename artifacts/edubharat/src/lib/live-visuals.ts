@@ -1,6 +1,6 @@
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
-export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge" | "onto" | "emotion";
+export type Scene = "bus" | "rain" | "summit" | "talk" | "night" | "calendar" | "fork" | "boat" | "bridge" | "onto" | "emotion" | "oblivious" | "definition";
 export type VisualLesson = {
   title: string;
   meaning: string;
@@ -13,6 +13,7 @@ export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: Vis
 type Lesson = [RegExp, Scene, string, string, string];
 // A scene illustrates the actual sense of the phrase, never a random noun from the example.
 const lessons: Lesson[] = [
+  [/\boblivious\b/i, "oblivious", "Oblivious", "Not noticing or being aware of what is happening around you.", "Wearing headphones, she was oblivious to her ringing phone."],
   [/\b(?:neither\b.{0,65}\bnor|neither nor)\b/i, "fork", "Neither … nor", "Join two alternatives that are both negative.", "Neither the bus nor the train was on time."],
   [/\b(?:either\b.{0,65}\bor|either or)\b/i, "fork", "Either … or", "Offer a choice between two alternatives.", "We can either take the bus or walk."],
   [/\b(?:past tense|simple past|past[- ]tense|irregular verbs?)\b/i, "calendar", "Past tense", "Describe an action that happened before now. Use the correct past form.", "Yesterday I went to work. This morning I ate breakfast."],
@@ -89,7 +90,44 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
   const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
   const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
   if (word && scene) return { title: word.word, meaning: word.meaning, example: word.example, scene, word };
+  // Open vocabulary: animate the teacher's real definition and example even
+  // when no curated illustration exists. Never attach an unrelated GIF.
+  if (definition && target.length >= 4 && target.split(" ").length <= 5 && !isBasicVisualTarget(target)) {
+    const after = text.slice((definition.index ?? 0) + definition[0].length);
+    const meaning = after.split(/(?<=[.!?])\s+|\bfor example\b|\be\.g\./i)[0]?.trim().replace(/[.!?]+$/, "");
+    const example = after.match(/\b(?:for example|e\.g\.)[,:]?\s+([^.!?]+[.!?]?)/i)?.[1]?.trim() ?? "";
+    if (meaning && meaning.length >= 8 && meaning.length <= 250) {
+      return { title: target.charAt(0).toUpperCase() + target.slice(1), meaning, example, scene: "definition" };
+    }
+  }
   return undefined;
+}
+
+export function requestedVisual(text: string): boolean {
+  return /\b(?:gifs?|animations?|animated (?:scene|example|visual)|visual explanation|show (?:me )?(?:a |an )?(?:picture|scene|illustration))\b|एनिमेशन|चित्र|जीआईएफ/i.test(text);
+}
+
+export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {
+  const meaningRequest = /\b(?:meaning of|what (?:does|is)|define|explain)\s+["']?([a-z][a-z'-]{3,})\b/i.exec(student);
+  const explicit = requestedVisual(student);
+  if (!explicit && !meaningRequest) return;
+  // A named word in the latest question wins over older conversation context.
+  const named = meaningRequest?.[1];
+  if (named && !/^(?:this|that|with|what|your|these|those|does|mean|using|please)$/i.test(named)) {
+    const match = lessons.find(([pattern]) => pattern.test(named));
+    if (match && !isBasicVisualTarget(named)) {
+      const [, scene, title, meaning, example] = match;
+      return { title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) };
+    }
+    // Do not return an unrelated older visual for a new word.
+    if (!explicit || !/\b(?:this|that|it)\b/i.test(student)) return;
+  }
+  if (!explicit) return;
+  for (const turn of [...history].reverse().slice(0, 6)) {
+    if (turn.role !== "ai") continue;
+    const visual = turn.visual ?? lessonForReply(turn.text, "explain");
+    if (visual) return visual;
+  }
 }
 
 export function teacherTurn(text: string, live: boolean, student = ""): ConversationTurn {

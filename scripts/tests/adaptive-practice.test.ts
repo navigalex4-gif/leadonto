@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adaptTurn, coachingMove, incompleteEnding, practiceFocus, preferredJobs, readPractice, recordDrill, resolveAddress, spokenAddress, turnTiming, updatePractice, weakReply } from "../../artifacts/edubharat/src/lib/adaptive-practice";
-import { teacherTurn, lessonForReply } from "../../artifacts/edubharat/src/lib/live-visuals";
+import { teacherTurn, lessonForReply, resolveRequestedLesson } from "../../artifacts/edubharat/src/lib/live-visuals";
 import { SpeechTurn, endpointTiming } from "../../artifacts/api-server/src/lib/speech-turn";
 
 function storage() {
@@ -129,4 +129,14 @@ test("saved roles break ties without removing or editing jobs", () => {
   const roles = [{ title: "Sales executive" }, { title: "Credit analyst" }, { title: "Operations executive" }];
   assert.deepEqual(preferredJobs(roles, [{ title: "Credit manager" }]), [roles[1], roles[0], roles[2]]);
   assert.deepEqual(preferredJobs(roles, []), roles);
+});
+
+
+test("oblivious GIF and open-ended definitions render; explicit visual requests reopen the prior lesson", () => {
+  const line = "Oblivious means not noticing what is happening around you. For example, she missed the ringing phone.";
+  assert.equal(lessonForReply(line)?.scene, "oblivious");
+  assert.equal(resolveRequestedLesson("Can you explain this with a GIF or an animation?", [{role:"ai",text:line}])?.scene, "oblivious");
+  assert.equal(resolveRequestedLesson("Can you tell me the meaning of oblivious?", [])?.scene, "oblivious");
+  assert.equal(lessonForReply("Meticulous means very careful about small details. For example, she checked every number.")?.scene, "definition");
+  assert.equal(lessonForReply("My name is Ravi."), undefined);
 });

@@ -158,10 +158,14 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
   return <div className={`min-w-0 ${className}`}>
     <div className="relative overflow-hidden rounded-xl bg-teal-50">
-      {playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
+      {lesson.scene === "definition" ? <div key={version} role="img" aria-label={`Animated explanation of ${lesson.title}`} className={`lv-definition aspect-video overflow-hidden p-4 text-center ${playing ? "lv-definition-playing" : ""}`}>
+        <div className="lv-definition-word font-extrabold text-2xl sm:text-3xl text-teal-900">{lesson.title}</div>
+        <div className="lv-definition-meaning mt-2 rounded-xl bg-white/90 p-3 text-sm font-semibold text-slate-800">{lesson.meaning}</div>
+        {lesson.example && <div className="lv-definition-example mt-2 rounded-xl bg-amber-100 p-2 text-xs font-semibold text-slate-900">{lesson.example}</div>}
+      </div> : playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
         className="block w-full aspect-video object-contain" onError={() => setFailed(true)} /> :
         <svg viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`} className="lv-still block w-full aspect-video">
-          <Artwork lesson={lesson.scene === "onto" ? { ...lesson, scene: "bridge" } : lesson.scene === "emotion" ? { ...lesson, scene: "talk" } : lesson} />
+          <Artwork lesson={lesson.scene === "onto" ? { ...lesson, scene: "bridge" } : lesson.scene === "emotion" || lesson.scene === "oblivious" ? { ...lesson, scene: "talk" } : lesson} />
         </svg>}
       <span className="absolute left-2 top-2 rounded-full bg-slate-950/75 px-2 py-1 text-[10px] font-bold text-white">{playing && !failed ? "ANIMATED SCENE" : "SCENE"}</span>
     </div>
@@ -183,7 +187,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
     // Keep the scene readable while speaking, listening or paused.
     if (previous.current === latest) return;
     previous.current = latest;
-    setOpen(latest?.visual ? { lesson: latest.visual, automatic: true } : null);
+    if (latest?.visual) setOpen({ lesson: latest.visual, automatic: true });
   }, [latest, live]);
 
   useEffect(() => {
