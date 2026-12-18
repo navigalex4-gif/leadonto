@@ -1258,6 +1258,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     synth.speak(t, language, onEnd, {
       onAudioError: setVoiceError,
       ...opts,
+      guruVoice: true,
       streamAudio: liveChatRef.current,
       firstAudioTimeoutMs: liveChatRef.current ? 9_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
@@ -2366,7 +2367,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
   const greetingStyle = `Warm Indian English. ${TUTOR_TTS_DELIVERY[tutor.id]}`;
   const { prepare } = synth;
   useEffect(() => {
-    void prepare(intro, "English", { voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, speechStyle: greetingStyle });
+    void prepare(intro, "English", { guruVoice: true, voiceGender: tutor.voiceGender, voiceStyle: tutor.voiceStyle, speechStyle: greetingStyle });
   }, [prepare, intro, greetingStyle, tutor.voiceGender, tutor.voiceStyle]);
 
   const startLiveGreeting = useCallback(() => {

@@ -754,15 +754,20 @@ async function getCloudTtsToken(): Promise<string> {
   })().finally(() => { tokenPending = undefined; });
   return tokenPending;
 }
-async function generateCloudTts(text: string, language: string, gender: "male" | "female", character: string, fast = false) {
+const guruVoices = new Map([
+  ["priya", "A"], ["rohit", "B"], ["arjun", "C"],
+  ["maya", "D"], ["neha", "E"], ["rahul", "F"],
+]);
+let guruRetryAt = 0;
+async function generateCloudTts(text: string, language: string, gender: "male" | "female", character: string, fast = false, name?: string) {
   const detected = detectScriptLanguage(text);
   const locale = CLOUD_LOCALES[detected === "Hindi" && language === "Marathi" ? "Marathi" : detected ?? "English"] ?? "en-IN";
   const token = await getCloudTtsToken();
-  const voice = { languageCode: locale, ssmlGender: gender === "female" ? "FEMALE" : "MALE" };
+  const voice = { languageCode: locale, name, ssmlGender: gender === "female" ? "FEMALE" : "MALE" };
   const response = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
     method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ input: { text }, voice, audioConfig: { audioEncoding: "MP3", speakingRate: 1 } }),
-    signal: AbortSignal.timeout(fast ? 2500 : 8000),
+    signal: AbortSignal.timeout(name ? 1250 : fast ? 2500 : 8000),
   });
   if (!response.ok) throw new Error("Cloud TTS HTTP " + response.status);
   const data = await response.json() as { audioContent?: string };
@@ -861,6 +866,42 @@ router.post("/tts", async (req, res) => {
   const cacheKey = preferEdge
     ? edgeKey
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+  // Prepare and play the same named Indian English voice, including queued sentences.
+  // Helper languages and other products retain their existing provider selection.
+  const variant = req.query.voice === "guru" && effectiveScriptLang === "English"
+    && !preferEdge && !lockedSession ? guruVoices.get(character) : undefined;
+  if (variant && !res.destroyed) {
+    const name = "en-IN-Wavenet-" + variant;
+    const key = "guru:" + name + ":" + cleaned;
+    const hit = AUDIO_CACHE.get(key);
+    if (hit) {
+      sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
+      return;
+    }
+    if (Date.now() >= guruRetryAt) {
+      let pending = IN_FLIGHT_TTS.get(key);
+      if (!pending) {
+        pending = generateCloudTts(cleaned, language, voiceGender, character, true, name)
+          .then(({ audio, voiceLabel }) => {
+            const clip = { audio, voiceLabel, provider: "google-cloud", contentType: "audio/mpeg" };
+            if (AUDIO_CACHE.size >= 800) AUDIO_CACHE.delete(AUDIO_CACHE.keys().next().value!);
+            AUDIO_CACHE.set(key, clip);
+            return clip;
+          }).finally(() => IN_FLIGHT_TTS.delete(key));
+        IN_FLIGHT_TTS.set(key, pending);
+      }
+      try {
+        const clip = await pending;
+        if (!res.destroyed) sendAudio(res, clip.audio, clip.contentType, clip.provider, clip.voiceLabel, {
+          "X-TTS-Cache": "MISS", "X-TTS-Timing": (Date.now() - reqStartedAt) + "ms",
+        });
+        return;
+      } catch {
+        guruRetryAt = Date.now() + 30_000;
+        if (res.destroyed) return;
+      }
+    }
+  }
   const cached = AUDIO_CACHE.get(cacheKey);
   if (cached) {
     remember(cached);
