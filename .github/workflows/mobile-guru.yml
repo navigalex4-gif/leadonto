@@ -13,6 +13,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq pulseaudio pulseaudio-utils
           npm install --no-save playwright-core@1.56.1
+          # Prepare the learner separately so test inputs do not consume the teacher's quota.
+          python3 -m venv /tmp/voice
+          /tmp/voice/bin/pip install --quiet edge-tts
 
 
 
@@ -46,7 +49,14 @@ jobs:
             await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
             const student=[];
             for (const text of ['अरे बोलो सर।','जी हाँ।','Show me a GIF of break the ice.', 'I met a new colleague at work today.', 'What does oblivious mean?']){
-              const reply=await p.request.post('https://leadonto.com/api/tts?voice=guru',{data:{text,language:/[अ-ह]/.test(text)?'Hindi':'English',gender:'male',voiceStyle:'arjun'}});
+              const voice=/[अ-ह]/.test(text)?'hi-IN-MadhurNeural':'en-IN-PrabhatNeural';
+              const clip='learner-'+student.length+'.mp3';
+              try {
+                require('child_process').execFileSync('/tmp/voice/bin/edge-tts',['--voice',voice,'--text',text,'--write-media',clip],{timeout:10000,stdio:'ignore'});
+                const pcm=fs.readFileSync(clip);
+                if(pcm.length>1000){student.push(pcm.toString('base64'));console.log('TEST student',voice);continue;}
+              } catch {}
+              const reply=await p.request.post('https://leadonto.com/api/tts?voice=guru',{data:{text,language:/[अ-ह]/.test(text)?'Hindi':'English',gender:'male',voiceStyle:'rohit'}});
               if(!reply.ok())throw Error('Student '+reply.status());
               console.log('TEST student',reply.headers()['x-tts-provider'],reply.headers()['x-tts-voice'],reply.headers()['x-tts-fallback']);
               student.push((await reply.body()).toString('base64'));
@@ -88,7 +98,7 @@ jobs:
                   const top=document.querySelector('.guru-call-controls')?.getBoundingClientRect().bottom;
                   const bottom=document.querySelector('.guru-reply-form')?.getBoundingClientRect().top;
                   const visible=!!r&&r.width>20&&r.height>30&&r.top>=(top??0)-2&&r.bottom<=(bottom??innerHeight)+2;
-                  return {visible,source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,225).replace(/\s+/g,' ')};
+                  return {visible,source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,300).replace(/\s+/g,' ')};
                 });
                 console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
               };
