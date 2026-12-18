@@ -91,3 +91,28 @@ test("keep the specific word and the actual example instead of a nearby emotion 
   assert.equal(visualForConversation("You sound excited.", "I am excited about moving to Delhi.")?.example,"I am excited about moving to Delhi.");
   assert.equal(visualForConversation("Try saying, Could I have a latte, please?", "I'm in a café")?.example,"Could I have a latte, please?");
 });
+
+test("meeting someone after an idiom lesson stays on the learner's situation",()=>{
+  const last=quickLesson("What does break the ice mean?", "Hindi", [])!;
+  for(const who of ["colleague","new classmate","new manager","neighbour"]) {
+    const example="I met a "+who+" at work today.";
+    const turn=quickLesson(example,"Hindi",[last]);
+    assert.equal(turn?.text,"How did you break the ice with your "+who+"?");
+    if(who==="colleague") assert.equal(turn.visual?.example,example);
+    assert(!quickLesson(example,"English",[]));
+  }
+  assert.equal(quickLesson("I met a new colleague and I feel nervous.", "Hindi", [last]),undefined);
+  assert.equal(visualForConversation("How did you meet?", "I met my colleague yesterday.")?.example,"I met my colleague yesterday.");
+  assert.equal(quickLesson("What does colleague mean?", "Hindi", [])?.visual?.title, "Colleague");
+});
+
+test("an actual reason advances a practice exercise without inventing an outcome",()=>{
+  const last=quickLesson("Explain because","Hindi",[])!;
+  const turn=quickLesson("I stayed home because it was raining.","Hindi",[last]);
+  assert.match(turn!.text,/What did you do at home/);
+  assert.equal(turn?.visual?.link?.reason,"it was raining");
+  assert.equal(turn?.visual?.link?.sample,false);
+  assert.equal(turn?.visual?.scene,"rain");
+  assert.equal(quickLesson("I do not understand because.","Hindi",[last]),undefined);
+  assert.equal(quickLesson("I went home because I was tired. Can you correct it?", "Hindi", [last]),undefined);
+});

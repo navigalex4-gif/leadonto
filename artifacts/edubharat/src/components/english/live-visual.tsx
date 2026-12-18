@@ -192,7 +192,13 @@ function TableMotion({direction, playing, sentence}: {direction: string; playing
   </div>;
 }
 
-const exactClips = new Set(["Please go ahead", "I’m listening", "Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "Break the ice", "At a crossroads", "Postpone", "Bridge the gap"]);
+const turnClips = new Map([
+  ["Please go ahead", "go-ahead"],
+  ["I’m listening", "listening"],
+  ["Break the ice", "break-ice"],
+  ["Colleague", "colleague"],
+]);
+const exactClips = new Set([...turnClips.keys(), "Miss the bus", "Commute", "A downpour", "Burn the midnight oil", "Pull an all-nighter", "Oblivious", "Onto", "Perseverance", "Serene", "At a crossroads", "Postpone", "Bridge the gap"]);
 const preciseStories = new Set(["Yes, please", "No, thank you", "reliable", "opportunity", "confident", "Meticulous", "Under the weather", "A piece of cake", "Call it a day", "Borrow or lend", "On time or in time"]);
 function hasScene(lesson:VisualLesson) {
   return !!tableMotion(lesson.example) || exactClips.has(lesson.title) || preciseStories.has(lesson.title)
@@ -202,7 +208,7 @@ function hasScene(lesson:VisualLesson) {
 function LessonScene({ lesson, playing, version, clip, popup=false }: { lesson:VisualLesson; playing:boolean;version:number;clip?:string;popup?:boolean }) {
   const [failed,setFailed]=useState(false);
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
-  const src = base + "/learning-scenes/" + (clip ?? lesson.scene) + ".gif?v="+version;
+  const src = base + "/learning-scenes/" + (clip ?? turnClips.get(lesson.title) ?? lesson.scene) + ".gif?v="+version;
   const movement = tableMotion(lesson.example)?.direction;
   const alt = lesson.picture?.alt || (lesson.link ? lesson.link.reason || lesson.link.result : lesson.title);
   const story = !clip && !lesson.link && !exactClips.has(lesson.title);

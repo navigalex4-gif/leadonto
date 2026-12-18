@@ -5,10 +5,10 @@ const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const dir='artifacts/edubharat/public/learning-scenes';
 const types=["happy","sad","angry","nervous","surprised","confused","excited","tired","relieved"];
-function draw(type,t) {
+function draw(type,t,pose) {
   const i=types.indexOf(type);
   const [happy,sad,angry,nervous,surprised,confused,excited,tired,relieved]=types.map(x=>x===type);
-  const girl=happy||angry||surprised||excited||relieved;
+  const girl=pose ? pose.female : happy||angry||surprised||excited||relieved;
   const bg=["#ffedba","#d2e8f8","#ffcebe","#bceade","#cce4fc","#e1dcfb","#ffdbad","#d7e5ff","#baebd8"][i];
   const coat=["#347f83","#375688","#a2354a","#244272","#b35735","#485c92","#974573","#3a7b91","#278678"][i];
   const hair="#242134", ink="#2a2032", skin=girl?"#d88a5f":"#bf7351",hi=girl?"#efaa7b":"#d58e66";
@@ -28,6 +28,7 @@ function draw(type,t) {
   const drop=(x,y)=>tr(pos(x,y),path('M0-9C0-7-6-1-6 3A6 6 0 0 0 6 3C6-1 0-7 0-9','#64cedc','#38708b',1.1)+ellipse(-2,2,1.2,2,'white'));
   let out='<svg width="320" height="200" viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" stroke-linecap="round" stroke-linejoin="round">';
   out+='<rect width="320" height="200" fill="'+bg+'"/>'+ellipse(160,140,122,125,'#ffffff','opacity=".34"')+ellipse(8,215,75,81,"white",'opacity=".33"')+ellipse(311,22,47,47,"white",'opacity=".3"');
+  if(pose)out="";
   if(girl)out+=tr(pos(160+sway,88+nod,tilt),path('M-60-4Q-72-72 1-76Q66-78 63-1Q67 40 77 67Q38 100-72 72Z',hair));
   out+=tr(pos(160,152+(excited?beat*1.6:s)),path("M-88 57Q-86 5-29 1L29 1Q85 7 88 57",coat)+path('M-18-26V2Q-16 24 0 23Q17 23 18 2V-26','#ae5f48')+
     (nervous?path('M-21-1L0 17L21-1L34 6L11 60H-11L-34 6Z','white')+path('M-8 20L0 15L8 20L4 30L8 57H-8L-4 30Z','#c74c42'):path("M-23 4Q0 44 23 4",null,'#ffffff',3,'opacity=".6"')));
@@ -42,17 +43,19 @@ function draw(type,t) {
     const raise=surprised?-10*m:confused?(a===1?-11:6)*m:angry?6*m:(sad||nervous)?-4*m:0;
     const slant=(angry?-23:(sad||nervous)?21:confused?(a>0?12:-20):0)*a*m;
     face+=tr(pos(x,-10+raise,slant),path('M-11 0Q-1-5 10 0',null,ink,4.3));
-    const glance=nervous?Math.tanh(Math.sin(2*f)*4)*5:confused?-4*m:0;
+    const glance=pose?pose.gaze:nervous?Math.tanh(Math.sin(2*f)*4)*5:confused?-4*m:0;
     if ((relieved||tired)&&m>.87)face+=tr(pos(x,6),path('M-9 0q9 6 18 0',null,ink,2.8));
     else face+=tr(pos(x,5)+' scale(1 '+height+')',ellipse(0,0,12,8,'#fff8ec')+ellipse(glance,0,6.4,7.7,ink)+ellipse(glance-1.6,-2,2,2,"white")+path('M-12-1Q-2-14 12-2',null,ink,2.1));
   }
   face+=path('M0 6L-3 15Q-3 18 3 18',null,'#9a533d',2.2);
-  if(mouth)face+=ellipse(0,35,10,2+11*m,'#692f38')+ellipse(0,35+7*m,5,m*2.9,'#e07478');
+  if(pose)face+=path('M-14 32Q0 '+(32+14*pose.smile)+' 14 32',null,'#753143',3.5);
+  else if(mouth)face+=ellipse(0,35,10,2+11*m,'#692f38')+ellipse(0,35+7*m,5,m*2.9,'#e07478');
   else if(happy||excited)face+=tr(pos(0,30)+' scale(1 '+(.32+.73*m)+')',path('M-20-3Q0 1 20-3Q17 17 0 17Q-17 17-20-3','#662942')+path('M-18-2Q0 2 18-2L15 4Q0 8-15 4Z','#fff8ef')+ellipse(0,12,8,3,'#e96c73'));
   else if(nervous)face+=tr(pos(0,34+beat),path('M-13 1Q-10-4-6-1T2-1T10-1L14 2',null,'#672f39',2.7));
   else face+=path('M-14 34Q0 '+(34+((sad||angry)?-14:relieved?17:0)*m)+' 14 '+(34+ (confused?-7*m:0)),null,'#753143',3.4);
-  if(nervous||sad) face+='<g opacity="'+Math.pow(r,.45)+'">'+drop(nervous?45:-27,(nervous?-4:17)+t*25)+'</g>';
+  if(!pose&&(nervous||sad)) face+='<g opacity="'+Math.pow(r,.45)+'">'+drop(nervous?45:-27,(nervous?-4:17)+t*25)+'</g>';
   out+=tr(pos(160+sway,85+nod,tilt),face);
+  if(pose)return out;
   if(happy||excited) out+=star(63,55,1.2)+star(254,75,1.45)+star(234,29,.72);
   if(excited)for(const a of [-1,1])out+=tr(pos(160+94*a,148-m*33+beat*5,12*a),path("M-13 100L-15 0L15 0L12 100",coat)+path("M-12 0Q-21-21-12-24L6-24Q22-24 15-4L11 5H-11Z",hi)+path('M-10-12L2-10L6-3',null,skin,3));
   if(surprised||angry) for (const a of [-1,1]) out+=tr(pos(160+84*a,67,10*a)+' scale('+m+')',angry?path('M-13-12Q-12-1-3-3M3-3Q12-1 13-12M-13 12Q-12 1-3 3M3 3Q12 1 13 12',null,'#c23d38',4):path('M-9-15L-4-6M9-15L4-6M0-22V-11',null,'#484160',3));
@@ -61,7 +64,8 @@ function draw(type,t) {
   if(relieved)out+=tr(pos(200+33*r,123-8*s),'<g opacity="'+m+'">'+path('M-9 0H15Q26 0 20-8Q14-13 12-7M1 8H10Q19 8 13 14',null,'white',4)+'</g>');
   return out+'</svg>';
 }
-(async()=>{
+module.exports={draw};
+if(require.main===module)(async()=>{
  fs.mkdirSync(dir,{recursive:true});
  for(const type of types) {
   const frames=[];

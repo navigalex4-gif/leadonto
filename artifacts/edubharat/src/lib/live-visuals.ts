@@ -172,6 +172,7 @@ const lessons: Lesson[] = [
   [/\b(?:burn(?:ed|ing)?|burnt) the midnight oil\b/i, "night", "Burn the midnight oil", "Stay up late working or studying.", "I burned the midnight oil before my exam."],
   [/\b(?:pull(?:ed|ing)? an all[- ]nighter)\b/i, "night", "Pull an all-nighter", "Stay awake all night to get something done.", "We pulled an all-nighter to finish the report."],
   [/\b(?:break|broke|breaking|broken) the ice\b/i, "talk", "Break the ice", "Help people feel comfortable when they first meet.", "I told a joke to break the ice."],
+  [/\bcolleagues?\b/i, "talk", "Colleague", "Someone you work with.", "I met a new colleague at work today."],
   [/\b(?:on the same page)\b/i, "talk", "On the same page", "Share the same understanding.", "Let’s check we’re on the same page before we start."],
   [/\b(?:bring|brought|bringing) up (?:a |the |an )?(?:topic|issue|subject|concern|idea)\b/i, "talk", "Bring up", "Start talking about a subject.", "She brought up the issue at lunch."],
   [/\b(?:put(?:ting)? (?:it |the meeting )?off|postpon(?:e|es|ing|ed))\b/i, "calendar", "Postpone", "Move a plan to a later time.", "We put off the meeting until Friday."],
@@ -358,6 +359,10 @@ export function visualForConversation(reply: string, student: string): VisualLes
       /\b(?:means|refers to|idiom|phrase|break the ice)\b/i.test(text))) return lesson;
   const focus = focusLesson(text, student);
   if (focus) return focus;
+  if (lesson?.title==="Colleague" || (!lesson && /\bcolleagues?\b/i.test(student))) {
+    const stated = [reply,student].find(s=>/^(?:we|i|my|our|her|his|they|he|she|a)\b[^?!।.]{0,112}\bcolleagues?\b[^?!।.]{0,66}\.?$/i.test(s.trim()) && !/\b(?:means|explain|visual|picture|photo|gif|please show|definition)\b/i.test(s));
+    if (stated) return {title:"Colleague",scene:"talk",meaning:"Someone you work with.",example:stated.trim()};
+  }
   // Coaching directions by themselves are not learner examples.
   if (lesson?.context && /^(?:try adding|give me (?:another|one more)|add (?:a|one|another)|think of a time|let.s practi[cs]e)\b/i.test(text)
       && !/(?:[“"]\w|for example|try saying|you (?:can|could) say)/i.test(text)) return;
@@ -392,6 +397,7 @@ function teacherExample(reply: string, student: string): VisualLesson | undefine
 const hindiScenes: [RegExp, string, string][] = [
   [/बस (?:छूट|निकल)|बस मिस/u, "Miss the bus", "मेरी बस छूट गई।"],
   [/(?:तेज़?|भारी|मूसलाधार) बारिश|ज़?ोर से बारिश/u, "A downpour", "बहुत तेज़ बारिश हो रही है।"],
+  [/सहकर्मी/u, "Colleague", "साथ काम करने वाला व्यक्ति।"],
   [/बातचीत शुरू|बात शुरू|झिझक (?:दूर|तोड़)|ब्रेक द आइस/u, "Break the ice", "पहली मुलाकात में झिझक दूर करके बातचीत शुरू करना।"],
   [/ख़?बर नहीं|बेख़?बर|ऑब्लिवियस/u, "Oblivious", "आसपास क्या हो रहा है, इसका ध्यान न होना।"],
   [/आना जाना|आना[\-–]जाना|रोज़? का सफ़?र/u, "Commute", "रोज़ घर से काम या कॉलेज तक का सफ़र।"],
@@ -406,11 +412,42 @@ function shortLesson(title: string, meaning: string, example: string, scene: Sce
   return { role: "ai", text: meaning + " " + example, visual: { title, meaning, example, scene } };
 }
 
+// Keep the next practice turn on the example the learner actually supplied.
+function followExample(student:string,last?:ConversationTurn):ConversationTurn|undefined {
+  if (!last?.visual || /\?|\b(?:explain|show|illustrate|translate|correct|why|meaning|mean|gif|animation|visual)\b/i.test(student)) return;
+  const text=student.trim();
+  if (last.visual.title==="Break the ice") {
+    const meeting=text.match(/^I (?:just |recently )?(?:met|spoke to|talked to|introduced myself to) (?:my|a|the|our) ((?:new )?(?:colleague|neighbou?r|co-?worker|classmate|teammate|manager|client|roommate|teacher|friend))\b(?: (?:at|in|on|from|this|last|earlier|today|yesterday)\b[^.!?]{0,55})?[.!]?$/i);
+    if (meeting && !/\b(?:but|because|and|when|who|that)\b/i.test(text)) {
+      const person=meeting[1]!.toLowerCase();
+      const question="How did you break the ice with your "+person+"?";
+      const visual: VisualLesson = /colleague/.test(person)
+        ? {title:"Colleague",scene:"talk",meaning:"Someone you work with.",example:text}
+        : {...last.visual,example:question};
+      return {role:"ai",text:question,visual};
+    }
+  }
+  if (last.visual.link) {
+    const visual=reasonLesson(text);
+    const pair=visual?.link;
+    if (pair && pair.reason.split(/\s+/).length>1 && text.length<=165 && !/\b(?:instead of|I (?:don't|do not) understand)\b/i.test(text)) {
+      const next = /^I (?:stayed|was) (?:at )?home$/i.test(pair.result) ? "What did you do at home?"
+        : /^I (?:was|arrived) late\b/i.test(pair.result) ? "What did you say when you arrived?"
+        : /\b(?:learning|practising|practicing|studying) English\b/i.test(pair.result) ? "Where do you use English the most?"
+        : pair.initial ? "How would you say it with the reason at the end?" : "Can you put the reason first, starting with because?";
+      return {role:"ai",text:"“"+pair.reason+"” gives the reason. "+next,visual};
+    }
+  }
+  return undefined;
+}
+
 // Short requests to continue are valid turns. Keep the current lesson in focus.
 export function quickLesson(student: string, language: string, history: ConversationTurn[]): ConversationTurn | undefined {
+  const last = history.findLast(turn => turn.role === "ai");
+  const followUp = followExample(student,last);
+  if (followUp) return followUp;
   if (language !== "Hindi") return;
   const line = student.trim().replace(/[.,?!।॥…]+/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
-  const last = history.findLast(turn => turn.role === "ai");
   const asksReason = /^(?:(?:what does (?:the word )?because mean|(?:what is (?:the )?)?meaning of because|define because|explain because|show (?:me )?(?:an? )?(?:gif|picture|photo|animation|visual) (?:of|for) because)(?: in hindi)?|because का (?:मतलब|अर्थ)(?: क्या है| बताओ| बताइए)?)$/iu.test(line.replace(/["“”'‘’]/g,""));
   if (asksReason) {
     const recent = history.slice(-3).findLast(t=>t.role==="user" && !requestedVisual(t.text));
