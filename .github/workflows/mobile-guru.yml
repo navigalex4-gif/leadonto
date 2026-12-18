@@ -11,10 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 762297480718407970d9c1f533026bee60f943e4
+          ref: b6a58e2847b90388108d466e06600c8686f12286
           persist-credentials: false
       - name: Render the exact popup component in Chrome before release
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core
           mkdir -p "$RUNNER_TEMP/render/out" "$RUNNER_TEMP/render/artifacts"
           cp -r artifacts/edubharat "$RUNNER_TEMP/render/artifacts"
           cd "$RUNNER_TEMP/render"
