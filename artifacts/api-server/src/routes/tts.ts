@@ -542,8 +542,6 @@ async def handle(line):
                 req["voice"],
                 connect_timeout=4,
                 receive_timeout=7,
-                max_retries=1,
-                retry_delay=0.2,
             )
             chunks = []
             async for msg in comm.stream():
@@ -854,6 +852,7 @@ router.post("/tts", async (req, res) => {
       edgeSessions.set(sessionKey, { voice: clip.voiceLabel.split("(")[0]!, touched: Date.now() });
     }
   };
+  const guruEnglish = req.query.voice === "guru" && effectiveScriptLang === "English" && guruVoices.has(character);
   const preferEdge = Boolean(lockedEdge) || (!lockedSession && req.query.provider === "edge");
   const fastTts = req.query.fast === "1" || req.query.stream === "1";
   const wantStream = req.query.stream === "1" && !preferEdge;
@@ -868,7 +867,7 @@ router.post("/tts", async (req, res) => {
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
   // Prepare and play the same named Indian English voice, including queued sentences.
   // Helper languages and other products retain their existing provider selection.
-  const variant = req.query.voice === "guru" && effectiveScriptLang === "English"
+  const variant = guruEnglish
     && !preferEdge && !lockedSession ? guruVoices.get(character) : undefined;
   if (variant && !res.destroyed) {
     const name = "en-IN-Wavenet-" + variant;
@@ -896,7 +895,9 @@ router.post("/tts", async (req, res) => {
           "X-TTS-Cache": "MISS", "X-TTS-Timing": (Date.now() - reqStartedAt) + "ms",
         });
         return;
-      } catch {
+      } catch (error) {
+        const code = error instanceof Error ? error.message.match(/HTTP (\d{3})/)?.[1] : undefined;
+        res.setHeader("X-TTS-Fallback", code ?? "unavailable");
         guruRetryAt = Date.now() + 30_000;
         if (res.destroyed) return;
       }
@@ -1070,10 +1071,10 @@ router.post("/tts", async (req, res) => {
     saveCache(result.audio, "audio/mpeg", "google-cloud", result.voiceLabel, cloudKey);
     sendAudio(res, result.audio, "audio/mpeg", "google-cloud", result.voiceLabel);
   };
-  if (preferEdge) {
+  if (preferEdge || (guruEnglish && !lockedSession)) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    if (!fastTts) {
+    if (!fastTts || guruEnglish) {
       try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     }
   } else if (fastTts) {
