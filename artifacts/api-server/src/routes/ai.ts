@@ -48,7 +48,6 @@ function parseAiRequest(req: Request, res: Response): {
 const GEMINI_MODEL_CHAIN = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest"] as const;
 const ANTHROPIC_MODEL_CHAIN = ["claude-haiku-4-5", "claude-sonnet-4-5"] as const;
 const GROQ_MODEL = process.env["GROQ_MODEL"] || "openai/gpt-oss-20b";
-const GROQ_FAST_MODEL = process.env["GROQ_FAST_MODEL"] || "llama-3.3-70b-versatile";
 const MISTRAL_MODEL = process.env["MISTRAL_MODEL"] || "mistral-small-latest";
 
 // Apply language-quality guidance at the shared AI boundary so Journey, Tools,
@@ -554,20 +553,21 @@ async function streamAnthropic(
   maxTokens: number,
   state: { wrote: boolean },
   qualityFirst = false,
+  allowFastCutoff = true,
 ) {
   const anthropic = getAnthropic();
   if (!anthropic) {
     throw new Error("ANTHROPIC_API_KEY is not configured");
   }
 
-  const fastTurn = req.query.fast === "1";
+  const fastTurn = allowFastCutoff && req.query.fast === "1";
   const messages: Array<{ role: "user"; content: string }> = [{ role: "user", content: prompt }];
   const systemPrompt = system ?? undefined;
   const modelChain = fastTurn ? [ANTHROPIC_MODEL_CHAIN[0]] : getAnthropicModelChain(maxTokens, qualityFirst);
 
   for (let i = 0; i < modelChain.length; i++) {
     const model = modelChain[i]!;
-    const ft = fastTurn ? createFirstTokenTimeout(1500) : null;
+    const ft = fastTurn ? createFirstTokenTimeout(2200) : null;
     try {
       const stream = anthropic.messages.stream(
         {
@@ -765,14 +765,13 @@ async function streamGroq(
   // Only bound the wait before the first word. Never switch providers mid-sentence.
   const fastTurn = req.query.fast === "1";
   const first = fastTurn ? new AbortController() : undefined;
-  const timer = first && setTimeout(() => first.abort(), 950);
-  const model = fastTurn ? GROQ_FAST_MODEL : GROQ_MODEL;
+  const timer = first && setTimeout(() => first.abort(), 1250);
   const text = await requestGroqStream(prompt, system, maxTokens, (text) => {
     if (!text) return;
     clearTimeout(timer);
     state.wrote = true;
     res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
-  }, first?.signal, model).finally(() => clearTimeout(timer));
+  }, first?.signal, GROQ_MODEL).finally(() => clearTimeout(timer));
   if (!text.trim()) throw new Error("Groq returned an empty response");
   res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
   res.end();
@@ -926,7 +925,7 @@ router.post("/ai/conversation", async (req, res) => {
       }
     }
     if (process.env["ANTHROPIC_API_KEY"] && isQualityProviderReady("claude")) {
-      await streamAnthropic(req, res, prompt, system, convTokens, state, true);
+      await streamAnthropic(req, res, prompt, system, convTokens, state, true, false);
       return;
     }
     throw new Error("All conversation AI providers are unavailable");
