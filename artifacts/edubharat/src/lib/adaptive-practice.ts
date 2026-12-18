@@ -35,7 +35,7 @@ export function turnTiming(beginner: boolean, task: string, p: Practice) {
   const exercise = rehearsal(task);
   const learning = exercise || beginner || p.fluency <= -2;
   const longTask = task.trim().split(/\s+/).length >= 24;
-  return { pauseMs: p.extraTime ? 1800 : exercise ? 1000 : longTask ? 900 : learning ? 750 : 650,
+  return { pauseMs: p.extraTime ? 1800 : exercise ? 900 : longTask ? 800 : learning ? 680 : 600,
     hintMs: p.extraTime || longTask ? 90000 : exercise ? 75000 : learning ? 65000 : 45000 };
 }
 

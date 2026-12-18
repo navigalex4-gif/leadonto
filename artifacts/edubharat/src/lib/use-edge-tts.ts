@@ -650,7 +650,11 @@ function fetchChunkBlob(
   signal?: AbortSignal,
   stream = false,
 ): Promise<Response> {
-  return fetch(`${BASE}/api/tts${stream ? "?stream=1" : ""}`, {
+  const params = new URLSearchParams();
+  if (stream) params.set("stream", "1");
+  if (stream || options.livePlayback) params.set("fast", "1");
+  const qs = params.toString();
+  return fetch(`${BASE}/api/tts${qs ? `?${qs}` : ""}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
@@ -893,10 +897,11 @@ function playChunkChain(
   const playback = options.livePlayback;
   const fallbackLanguage = options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText)
     ? options.nativeLanguage : language;
-  // Reserve time for device startup. Without a suitable installed voice, keep the network
-  // request alive so that a slow connection cannot silence the teacher.
+  // Reserve time for device startup; fall back to any matching browser voice if
+  // an offline local-only voice isn't pre-installed (e.g. Linux / mobile Chrome).
   const backup = playback && !index && !options.queueSpeech
-    ? chooseBrowserVoice(fallbackLanguage, gender, true) : null;
+    ? (chooseBrowserVoice(fallbackLanguage, gender, true) ?? chooseBrowserVoice(fallbackLanguage, gender, false))
+    : null;
   const timeout = backup && playback ? Math.max(0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
   const hangTimer = setTimeout(() => {
     if (_abort !== ctrl || myGen !== _speakGen) return;

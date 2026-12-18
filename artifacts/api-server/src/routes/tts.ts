@@ -52,7 +52,7 @@ function scoreTtsModel(name: string): number {
   return score;
 }
 
-async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
+async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Promise<string[]> {
   const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
   const buildList = (discovered: string[]) => {
     const merged = discovered.length ? [...discovered, ...(pinned ? [pinned] : [])] : [...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
@@ -101,6 +101,11 @@ async function getLatestGeminiTtsModels(keys: string[]): Promise<string[]> {
     })().finally(() => {
       discoveryInFlight = null;
     });
+  }
+
+  // Never block live fast voice turns waiting on cold model catalog discovery.
+  if (!allowNetwork) {
+    return buildList(discoveredTtsModelsCache?.models ?? []);
   }
 
   const discovered = await discoveryInFlight;
@@ -701,10 +706,10 @@ function resolveEdgeVoice(
   return { voice, voiceLabel: `${voice}(${character || gender})` };
 }
 
-async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>): Promise<{ audio: Buffer; voice: string }> {
+async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false): Promise<{ audio: Buffer; voice: string }> {
   let audio: Buffer;
   try {
-    audio = await runEdgeWorkerRequest({ text, voice }, 9_500);
+    audio = await runEdgeWorkerRequest({ text, voice }, fast ? 3_500 : 9_500);
     if (audio.length < 100) throw new Error("Edge TTS worker returned insufficient audio");
   } catch {
     audio = await generateEdgeCli(text, voice);
@@ -749,7 +754,7 @@ async function getCloudTtsToken(): Promise<string> {
   })().finally(() => { tokenPending = undefined; });
   return tokenPending;
 }
-async function generateCloudTts(text: string, language: string, gender: "male" | "female", character: string) {
+async function generateCloudTts(text: string, language: string, gender: "male" | "female", character: string, fast = false) {
   const detected = detectScriptLanguage(text);
   const locale = CLOUD_LOCALES[detected === "Hindi" && language === "Marathi" ? "Marathi" : detected ?? "English"] ?? "en-IN";
   const token = await getCloudTtsToken();
@@ -757,7 +762,7 @@ async function generateCloudTts(text: string, language: string, gender: "male" |
   const response = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
     method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ input: { text }, voice, audioConfig: { audioEncoding: "MP3", speakingRate: 1 } }),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(fast ? 2500 : 8000),
   });
   if (!response.ok) throw new Error("Cloud TTS HTTP " + response.status);
   const data = await response.json() as { audioContent?: string };
@@ -845,6 +850,7 @@ router.post("/tts", async (req, res) => {
     }
   };
   const preferEdge = Boolean(lockedEdge) || (!lockedSession && req.query.provider === "edge");
+  const fastTts = req.query.fast === "1" || req.query.stream === "1";
   const wantStream = req.query.stream === "1" && !preferEdge;
   const resolvedEdge = lockedEdge ? { voice: lockedEdge.voice, voiceLabel: `${lockedEdge.voice}(${character})` }
     : resolveEdgeVoice(cleaned, language, voiceGender, character);
@@ -879,7 +885,7 @@ router.post("/tts", async (req, res) => {
   const tryEdge = async () => {
     let pending = IN_FLIGHT_TTS.get(edgeKey);
     if (!pending) {
-      pending = generateEdge(cleaned, resolvedEdge)
+      pending = generateEdge(cleaned, resolvedEdge, fastTts)
         .then((generated) => {
           const item = { audio: generated.audio, contentType: "audio/mpeg", provider: "edge", voiceLabel: generated.voice };
           saveCache(item.audio, item.contentType, item.provider, item.voiceLabel, edgeKey);
@@ -903,7 +909,7 @@ router.post("/tts", async (req, res) => {
     // Only skip streamGenerateContent when session mode is pinned exclusively to /interactions
     if (lockedSession?.mode === "interactions") return false;
     const keys = getCandidateApiKeys();
-    const availableModels = lockedSession ? [] : await getLatestGeminiTtsModels(keys);
+    const availableModels = lockedSession ? [] : await getLatestGeminiTtsModels(keys, !fastTts);
     const activeStreamRoute = getPreferredGlobalRoute();
     const orderedModels = [...new Set([
       ...(lockedSession?.model ? [lockedSession.model] : []),
@@ -916,23 +922,26 @@ router.post("/tts", async (req, res) => {
       ? [lockedSession.keyIndex, ...keys.map((_, idx) => idx).filter((idx) => idx !== lockedSession.keyIndex)]
       : keys.map((_, idx) => idx);
     const streamTimeoutMs = keys.length > 1 ? 8_000 : 12_000;
+    const modelsToTry = fastTts ? orderedModels.slice(0, 1) : orderedModels;
+    const keysToTry = fastTts ? keyOrder.slice(0, 1) : keyOrder;
 
-    for (const streamModel of orderedModels) {
+    for (const streamModel of modelsToTry) {
       const streamMode: TtsTransportMode = lockedSession?.mode === "generateContent_plain" || !/^gemini-3\.8/i.test(streamModel)
         ? "generateContent_plain"
         : "generateContent_styled";
-      for (const keyIndex of keyOrder) {
+      for (const keyIndex of keysToTry) {
         const apiKey = keys[keyIndex]!;
         if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
         if (res.destroyed) return true;
-        const remaining = 1750 - (Date.now() - reqStartedAt);
-        if (remaining < 350) return false;
+        const budgetMs = fastTts ? 900 : 1750;
+        const remaining = budgetMs - (Date.now() - reqStartedAt);
+        if (remaining < 300) return false;
         let headersSent = false;
         // A stalled upstream may spend its entire timeout before producing its first sample.
         // Advance to the next route quickly, but allow the rest of a speaking clip to finish.
         const abort = new AbortController();
         const cancel = () => abort.abort();
-        const firstSample = setTimeout(cancel, Math.min(1650, remaining));
+        const firstSample = setTimeout(cancel, Math.min(fastTts ? 850 : 1650, remaining));
         res.once("close", cancel);
         const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
         try {
@@ -1015,7 +1024,7 @@ router.post("/tts", async (req, res) => {
     const cloudKey = "cloud:" + character + ":" + voiceGender + ":" + language + ":" + cleaned;
     const cachedCloud = AUDIO_CACHE.get(cloudKey);
     if (cachedCloud) { sendAudio(res, cachedCloud.audio, cachedCloud.contentType, cachedCloud.provider, cachedCloud.voiceLabel); return; }
-    const result = await generateCloudTts(cleaned, language, voiceGender, character);
+    const result = await generateCloudTts(cleaned, language, voiceGender, character, fastTts);
     if (sessionKey) { tutorSessions.delete(sessionKey); edgeSessions.delete(sessionKey); }
     saveCache(result.audio, "audio/mpeg", "google-cloud", result.voiceLabel, cloudKey);
     sendAudio(res, result.audio, "audio/mpeg", "google-cloud", result.voiceLabel);
@@ -1023,7 +1032,20 @@ router.post("/tts", async (req, res) => {
   if (preferEdge) {
     try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
     try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-    try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    if (!fastTts) {
+      try { await tryGemini(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    }
+  } else if (fastTts) {
+    // Low-latency live conversation path: bound Gemini stream to <900ms, skip
+    // multi-key non-streaming Gemini retries (~12s), and fail over immediately to
+    // warm Edge Neural TTS + Cloud TTS so audio starts under 3s end-to-end.
+    try {
+      if (await tryGeminiStream()) return;
+    } catch (e) {
+      failures.push(e instanceof Error ? e.message : String(e));
+    }
+    try { await tryEdge(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    try { await tryCloud(); return; } catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   } else {
     try {
       if (await tryGeminiStream()) return;

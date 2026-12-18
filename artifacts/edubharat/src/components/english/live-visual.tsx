@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ImagePlay, X, RotateCcw, Pause, Play } from "lucide-react";
+import { BookmarkCheck, ImagePlay, Lightbulb, Mic, Pause, Play, RotateCcw, Volume2, X } from "lucide-react";
 import { activityLesson, lessonForReply, recallExample, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
 import { ContextStoryboard } from "./context-storyboard";
 import "./live-visual.css";
@@ -157,15 +157,16 @@ function GifPoster({ src, title, onError }: { src: string; title: string; onErro
   useEffect(() => {
     const image = new Image();
     image.onload = () => {
-      const ctx = canvas.current?.getContext("2d");
-      if (ctx) ctx.drawImage(image, 0, 0, 192, 108);
+      const el = canvas.current;
+      const ctx = el?.getContext("2d");
+      if (el && ctx) ctx.drawImage(image, 0, 0, el.width, el.height);
       else onError();
     };
     image.onerror = onError;
     image.src = src;
     return () => { image.onload = null; image.onerror = null; };
   }, [src, onError]);
-  return <canvas ref={canvas} width={192} height={108} className="block w-full aspect-video object-contain"
+  return <canvas ref={canvas} width={384} height={216} className="block w-full aspect-video object-contain"
     role="img" aria-label={`Illustration of ${title}`} />;
 }
 
@@ -178,13 +179,13 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
   const needsStoryboard = lesson.scene === "definition" ||
     (failed && ["onto", "emotion", "oblivious"].includes(lesson.scene));
   return <div className={`min-w-0 ${className}`}>
-    <div className="relative overflow-hidden rounded-xl bg-teal-50">
+    <div className="relative overflow-hidden rounded-xl border border-teal-100 bg-teal-50 shadow-2xs">
       {needsStoryboard ? (
         <ContextStoryboard key={version} lesson={lesson} playing={playing} />
       ) : !playing && !failed ? (
         <GifPoster src={src} title={lesson.title} onError={() => setFailed(true)} />
       ) : !failed ? (
-        <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
+        <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={384} height={216}
           className="block w-full aspect-video object-contain" onError={() => setFailed(true)} />
       ) : (
         <svg key={version} viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`}
@@ -219,20 +220,28 @@ export function ActivityVisual({title,content}:{title:string;content:string}) {
   </div>;
 }
 
-function LessonCard({ lesson, language, text, close }: { lesson: VisualLesson; language: string; text: string; close: () => void }) {
+export type LiveVisualActions = {
+  onSpeakSlow?: (text: string) => void;
+  onTryPhrase?: (text: string) => void;
+  onRemembered?: (lesson: VisualLesson) => void;
+};
+
+function LessonCard({ lesson, language, text, close, actions }: { lesson: VisualLesson; language: string; text: string; close: () => void; actions?: LiveVisualActions }) {
   const [quiz, setQuiz] = useState(false);
+  const [saved, setSaved] = useState(false);
   const blank = recallExample(lesson);
   const spoken = text.toLowerCase().replace(/[’‘]/g, "'");
   const alreadyExplained = spoken.includes(lesson.meaning.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, ""));
+  const practiceLine = lesson.example || lesson.contrast?.say || lesson.title;
   return (
-    <section aria-label="Visual explanation" className="lv-card relative rounded-2xl border border-teal-200 bg-white p-2.5 shadow-sm">
+    <section aria-label="Visual explanation" className="lv-card relative rounded-2xl border border-teal-200 bg-gradient-to-br from-white to-teal-50/40 p-2.5 shadow-sm">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-teal-950">
           <ImagePlay size={17} aria-hidden="true" className="shrink-0 text-teal-600" />
-          {quiz ? "Fill in the blank" : lesson.context ? "See it in action" : lesson.title}
+          {quiz ? "Fill in the blank" : lesson.context ? "Easy Explainer · See it in action" : lesson.title}
         </h3>
         {blank && <button type="button" onClick={() => setQuiz(q => !q)}
-          className="ml-auto min-h-8 shrink-0 rounded-full border border-teal-300 px-2 text-xs font-bold text-teal-900 hover:bg-teal-50">
+          className="ml-auto min-h-8 shrink-0 rounded-full border border-teal-300 bg-white px-2.5 text-xs font-bold text-teal-900 hover:bg-teal-50">
           {quiz ? "Show answer" : "Test yourself"}
         </button>}
         <button type="button" aria-label="Close visual" onClick={close}
@@ -240,24 +249,68 @@ function LessonCard({ lesson, language, text, close }: { lesson: VisualLesson; l
           <X size={17} />
         </button>
       </div>
-      <div className={lesson.context ? "mx-auto max-w-sm" : "lv-content grid items-center gap-3"}>
+      <div className={lesson.context ? "mx-auto max-w-md space-y-2" : "lv-content grid items-start gap-3"}>
         {!quiz && <SceneMedia lesson={lesson} />}
-        {!lesson.context && (
-          <div className={`min-w-0 space-y-1.5 text-[13px] leading-snug text-slate-700 sm:text-sm ${quiz ? "col-span-full" : ""}`}>
-            {(!alreadyExplained || quiz) && <p>{quiz && lesson.title.includes(" or ") ? "Choose the right expression for each blank." : lesson.meaning}</p>}
-            {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
-            {lesson.example && <p aria-live="polite" className="rounded-lg bg-teal-50 p-2 font-semibold text-teal-950">
+        <div className={`min-w-0 space-y-1.5 text-[13px] leading-snug text-slate-700 sm:text-sm ${quiz ? "col-span-full" : ""}`}>
+          {!lesson.context && (!alreadyExplained || quiz) && (
+            <p className="font-medium text-slate-800">{quiz && lesson.title.includes(" or ") ? "Choose the right expression for each blank." : lesson.meaning}</p>
+          )}
+          {language !== "English" && lesson.word?.hindi && language === "Hindi" && (
+            <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>
+          )}
+          {lesson.memoryTip && !quiz && (
+            <div className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950">
+              <Lightbulb size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-600" />
+              <span><strong className="font-bold">Memory trick:</strong> {lesson.memoryTip}</span>
+            </div>
+          )}
+          {lesson.contrast && !quiz && (
+            <div className="grid grid-cols-1 gap-1 text-[11px] sm:grid-cols-2">
+              <div className="rounded-lg border border-rose-200 bg-rose-50/80 px-2 py-1 text-rose-900">
+                <span className="font-bold">Skip:</span> {lesson.contrast.avoid}
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/90 px-2 py-1 text-emerald-950">
+                <span className="font-bold">Say:</span> {lesson.contrast.say}
+              </div>
+            </div>
+          )}
+          {!lesson.context && lesson.example && (
+            <p aria-live="polite" className="rounded-lg bg-teal-50 px-2.5 py-1.5 font-semibold text-teal-950">
               {quiz ? blank : lesson.example}
-            </p>}
-          </div>
-        )}
+            </p>
+          )}
+          {actions && !quiz && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {actions.onSpeakSlow && practiceLine && (
+                <button type="button" onClick={() => actions.onSpeakSlow?.(practiceLine)}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+                  <Volume2 size={13} aria-hidden="true" /> Hear slowly
+                </button>
+              )}
+              {actions.onTryPhrase && practiceLine && (
+                <button type="button" onClick={() => actions.onTryPhrase?.(practiceLine)}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-900 hover:bg-orange-100">
+                  <Mic size={13} aria-hidden="true" /> Try it now
+                </button>
+              )}
+              {actions.onRemembered && (
+                <button type="button" disabled={saved} onClick={() => { setSaved(true); actions.onRemembered?.(lesson); }}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                    saved ? "border-emerald-300 bg-emerald-100 text-emerald-900" : "border-teal-200 bg-teal-50 text-teal-900 hover:bg-teal-100"
+                  }`}>
+                  <BookmarkCheck size={13} aria-hidden="true" /> {saved ? "Remembered!" : "I’ll remember this"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
 }
 
 // Use the turn as identity. Replaying an earlier lesson must never open two copies.
-export function useLiveVisuals(latest: ConversationTurn | undefined, language: string) {
+export function useLiveVisuals(latest: ConversationTurn | undefined, language: string, actions?: LiveVisualActions) {
   const [open, setOpen] = useState<ConversationTurn | null>(null);
   useEffect(() => {
     setOpen(latest?.visual ? latest : null);
@@ -277,7 +330,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, language: s
     return (
       <div className="lv-wrap w-full min-w-0 max-w-3xl text-left">
         {open === turn ? (
-          <LessonCard lesson={turn.visual} language={language} text={turn.text} close={() => setOpen(null)} />
+          <LessonCard lesson={turn.visual} language={language} text={turn.text} close={() => setOpen(null)} actions={actions} />
         ) : (
           <button type="button" onClick={() => setOpen(turn)}
             className="inline-flex min-h-8 items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950">

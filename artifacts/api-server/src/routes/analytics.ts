@@ -18,6 +18,19 @@ const eventSchema = z.object({
   properties: z.record(z.string(), z.unknown()).optional(),
 });
 
+const feedbackSchema = z.object({
+  anonymousId: z.string().max(64).optional(),
+  rating: z.number().int().min(1).max(5).optional(),
+  sentiment: z.enum(["great", "good", "okay", "confused"]).optional(),
+  tags: z.array(z.string().max(48)).max(10).optional(),
+  comment: z.string().max(600).optional(),
+  kind: z.enum(["turn", "session"]).default("session"),
+  mode: z.enum(["voice", "typed"]).optional(),
+  tutorId: z.string().max(40).optional(),
+  language: z.string().max(40).optional(),
+  elapsedSeconds: z.number().int().min(0).max(86400).optional(),
+});
+
 const webVitalSchema = z.object({
   anonymousId: z.string().max(64),
   name: z.enum(["CLS", "FCP", "FID", "INP", "LCP", "TTFB"]),
@@ -461,6 +474,40 @@ router.delete("/admin/visitor-activity", requireAdmin, async (req, res) => {
   } catch (err) {
     logger.error({ err }, "Failed to delete activity events");
     res.status(500).json({ error: "Failed to delete activity rows" });
+  }
+});
+
+router.post("/feedback", async (req, res) => {
+  const parse = feedbackSchema.safeParse(req.body);
+  if (!parse.success) {
+    res.status(400).json({ error: "Invalid feedback payload" });
+    return;
+  }
+  const { anonymousId, rating, sentiment, tags, comment, kind, mode, tutorId, language, elapsedSeconds } = parse.data;
+  const userId = req.session?.userId ?? null;
+  req.log.info({ userId, kind, rating, sentiment, tags, mode, tutorId, language, elapsedSeconds }, "[user-feedback] received");
+  try {
+    await saveActivity(req, [{
+      anonymousId: anonymousId || "guest",
+      event: "user_feedback",
+      path: "/english-guru",
+      properties: {
+        userId,
+        kind,
+        rating: rating ?? null,
+        sentiment: sentiment ?? null,
+        tags: tags ?? [],
+        comment: comment?.trim() || null,
+        mode: mode ?? null,
+        tutorId: tutorId ?? null,
+        language: language ?? null,
+        elapsedSeconds: elapsedSeconds ?? null,
+      },
+    }]);
+    res.json({ ok: true, persisted: true });
+  } catch (error) {
+    reportActivityFailure(error);
+    res.json({ ok: true, persisted: false });
   }
 });
 

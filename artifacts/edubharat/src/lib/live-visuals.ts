@@ -8,8 +8,130 @@ export type VisualLesson = {
   scene: Scene;
   word?: WordPowerEntry;
   context?: boolean;
+  memoryTip?: string;
+  contrast?: { avoid: string; say: string };
 };
 export type ConversationTurn = { role: "user" | "ai"; text: string; visual?: VisualLesson };
+
+type LessonExtras = {
+  memoryTip: string;
+  contrast?: { avoid: string; say: string };
+};
+
+const LESSON_EXTRAS: Record<string, LessonExtras> = {
+  "Under the weather": {
+    memoryTip: "Picture dark grey clouds right over your head — feeling slightly sick or low.",
+    contrast: { avoid: "I am under the weather rain", say: "I'm feeling a bit under the weather today." },
+  },
+  "A piece of cake": {
+    memoryTip: "As effortless as eating one sweet slice of cake.",
+  },
+  "Call it a day": {
+    memoryTip: "Close your laptop at evening and call the workday complete.",
+  },
+  "On time or in time": {
+    memoryTip: "ON time = right on the scheduled clock dot · IN time = safety buffer before too late.",
+    contrast: { avoid: "Train arrived in time at 9:00", say: "Train left on time; we arrived in time to catch it." },
+  },
+  "Borrow or lend": {
+    memoryTip: "Borrow = Bring TO me · Lend = Leave FROM me.",
+    contrast: { avoid: "Please borrow me your pen", say: "Could you lend me your pen? / Can I borrow your pen?" },
+  },
+  "Oblivious": {
+    memoryTip: "Headphones ON, phone ringing loudly beside you — completely unaware!",
+  },
+  "Neither … nor": {
+    memoryTip: "N pairs with N: Neither A nor B (never mix 'neither' with 'or').",
+    contrast: { avoid: "Neither Raj or Priya came", say: "Neither Raj nor Priya came." },
+  },
+  "Either … or": {
+    memoryTip: "Two roads at a fork: pick Either Option 1 OR Option 2.",
+  },
+  "Past tense": {
+    memoryTip: "When time is finished (yesterday / last night), step back to the past verb form.",
+    contrast: { avoid: "Yesterday I go to office", say: "Yesterday I went to the office." },
+  },
+  "Future plans": {
+    memoryTip: "Use 'going to' for plans already in your mind; 'will' for decisions right now.",
+  },
+  "Polite requests": {
+    memoryTip: "Lead with 'Could you please…' or 'Would you mind…' — instant warmth.",
+    contrast: { avoid: "Send me the report fast", say: "Could you please share the report when you're ready?" },
+  },
+  "I'm on it": {
+    memoryTip: "'Onto' = movement onto a surface · 'I'm on it' = I'm handling that task right now!",
+    contrast: { avoid: "Don't worry, I'm onto it", say: "Don't worry, I'm on it right now." },
+  },
+  "Onto": {
+    memoryTip: "Watch the parcel jump up and land ONTO the top of a surface.",
+    contrast: { avoid: "I will take care onto it", say: "She stepped onto the bus. / I'm on it!" },
+  },
+  "Onto something": {
+    memoryTip: "Picking up clues that lead to a bright new idea or answer.",
+  },
+  "Miss the bus": {
+    memoryTip: "Reaching the stop a moment after the bus pulls away (also used for missing a chance).",
+  },
+  "Running late": {
+    memoryTip: "Chasing the clock — still on your way, behind schedule.",
+    contrast: { avoid: "I am coming late always", say: "I'm running 10 minutes late — please start ahead." },
+  },
+  "Commute": {
+    memoryTip: "Your daily two-way travel between home and office/college.",
+  },
+  "A downpour": {
+    memoryTip: "Water pouring DOWN fast from dark clouds — heavy rain!",
+  },
+  "Burn the midnight oil": {
+    memoryTip: "Staying awake past midnight beside a study lamp to finish important work.",
+  },
+  "Break the ice": {
+    memoryTip: "Saying a warm first line that melts awkward silence between strangers.",
+  },
+  "Postpone": {
+    memoryTip: "Push the calendar sticky-note from Monday to Friday ('put off').",
+    contrast: { avoid: "Postpone it to tomorrow itself", say: "Let's postpone the call until Friday." },
+  },
+  "Deadline": {
+    memoryTip: "The red finish line on the calendar — finish before time runs out!",
+  },
+  "Go the extra mile": {
+    memoryTip: "Walking one step beyond what is expected to delight someone.",
+  },
+  "At a crossroads": {
+    memoryTip: "Standing where one road splits in two — time to choose your direction.",
+  },
+  "In the same boat": {
+    memoryTip: "Floating together in one boat facing the exact same challenge.",
+  },
+  "Bridge the gap": {
+    memoryTip: "Building a bridge so two distant sides connect easily.",
+  },
+  "Overwhelmed": {
+    memoryTip: "Too many waves at once — take one calm step at a time.",
+  },
+  "Relieved": {
+    memoryTip: "Dark clouds clearing into sunlight once a worry is over.",
+  },
+};
+
+function enrichLesson(lesson: VisualLesson, reply = ""): VisualLesson {
+  const extras = LESSON_EXTRAS[lesson.title];
+  let contrast = lesson.contrast ?? extras?.contrast;
+  if (!contrast && reply) {
+    const m = reply.match(/\binstead of\s+["“‘']?([^"”’.,!?]{4,60})["”’']?(?:[,;]?\s*(?:try|you can|say|use)\s+["“‘']?([^"”’.!?]{4,70})["”’']?)/i);
+    if (m?.[1] && m?.[2]) {
+      contrast = { avoid: m[1].trim(), say: m[2].trim() };
+    }
+  }
+  const memoryTip = lesson.memoryTip
+    ?? extras?.memoryTip
+    ?? lesson.word?.example
+    ?? (lesson.title === "Learning in context"
+      ? "Read the scene, say the key line aloud once, and use it in your next reply."
+      : undefined);
+  return { ...lesson, ...(memoryTip ? { memoryTip } : {}), ...(contrast ? { contrast } : {}) };
+}
 
 type Lesson = [RegExp, Scene, string, string, string];
 // A scene illustrates the actual sense of the phrase, never a random noun from the example.
@@ -33,6 +155,8 @@ const lessons: Lesson[] = [
   [/\b(?:overwhelmed|overwhelm)\b/i, "emotion", "Overwhelmed", "Feeling that you have too much to manage.", "I felt overwhelmed on my first day at work."],
   [/\b(?:relieved|relief)\b/i, "emotion", "Relieved", "Feeling less worried because something has improved.", "I felt relieved when the interview ended."],
   [/\b(?:take it easy|take a breather)\b/i, "boat", "Take a breather", "Have a short rest before continuing.", "We took a breather after a long meeting."],
+  [/\b(?:discuss(?:ed|ing)? about|revert back|good name)\b/i, "talk", "Natural workplace phrasing", "Say “discuss the project” (no about), “get back to you” (instead of revert back), and “May I know your name?”.", "Let's discuss the plan cleanly and get back to you today."],
+  [/\b(?:look forward to|looking forward to)\b/i, "calendar", "Look forward to + -ing", "Use a noun or -ing verb after look forward to.", "I look forward to meeting you tomorrow."],
   [/\b(?:resilien(?:t|ce)|bounce back)\b/i, "summit", "Resilience", "The ability to recover after something difficult.", "She showed resilience by training again after a setback."],
   [/\b(?:serene|tranquill?ity|tranquil)\b/i, "boat", "Serene", "Calm and peaceful.", "The lake looked serene at sunrise."],
   [/\b(?:see eye to eye)\b/i, "talk", "See eye to eye", "Agree with someone about something.", "We don’t see eye to eye on the budget."],
@@ -98,16 +222,16 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
     const word = WORD_MAP.get(title.toLowerCase());
     // Teach the example the learner actually heard, when it uses this expression.
     const heard = text.match(/\bfor example[,:]?\s+([^.!?]+[.!?]?)/i)?.[1];
-    return { title, scene, meaning, example: heard && pattern.test(heard) ? heard : example, word };
+    return enrichLesson({ title, scene, meaning, example: heard && pattern.test(heard) ? heard : example, word }, text);
   }
   const illustrated = (visualRequest && text.length >= 8)
     || (text.length >= 28 && (contextual || scenarioRequest || /\b(?:try saying|for example|instead of|you (?:can|could) say|a better way)\b/i.test(text)));
-  const context = illustrated ? activityLesson("Learning in context", text) : undefined;
+  const context = illustrated ? enrichLesson(activityLesson("Learning in context", text), text) : undefined;
   if (!target) return context;
   const word = WORD_MAP.get(target);
   const categoryScenes: Record<WordPowerEntry["category"], Scene> = { success: "summit", work: "talk", emotion: "emotion", mind: "fork", social: "talk", travel: "bus", time: "calendar", quality: "talk" };
   const scene = vocabulary[target] ?? (word ? categoryScenes[word.category] : undefined);
-  if (word && scene) return { title: word.word, meaning: word.meaning, example: word.example, scene, word };
+  if (word && scene) return enrichLesson({ title: word.word, meaning: word.meaning, example: word.example, scene, word }, text);
   // Open vocabulary: animate the teacher's real definition and example even
   // when no curated illustration exists. Never attach an unrelated GIF.
   if (definition && target.length >= 4 && target.split(" ").length <= 5 && !isBasicVisualTarget(target)) {
@@ -115,7 +239,7 @@ export function lessonForReply(reply: string, student = ""): VisualLesson | unde
     const meaning = after.split(/(?<=[.!?])\s+|\bfor example\b|\be\.g\./i)[0]?.trim().replace(/[.!?]+$/, "");
     const example = after.match(/\b(?:for example|e\.g\.)[,:]?\s+([^.!?]+[.!?]?)/i)?.[1]?.trim() ?? "";
     if (meaning && meaning.length >= 8 && meaning.length <= 250) {
-      return { title: target.charAt(0).toUpperCase() + target.slice(1), meaning, example, scene: "definition" };
+      return enrichLesson({ title: target.charAt(0).toUpperCase() + target.slice(1), meaning, example, scene: "definition" }, text);
     }
   }
   return context;
@@ -145,7 +269,7 @@ export function resolveRequestedLesson(student: string, history: ConversationTur
   });
   if (match) {
     const [, scene, title, meaning, example] = match;
-    return { title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) };
+    return enrichLesson({ title, meaning, example, scene, word: WORD_MAP.get(title.toLowerCase()) }, question);
   }
   const entry = WORD_MAP.get(subject.toLowerCase());
   if (entry && !isBasicVisualTarget(subject)) return lessonForReply(entry.word + " means " + entry.meaning);

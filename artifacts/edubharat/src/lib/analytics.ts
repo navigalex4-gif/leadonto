@@ -380,3 +380,34 @@ export function trackPageView(path?: string) {
   }
 }
 export function trackToolEvent(tool: string, action: string, data?: Record<string, unknown>) { track("tool_event", { tool, action, ...data }); }
+
+export type UserFeedbackPayload = {
+  rating?: number;
+  sentiment?: "great" | "good" | "okay" | "confused";
+  tags?: string[];
+  comment?: string;
+  kind?: "turn" | "session";
+  mode?: "voice" | "typed";
+  tutorId?: string;
+  language?: string;
+  elapsedSeconds?: number;
+};
+
+export async function submitUserFeedback(payload: UserFeedbackPayload): Promise<boolean> {
+  try {
+    const base = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
+    const res = await fetch(`${base}/api/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      keepalive: true,
+      body: JSON.stringify({
+        anonymousId: getAnonId(),
+        ...payload,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

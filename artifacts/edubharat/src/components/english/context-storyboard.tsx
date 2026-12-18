@@ -111,18 +111,30 @@ export function ContextStoryboard({lesson,playing}:{lesson:VisualLesson;playing:
   const [resolved,setResolved]=useState<{source:string;plan:Plan}|null>(null);
   const [step,setStep]=useState(0);
   const planned=resolved?.source===source?resolved.plan:cache.get(source);
-  const comparison = Object.hasOwn(comparisons, lesson.title) ? comparisons[lesson.title] : undefined;
-  const plan=comparison??planned??fallback(lesson);
+  const comparison = Object.hasOwn(comparisons, lesson.title)
+    ? comparisons[lesson.title]
+    : lesson.contrast
+      ? {
+          setting: "classroom" as const,
+          frames: [
+            { action: "think" as const, prop: "document" as const, caption: `Common slip to avoid: "${lesson.contrast.avoid}"` },
+            { action: "celebrate" as const, prop: "key" as const, caption: `Natural English: "${lesson.contrast.say}"` },
+          ],
+        }
+      : undefined;
+  const localPlan = comparison ?? planned ?? fallback(lesson);
+  const plan = localPlan;
+  const isGenericFallback = !comparison && !planned && localPlan.frames[0]?.action === "think" && localPlan.frames[1]?.action === "talk";
   useEffect(()=>{
-    if (!playing || comparison || cache.has(source)) return;
+    if (!playing || comparison || cache.has(source) || !isGenericFallback) return;
     const ctrl=new AbortController();
-    const timer=window.setTimeout(()=>ctrl.abort(),9500);
+    const timer=window.setTimeout(()=>ctrl.abort(),3200);
     const debounce=window.setTimeout(()=>{ void fetch(BASE+"/api/ai/visual-plan",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:source}),signal:ctrl.signal})
       .then(async res=>res.ok?parsePlan(await res.json()):null)
       .then(result=>{if(!result||ctrl.signal.aborted)return; if(cache.size>=40){const first=cache.keys().next().value;if(first)cache.delete(first);}cache.set(source,result);setResolved({source,plan:result});setStep(0);})
-      .catch(()=>{}).finally(()=>clearTimeout(timer)); },350);
+      .catch(()=>{}).finally(()=>clearTimeout(timer)); },200);
     return ()=>{clearTimeout(debounce);clearTimeout(timer);ctrl.abort();};
-  },[source,playing,comparison]);
+  },[source,playing,comparison,isGenericFallback]);
   useEffect(()=>{if(!playing)return;const t=window.setInterval(()=>setStep(n=>(n+1)%plan.frames.length),2400);return ()=>clearInterval(t);},[playing,plan.frames.length,source]);
   const frame=plan.frames[step%plan.frames.length]!;
   const action=frame.action;

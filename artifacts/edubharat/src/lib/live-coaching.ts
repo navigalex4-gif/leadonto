@@ -6,25 +6,83 @@ export function conversationOpening(teacher: string, name: string, seed: number,
   const hello = `Hi${known ? " " + first : ""}, I’m ${teacher.replace(/\s+(Ma'am|Sir)$/i, "")}.`;
   if (topic) return hello + " " + topic.replace(/^(?:Hi|Hello|Good morning)[,.!]\s*/i, "");
   const starters = known
-    ? ["How’s your day going?", "What’s one thing you enjoyed today?", "What are you looking forward to this week?"]
-    : ["What should I call you?", "How’s your day going?", "What would you like to chat about today?"];
+    ? [
+        "How’s your day going?",
+        "What’s one thing you enjoyed today?",
+        "What are you looking forward to this week?",
+        "What’s been keeping you busy lately?",
+      ]
+    : [
+        "What should I call you?",
+        "How’s your day going?",
+        "What would you like to chat about today?",
+      ];
   return hello + " " + starters[seed % starters.length];
 }
 
 // Starter hints should answer the actual opening question.
 export function openingHints(opening: string) {
-  if (opening.includes("day going")) return ["It’s going well.", "It’s been a busy day."];
-  if (opening.includes("enjoyed today")) return ["I enjoyed my morning walk.", "I had lunch with a friend."];
-  if (opening.includes("looking forward")) return ["I’m looking forward to the weekend.", "I have a trip planned."];
-  if (opening.includes("chat about")) return ["Let’s talk about my day.", "I want to practise a job interview."];
+  if (opening.includes("day going")) return ["It’s going well!", "It’s been a busy day."];
+  if (opening.includes("enjoyed today")) return ["I enjoyed my morning tea.", "I had a good chat with a friend."];
+  if (opening.includes("looking forward")) return ["I’m looking forward to the weekend.", "I have a fun plan coming up."];
+  if (opening.includes("keeping you busy")) return ["Mostly work and studying English.", "Spending time with family."];
+  if (opening.includes("chat about")) return ["Let’s talk about my day.", "Teach me a phrase with a cool animation."];
   return [];
 }
+
+export const CONVERSATION_STARTER_HOOKS = [
+  {
+    id: "casual-day",
+    label: "Chat about my day",
+    hint: "Easy warm-up",
+    message: "Let’s have a friendly chat about my day. Ask me one simple question to begin.",
+  },
+  {
+    id: "gif-phrase",
+    label: "Teach a phrase with GIF",
+    hint: "Visual story",
+    message: "Teach me one useful everyday English idiom like break the ice with an animation and simple example.",
+  },
+  {
+    id: "workplace",
+    label: "Sound confident at work",
+    hint: "Office English",
+    message: "Let’s practise polite, confident English for office calls and meetings.",
+  },
+  {
+    id: "gentle-fix",
+    label: "Fix my English gently",
+    hint: "Zero pressure",
+    message: "Let’s talk casually, and whenever I make a small mistake, show me the more natural sentence.",
+  },
+] as const;
 
 export const feedbackOptions = [
   { label: "Got it", message: "I get it now. Let me try one." },
   { label: "Simpler", message: "Can you explain that more simply?" },
   { label: "Another example", message: "Show me another example." },
 ] as const;
+
+export const SESSION_FEEDBACK_MOODS = [
+  { sentiment: "great" as const, rating: 5, label: "Loved it", emoji: "🤩" },
+  { sentiment: "good" as const, rating: 4, label: "Helpful", emoji: "🙂" },
+  { sentiment: "okay" as const, rating: 3, label: "Okay", emoji: "😐" },
+  { sentiment: "confused" as const, rating: 2, label: "Too hard", emoji: "😕" },
+] as const;
+
+export const SESSION_FEEDBACK_TAGS = [
+  "Clear GIFs & visuals",
+  "Fast AI replies",
+  "Easy explanations",
+  "Natural conversation",
+  "Too fast",
+  "More helper language",
+] as const;
+
+export function shouldUseSlowerPace(feedback: { rating?: number; tags?: string[] }): boolean {
+  if ((feedback.rating ?? 5) <= 2) return true;
+  return Boolean(feedback.tags?.some((t) => /too fast|slower|hard|more helper/i.test(t)));
+}
 
 export function feedbackInstruction(answer: string) {
   if (/\b(?:more simply|simpler|too hard|too difficult|confused|don['’]?t understand|do not understand|not helpful)\b|समझ नहीं/i.test(answer))

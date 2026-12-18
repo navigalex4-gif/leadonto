@@ -72,6 +72,8 @@ export type SpendResult = {
   liveId?: string;
   blocksCharged?: number;
   startedAt?: number;
+  paused?: boolean;
+  activeSeconds?: number;
   error?: string;
 };
 
@@ -124,6 +126,8 @@ async function spendBody(path: string, body: unknown): Promise<SpendResult> {
     liveId: data["liveId"] as string | undefined,
     blocksCharged: data["blocksCharged"] as number | undefined,
     startedAt: data["startedAt"] as number | undefined,
+    paused: data["paused"] as boolean | undefined,
+    activeSeconds: data["activeSeconds"] as number | undefined,
     error: data["error"] as string | undefined,
   };
 }
@@ -132,14 +136,34 @@ export function chargeInterview(durationMinutes: number): Promise<SpendResult> {
   return spendBody("/api/credits/interview/charge", { durationMinutes });
 }
 
-export function startLiveBlock(): Promise<SpendResult> {
-  return spendBody("/api/credits/live/start", undefined);
+export function startLiveBlock(opts?: { resume?: boolean; liveId?: string }): Promise<SpendResult> {
+  return spendBody("/api/credits/live/start", opts ?? {});
+}
+export function pauseLiveBlock(liveId?: string): Promise<SpendResult> {
+  return spendBody("/api/credits/live/pause", { liveId });
+}
+export function resumeLiveBlock(liveId?: string): Promise<SpendResult> {
+  return spendBody("/api/credits/live/resume", { liveId });
 }
 export function tickLiveBlock(block: number, liveId: string): Promise<SpendResult> {
   return spendBody("/api/credits/live/tick", { block, liveId });
 }
 export function endLiveBlock(liveId?: string): Promise<SpendResult> {
   return spendBody("/api/credits/live/end", { liveId });
+}
+export function endLiveBlockBeacon(liveId?: string) {
+  if (typeof fetch === "undefined") return;
+  try {
+    void fetch(`${BASE}/api/credits/live/end`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      keepalive: true,
+      body: JSON.stringify({ liveId }),
+    });
+  } catch {
+    /* best effort on page unload */
+  }
 }
 export function tickInterview(block: number, interviewId?: string): Promise<SpendResult> {
   return spendBody("/api/credits/interview/tick", { block, interviewId });

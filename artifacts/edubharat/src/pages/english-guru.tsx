@@ -15,7 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { INDIAN_LANGUAGES } from "@/lib/constants";
 import { useAuth } from "@/lib/use-auth";
 import { useToast } from "@/hooks/use-toast";
-import { useCredits, startLiveBlock, tickLiveBlock, endLiveBlock, LIVE_BLOCK_SECONDS } from "@/lib/use-credits";
+import { useCredits, startLiveBlock, pauseLiveBlock, resumeLiveBlock, tickLiveBlock, endLiveBlock, endLiveBlockBeacon, LIVE_BLOCK_SECONDS } from "@/lib/use-credits";
+import { createLiveClock, pauseLiveClock, resumeLiveClock, getLiveClockMs, dueCreditBlocks, secondsUntilNextCredit, type LiveSessionClock } from "@/lib/live-session-clock";
 import { useGuestTrial, guestLiveSecondsLeft, addGuestLiveSeconds } from "@/lib/guest-trial";
 import { useProgress } from "@/lib/use-progress";
 import { useGeminiStream } from "@/lib/use-gemini-stream";
@@ -27,7 +28,7 @@ import { AnimatedAvatar } from "@/components/avatar";
 import { TUTORS, getTutorById } from "@/lib/tutors";
 import { PageMeta } from "@/components/page-meta";
 import { MobilePrimaryCTA } from "@/components/mobile-primary-cta";
-import { trackFirstValue, trackFunnel, withAcquisition } from "@/lib/analytics";
+import { submitUserFeedback, trackFirstValue, trackFunnel, withAcquisition } from "@/lib/analytics";
 import { exportConversationPdf, exportConversationWord } from "@/lib/export-conversation";
 import {
   Mic, MessageCircle, Loader2, StopCircle, ChevronRight, ChevronDown,
@@ -38,7 +39,18 @@ import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
-import { conversationOpening, explainLesson, feedbackInstruction, feedbackOptions, openingHints, recallInstruction } from "@/lib/live-coaching";
+import {
+  CONVERSATION_STARTER_HOOKS,
+  SESSION_FEEDBACK_MOODS,
+  SESSION_FEEDBACK_TAGS,
+  conversationOpening,
+  explainLesson,
+  feedbackInstruction,
+  feedbackOptions,
+  openingHints,
+  recallInstruction,
+  shouldUseSlowerPace,
+} from "@/lib/live-coaching";
 import { teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
@@ -980,9 +992,16 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       ?? SCENARIOS[0]!.id
     );
   });
-  const [sessionSeed, setSessionSeed] = useState(() => Math.floor(Math.random() * 3));
+  const [sessionSeed, setSessionSeed] = useState(() => (Math.random() < 0.7 ? 1 : 2));
   const intro = conversationOpening(tutor.name, profile.name || user?.name || "", sessionSeed,
     activeScenarioId === "intro" ? undefined : SCENARIOS.find(s => s.id === activeScenarioId)?.firstLine);
+  const [rememberedConcepts, setRememberedConcepts] = useState(0);
+  const [turnHelpfulSent, setTurnHelpfulSent] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState<{ rating: number; sentiment: "great" | "good" | "okay" | "confused" } | null>(null);
+  const [feedbackTags, setFeedbackTags] = useState<string[]>([]);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [showWelcomeGuide, setShowWelcomeGuide] = useState<boolean>(() => {
     try {
       return localStorage.getItem("edubharat_hide_intro_guide") !== "1";
@@ -1035,12 +1054,31 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const speechRef = useRef(speech);
   useEffect(() => { speechRef.current = speech; }, [speech]);
   const latestTeacher = convHistory.findLast(turn => turn.role === "ai");
-  const renderVisual = useLiveVisuals(latestTeacher, uiLang);
+  const renderVisual = useLiveVisuals(latestTeacher, uiLang, {
+    onSpeakSlow: (line) => {
+      unlockAudio();
+      void speakRef.current(line, "English", undefined, {
+        voiceGender: tutor.voiceGender,
+        voiceStyle: tutor.voiceStyle,
+        rate: 0.82,
+      });
+    },
+    onTryPhrase: (line) => {
+      setConvInput(line);
+      setTimeout(() => convInputRef.current?.focus(), 0);
+    },
+    onRemembered: (lesson) => {
+      setRememberedConcepts((n) => n + 1);
+      gamAwardRef.current("word_learned", { word: lesson.title, product: "english-guru" });
+    },
+  });
   const convHistoryRef = useRef(convHistory);
   const liveChatRef = useRef(liveChat);
   const liveIdRef = useRef<string | null>(null);
   const liveBlocksChargedRef = useRef(0);
-  const liveStartedAtRef = useRef<number | null>(null);
+  const liveClockRef = useRef<LiveSessionClock | null>(null);
+  const lastGuestMeterAtRef = useRef<number | null>(null);
+  const guestMeterRemainderMsRef = useRef(0);
   const liveTickInFlightRef = useRef(false);
   const livePausedRef = useRef(false);
   useEffect(() => { liveChatRef.current = liveChat; }, [liveChat]);
@@ -1073,6 +1111,21 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
   const liveFallbackTurnRef = useRef(0);
   const lastAcceptedPhraseRef = useRef({ text: "", at: 0 });
   const requestedLangAppliedRef = useRef(false);
+  const userRef = useRef(user);
+  useEffect(() => { userRef.current = user; }, [user]);
+
+  const flushGuestActiveTime = useCallback((now = Date.now()) => {
+    if (userRef.current || !liveChatRef.current || livePausedRef.current || !lastGuestMeterAtRef.current) {
+      return;
+    }
+    const elapsed = Math.max(0, now - lastGuestMeterAtRef.current) + guestMeterRemainderMsRef.current;
+    lastGuestMeterAtRef.current = now;
+    const wholeSeconds = Math.floor(elapsed / 1000);
+    guestMeterRemainderMsRef.current = elapsed % 1000;
+    if (wholeSeconds > 0) {
+      addGuestLiveSeconds(wholeSeconds);
+    }
+  }, []);
 
   useEffect(() => {
     if (user?.name && !profile.name) updateProfile({ name: user.name });
@@ -1560,7 +1613,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // Measure the silence interval as well as recognition, generation and playback.
     const voiceEnd = !isSilenceProbe && !typed ? speechRef.current.lastVoicedAt() : 0;
     const transcriptAt = Date.now();
-    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2450 } : undefined;
+    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2250 } : undefined;
     const onAudioStart = voiceEnd ? () => {
       const elapsedMs = Date.now() - voiceEnd;
       console.info("[voice-latency] first-reply-audio", { elapsedMs, recognitionMs: transcriptAt - voiceEnd, underThreeSeconds: elapsedMs < 3000 });
@@ -1904,7 +1957,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               || turnGeneration !== liveTurnGenerationRef.current
               || (liveChatRef.current && livePausedRef.current)
             ) return;
-            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{8,}?[.!?।！？])(?:\s|$)/);
+            const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{6,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
             if (!rawFirst || /\b(?:Mr|Mrs|Dr|Ms|Prof|e\.g|i\.e)\.$/i.test(rawFirst) || weakReply(rawFirst) || inputLooksUnclear
@@ -1932,9 +1985,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             });
           },
             {
-              endpoint: liveChatRef.current && !nativeInputDetected ? "/api/ai/conversation?fast=1" : "/api/ai/conversation?provider=coach",
-              maxTokens: nativeInputDetected ? 160 : liveChatRef.current ? 100 : 140,
-              timeoutMs: liveChatRef.current ? 7_000 : 15_000,
+              endpoint: liveChatRef.current
+                ? (nativeInputDetected ? "/api/ai/conversation?provider=coach&fast=1" : "/api/ai/conversation?fast=1")
+                : "/api/ai/conversation?provider=coach",
+              maxTokens: nativeInputDetected ? 140 : liveChatRef.current ? 85 : 140,
+              timeoutMs: liveChatRef.current ? 4_500 : 14_000,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -2356,11 +2411,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     // Must run before any await so Chrome still considers this a gesture-initiated play.
     unlockAudio();
     if (liveChat) {
+      flushGuestActiveTime();
       const hadActivity = liveElapsedSeconds >= 5 || convHistoryRef.current.some((m) => m.role === "user");
       cancelActiveTurn();
       void endLiveBlock(liveIdRef.current ?? undefined);
       liveIdRef.current = null;
-      liveStartedAtRef.current = null;
+      liveClockRef.current = null;
+      lastGuestMeterAtRef.current = null;
+      guestMeterRemainderMsRef.current = 0;
       setLiveElapsedSeconds(0);
       setLiveChat(false);
       setLivePaused(false);
@@ -2405,38 +2463,71 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       }
       return;
     }
+    const startNow = Date.now();
     if (user && "liveId" in charge) {
       liveIdRef.current = charge.liveId ?? null;
-      liveBlocksChargedRef.current = charge.blocksCharged ?? 1;
-      liveStartedAtRef.current = charge.startedAt ?? Date.now();
+      liveBlocksChargedRef.current = charge.blocksCharged ?? 0;
+    } else {
+      liveIdRef.current = null;
+      liveBlocksChargedRef.current = 0;
     }
     sessionStartedTrackedRef.current = true;
     trackFunnel("first_session_started", { feature: "english_guru_live", authenticated: Boolean(user), guest: !user });
-    liveStartedAtRef.current ||= Date.now();
+    liveClockRef.current = createLiveClock(startNow);
+    lastGuestMeterAtRef.current = user ? null : startNow;
+    guestMeterRemainderMsRef.current = 0;
+    setFeedbackSubmitted(false);
+    setFeedbackRating(null);
+    setFeedbackTags([]);
+    setFeedbackComment("");
     liveChatRef.current = true;
     autoMicRef.current = true;
     setAutoMic(true);
     livePausedRef.current = false;
+    setLivePaused(false);
+    setLiveElapsedSeconds(0);
     setLiveChat(true);
     setConvFlowState("user-speaking");
     gamAwardRef.current("live_start", { product: "english-guru" });
     // The teacher initiates first; the microphone starts after the greeting.
     startLiveGreeting();
-  }, [liveChat, speech, user, authLoading, toast, cancelActiveTurn, startLiveGreeting]);
+  }, [liveChat, speech, user, authLoading, toast, cancelActiveTurn, startLiveGreeting, flushGuestActiveTime]);
+
+  const pauseLiveSession = useCallback(() => {
+    const now = Date.now();
+    if (!livePausedRef.current) {
+      flushGuestActiveTime(now);
+      if (liveClockRef.current) {
+        liveClockRef.current = pauseLiveClock(liveClockRef.current, now);
+        setLiveElapsedSeconds(Math.floor(getLiveClockMs(liveClockRef.current, now) / 1000));
+      }
+      lastGuestMeterAtRef.current = null;
+      if (liveIdRef.current) void pauseLiveBlock(liveIdRef.current);
+    }
+    livePausedRef.current = true;
+    autoMicRef.current = false;
+    setAutoMic(false);
+    setLivePaused(true);
+    // Invalidate first, then abort/stop everything. This makes pause
+    // immediate even while the AI fetch is between await points.
+    cancelActiveTurn();
+    setConvFlowState("idle");
+  }, [cancelActiveTurn, flushGuestActiveTime]);
 
   const togglePauseLiveChat = useCallback(() => {
     if (!liveChat) return;
     const next = !livePausedRef.current;
-    livePausedRef.current = next;
-    autoMicRef.current = !next;
-    setAutoMic(!next);
-    setLivePaused(next);
     if (next) {
-      // Invalidate first, then abort/stop everything. This makes pause
-      // immediate even while the AI fetch is between await points.
-      cancelActiveTurn();
-      setConvFlowState("idle");
+      pauseLiveSession();
     } else {
+      const now = Date.now();
+      livePausedRef.current = false;
+      autoMicRef.current = true;
+      setAutoMic(true);
+      setLivePaused(false);
+      liveClockRef.current = liveClockRef.current ? resumeLiveClock(liveClockRef.current, now) : createLiveClock(now);
+      if (!user) lastGuestMeterAtRef.current = now;
+      if (liveIdRef.current) void resumeLiveBlock(liveIdRef.current);
       liveTurnGenerationRef.current += 1;
       const recentUser = [...convHistoryRef.current].reverse().find(m => m.role === "user")?.text;
       const recall = recentUser
@@ -2461,12 +2552,13 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       };
       speakRef.current(recall, "English", releaseResume, { rate: 1.0 });
     }
-  }, [liveChat, speech, cancelActiveTurn]);
+  }, [liveChat, user, pauseLiveSession]);
 
   // Keep a live reference to the "stop everything" action for the metering timer.
   const stopLiveRef = useRef<() => void>(() => {});
   useEffect(() => {
     stopLiveRef.current = () => {
+      flushGuestActiveTime();
       setLiveChat(false);
       setLivePaused(false);
       livePausedRef.current = false;
@@ -2474,40 +2566,51 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       cancelActiveTurn();
       void endLiveBlock(liveIdRef.current ?? undefined);
       liveIdRef.current = null;
-      liveStartedAtRef.current = null;
-       setLiveElapsedSeconds(0);
+      liveClockRef.current = null;
+      lastGuestMeterAtRef.current = null;
+      guestMeterRemainderMsRef.current = 0;
+      setLiveElapsedSeconds(0);
     };
-  }, [cancelActiveTurn]);
-  useEffect(() => () => {
-    if (liveIdRef.current) void endLiveBlock(liveIdRef.current);
-  }, []);
-
-  // Keep elapsed time visible for both guests and signed-in users. Billing
-  // continues to use its own block timer below; this is only the user-facing
-  // session clock.
+  }, [cancelActiveTurn, flushGuestActiveTime]);
   useEffect(() => {
-    if (!liveChat) return;
+    const onPageHide = () => {
+      flushGuestActiveTime();
+      if (liveIdRef.current) endLiveBlockBeacon(liveIdRef.current);
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      flushGuestActiveTime();
+      if (liveIdRef.current) endLiveBlockBeacon(liveIdRef.current);
+    };
+  }, [flushGuestActiveTime]);
+
+  // Keep active elapsed time visible for both guests and signed-in users.
+  // Paused periods never advance the clock or billing blocks.
+  useEffect(() => {
+    if (!liveChat || livePaused) return;
     const updateElapsed = () => {
-      if (liveStartedAtRef.current) {
-        setLiveElapsedSeconds(Math.max(0, Math.floor((Date.now() - liveStartedAtRef.current) / 1000)));
+      if (liveClockRef.current) {
+        setLiveElapsedSeconds(Math.max(0, Math.floor(getLiveClockMs(liveClockRef.current, Date.now()) / 1000)));
       }
     };
     updateElapsed();
     const id = setInterval(updateElapsed, 1000);
     return () => clearInterval(id);
-  }, [liveChat]);
+  }, [liveChat, livePaused]);
 
-  // Meter live conversation: signed-in users spend 1 credit per 12-min block;
-  // guests burn down a free 15-minute trial. Both end gracefully when exhausted.
+  // Meter live conversation: signed-in users spend 1 credit per 12 active minutes;
+  // guests burn down a free 15-minute trial only while unpaused. Both freeze on pause.
   useEffect(() => {
-    if (!liveChat) return;
+    if (!liveChat || livePaused) return;
     if (user) {
       const chargeDueBlocks = async () => {
-        if (liveTickInFlightRef.current || !liveStartedAtRef.current || !liveIdRef.current) return;
+        if (livePausedRef.current || liveTickInFlightRef.current || !liveClockRef.current || !liveIdRef.current) return;
         liveTickInFlightRef.current = true;
         try {
-          const elapsedBlocks = Math.floor((Date.now() - liveStartedAtRef.current) / (LIVE_BLOCK_SECONDS * 1000));
-          while (liveBlocksChargedRef.current < elapsedBlocks && liveChatRef.current) {
+          const activeMs = getLiveClockMs(liveClockRef.current, Date.now());
+          const elapsedBlocks = dueCreditBlocks(activeMs, LIVE_BLOCK_SECONDS);
+          while (liveBlocksChargedRef.current < elapsedBlocks && liveChatRef.current && !livePausedRef.current) {
             const nextBlock = liveBlocksChargedRef.current + 1;
             const r = await tickLiveBlock(nextBlock, liveIdRef.current);
             if (!r.ok) {
@@ -2532,17 +2635,18 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
         document.removeEventListener("visibilitychange", onVisible);
       };
     }
-    // Guest trial: tick down the free 15 minutes locally.
-    const GUEST_TICK = 10; // seconds
+    // Guest trial: tick down the free 15 active minutes locally (0 seconds while paused).
+    lastGuestMeterAtRef.current ||= Date.now();
     const id = setInterval(() => {
-      addGuestLiveSeconds(GUEST_TICK);
+      if (livePausedRef.current) return;
+      flushGuestActiveTime();
       if (guestLiveSecondsLeft() <= 0) {
         stopLiveRef.current();
         toast({ title: "Free trial finished 🎉", description: "That's your 15 free minutes. Sign in to get 20 free credits and keep going.", variant: "destructive" });
       }
-    }, GUEST_TICK * 1000);
+    }, 5_000);
     return () => clearInterval(id);
-  }, [liveChat, user, toast]);
+  }, [liveChat, livePaused, user, toast, flushGuestActiveTime]);
 
   const handleConvSend = useCallback(async (override?: string) => {
     unlockAudio();
@@ -2600,14 +2704,11 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
         togglePauseLiveChat();
       }
     } else if (liveChat && !livePaused) {
-      livePausedRef.current = true;
-      setLivePaused(true);
-      cancelActiveTurn();
-      setConvFlowState("idle");
+      pauseLiveSession();
     } else if (!liveChat && speech.isListening) {
       speech.stop();
     }
-  }, [liveChat, livePaused, speech, toggleLiveChat, togglePauseLiveChat, cancelActiveTurn]);
+  }, [liveChat, livePaused, speech, toggleLiveChat, togglePauseLiveChat, pauseLiveSession]);
 
   const handleLanguageSelect = useCallback((nextLang: string) => {
     const normalized = normalizeHelperLanguage(nextLang);
@@ -2721,13 +2822,17 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     });
   }, [tutor.voiceGender, tutor.voiceStyle, uiLang]);
 
+  useEffect(() => {
+    setTurnHelpfulSent(false);
+  }, [latestTeacher]);
+
   const replyBlocked = isStreaming || synth.isSpeaking || livePaused
     || convFlowState === "ai-thinking" || convFlowState === "ai-speaking";
   const hasUserMessages = convHistory.some(m => m.role === "user");
   const feedbackRow = hasUserMessages && convHistory.at(-1)?.role === "ai" && levelCheckQuestionIdx === null && (
     <div role="group" aria-label="How was that explanation?" className="flex flex-wrap items-center gap-1.5">
       {latestTeacher && !latestTeacher.visual && latestTeacher.text.length >= 24 && (
-        <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-900"
+        <button type="button" className="min-h-8 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-900 hover:bg-teal-100"
           onClick={() => setConvHistory(history => history.map(turn => turn === latestTeacher
             ? { ...turn, visual: activityLesson("Learning in context", turn.text) }
             : turn))}>
@@ -2740,12 +2845,67 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
           key={label}
           disabled={replyBlocked}
           title={message}
-          className="min-h-8 rounded-full border border-indigo-200 bg-white px-2 py-1 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:opacity-60"
+          className="min-h-8 rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-900 hover:bg-indigo-50 disabled:opacity-60"
           onClick={() => void handleConvSend(message)}
         >
           {label}
         </button>
       ))}
+      <button
+        type="button"
+        disabled={replyBlocked}
+        className="min-h-8 rounded-full border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+        onClick={() => {
+          updatePractice(user?.id, { extraTime: true });
+          refreshPractice(i => i + 1);
+          void submitUserFeedback({
+            kind: "turn",
+            sentiment: "confused",
+            tags: ["Too fast"],
+            mode: liveChat ? "voice" : "typed",
+            tutorId,
+            language: uiLang,
+          });
+          void handleConvSend("Please speak a bit slower using very simple words.");
+        }}
+      >
+        Too fast
+      </button>
+      <button
+        type="button"
+        disabled={turnHelpfulSent}
+        className={`min-h-8 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+          turnHelpfulSent
+            ? "border-emerald-300 bg-emerald-100 text-emerald-900"
+            : "border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
+        }`}
+        onClick={() => {
+          setTurnHelpfulSent(true);
+          void submitUserFeedback({
+            kind: "turn",
+            rating: 5,
+            sentiment: "great",
+            tags: ["Helpful explanation"],
+            mode: liveChat ? "voice" : "typed",
+            tutorId,
+            language: uiLang,
+          });
+        }}
+      >
+        {turnHelpfulSent ? "👍 Noted!" : "👍 Helpful"}
+      </button>
+      {rememberedConcepts > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+          ✨ {rememberedConcepts} remembered
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => setShowSessionSummary(true)}
+        className="ml-auto min-h-8 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+      >
+        Feedback
+      </button>
     </div>
   );
 
@@ -3045,12 +3205,22 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 
                       <div className="flex flex-wrap items-center justify-between gap-1">
                         <div className="flex items-center gap-1">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-1.5 py-0 text-[9px] leading-tight font-bold text-green-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-green-600 animate-pulse" />
-                            {copy.liveActiveBadge}
-                          </span>
-                          <span className="text-[10px] font-bold text-slate-700 tabular-nums leading-none">
+                          {livePaused ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0 text-[9px] leading-tight font-bold text-amber-900">
+                              Paused · 0 credits
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-1.5 py-0 text-[9px] leading-tight font-bold text-green-800">
+                              <span className="h-1.5 w-1.5 rounded-full bg-green-600 animate-pulse" />
+                              {copy.liveActiveBadge}
+                            </span>
+                          )}
+                          <span
+                            className="text-[10px] font-bold text-slate-700 tabular-nums leading-none"
+                            title={user ? "1 credit per 12 active minutes · paused time does not count" : "Active free trial time"}
+                          >
                             {formatLiveTime(liveElapsedSeconds)}
+                            {user && !livePaused ? ` · ${Math.max(1, Math.ceil(secondsUntilNextCredit(liveElapsedSeconds * 1000, LIVE_BLOCK_SECONDS) / 60))}m/cr` : ""}
                           </span>
                         </div>
 
@@ -3322,6 +3492,34 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
 
                           {feedbackRow}
                           {renderVisual(latestMsg)}
+
+                          {!hasUserMessages && !isStreaming && (
+                            <div className="rounded-xl border border-orange-200/80 bg-gradient-to-br from-orange-50/70 to-amber-50/40 p-2.5 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <p className="text-[11px] font-extrabold text-orange-950">
+                                  {uiLang === "Hindi"
+                                    ? "बात शुरू करने का आसान तरीका चुनें (अंग्रेज़ी या हिंदी में बोलें):"
+                                    : `Start naturally — reply in English or ${uiLang}, or pick a vibe:`}
+                                </p>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {CONVERSATION_STARTER_HOOKS.map((hook) => (
+                                  <button
+                                    key={hook.id}
+                                    type="button"
+                                    disabled={replyBlocked}
+                                    onClick={() => void handleConvSend(hook.message)}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-orange-200/90 bg-white px-2.5 py-1.5 text-left text-xs font-bold text-slate-800 hover:bg-orange-100/60 transition disabled:opacity-60"
+                                  >
+                                    <span className="truncate">{hook.label}</span>
+                                    <span className="shrink-0 rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+                                      {hook.hint}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Keep practice learner-led: answer suggestions open only on request. */}
                           {!liveChat && suggestions.length > 0 && !isStreaming && (
@@ -3680,6 +3878,110 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               </section>
             )}
 
+            <section className="mt-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wide text-indigo-950">
+                  {uiLang === "Hindi" ? "आपका अनुभव कैसा रहा? · Quick Feedback" : "How did this conversation feel?"}
+                </h3>
+                {rememberedConcepts > 0 && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                    ✨ {rememberedConcepts} concepts saved
+                  </span>
+                )}
+              </div>
+              {feedbackSubmitted ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                  Thank you! {tutor.name} will adapt future explanations and pace from your feedback.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {SESSION_FEEDBACK_MOODS.map((m) => {
+                      const active = feedbackRating?.rating === m.rating;
+                      return (
+                        <button
+                          key={m.rating}
+                          type="button"
+                          onClick={() => setFeedbackRating({ rating: m.rating, sentiment: m.sentiment })}
+                          aria-pressed={active}
+                          className={`flex flex-col items-center gap-0.5 rounded-xl border px-1.5 py-2 text-[11px] font-bold transition ${
+                            active
+                              ? "border-indigo-500 bg-indigo-100 text-indigo-950 shadow-2xs"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="text-base leading-none">{m.emoji}</span>
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SESSION_FEEDBACK_TAGS.map((tag) => {
+                      const selected = feedbackTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            setFeedbackTags((prev) =>
+                              prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
+                            )
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            selected
+                              ? "border-indigo-500 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Textarea
+                    rows={2}
+                    value={feedbackComment}
+                    onChange={(e) => setFeedbackComment(e.target.value)}
+                    placeholder={uiLang === "Hindi" ? "कोई सुझाव लिखें (वैकल्पिक)…" : "Optional note: what should we improve or practise next?"}
+                    className="bg-white text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={feedbackSubmitting || (!feedbackRating && feedbackTags.length === 0 && !feedbackComment.trim())}
+                      onClick={async () => {
+                        setFeedbackSubmitting(true);
+                        const payload = {
+                          kind: "session" as const,
+                          rating: feedbackRating?.rating,
+                          sentiment: feedbackRating?.sentiment,
+                          tags: feedbackTags,
+                          comment: feedbackComment.trim() || undefined,
+                          mode: liveChat ? ("voice" as const) : ("typed" as const),
+                          tutorId,
+                          language: uiLang,
+                          elapsedSeconds: liveElapsedSeconds || Math.round((Date.now() - sessionStartRef.current) / 1000),
+                        };
+                        if (shouldUseSlowerPace(payload)) {
+                          updatePractice(user?.id, { extraTime: true });
+                          refreshPractice((i) => i + 1);
+                        }
+                        await submitUserFeedback(payload);
+                        setFeedbackSubmitting(false);
+                        setFeedbackSubmitted(true);
+                      }}
+                      className="h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white"
+                    >
+                      {feedbackSubmitting ? "Saving…" : "Send Feedback"}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
+
             <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-extrabold text-slate-800">अगला कदम चुनें · Next Recommended Step:</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3730,7 +4032,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             </div>
             <p className="text-sm leading-relaxed text-muted-foreground">
               {user
-                ? "Live conversation uses 5 credits per hour. Top up now and return here automatically."
+                ? "1 credit = 12 minutes of active live conversation (paused time never uses credits). Top up now and return here automatically."
                 : "Sign in to receive your welcome credits and return to this conversation."}
             </p>
             <div className="mt-6 flex justify-end gap-2">

@@ -48,6 +48,7 @@ function parseAiRequest(req: Request, res: Response): {
 const GEMINI_MODEL_CHAIN = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-flash-latest"] as const;
 const ANTHROPIC_MODEL_CHAIN = ["claude-haiku-4-5", "claude-sonnet-4-5"] as const;
 const GROQ_MODEL = process.env["GROQ_MODEL"] || "openai/gpt-oss-20b";
+const GROQ_FAST_MODEL = process.env["GROQ_FAST_MODEL"] || "llama-3.3-70b-versatile";
 const MISTRAL_MODEL = process.env["MISTRAL_MODEL"] || "mistral-small-latest";
 
 // Apply language-quality guidance at the shared AI boundary so Journey, Tools,
@@ -55,14 +56,14 @@ const MISTRAL_MODEL = process.env["MISTRAL_MODEL"] || "mistral-small-latest";
 // language rules. Client prompts remain free to choose the language; this only
 // activates when an Indian language is actually requested.
 const COMMERCIAL_OUTPUT_ENGLISH_RULE = `MANDATORY LIVE VOICE COACHING RULES (HIGHEST PRIORITY):
-1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 35 words total).
+1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 26 words total). Begin with a brief 4-9 word first sentence ending in "." or "!" so spoken audio starts immediately.
 2. NEVER output numbered lists (1., 2., 3.), bullet points, bold markdown (**), or blockquotes (>). Write plain spoken dialogue only.
 3. Answer the learner's latest turn directly and accurately.
 4. STRICT ENGLISH HELPER LANGUAGE: The learner's Helper Language is English. Respond strictly in plain English using Latin letters only. NEVER reply in Hindi, Telugu, Tamil, or any other Indian language or non-Latin script.
 5. UNCLEAR LEARNER CLARIFICATION (MAX 1 RETRY): If what the student just said is unclear, incomplete, or confusing, politely ask ONCE in one short sentence to repeat or clarify. If you ALREADY asked to clarify on the previous turn and their reply is STILL unclear, do NOT ask again — warmly say no problem and immediately move on to a fresh topic or question.`;
 
 const COMMERCIAL_OUTPUT_QUALITY_RULE = `MANDATORY LIVE VOICE COACHING RULES (HIGHEST PRIORITY):
-1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 35 words total).
+1. Reply in ONLY 1 to 2 short, warm, natural spoken sentences (maximum 28 words total). Keep the first sentence very crisp (4-9 words) so voice playback starts fast.
 2. NEVER output numbered lists (1., 2., 3.), bullet points, bold markdown (**), or blockquotes (>). Write plain spoken dialogue only.
 3. Answer the learner's latest turn directly and accurately.
 4. SMOOTH LOCAL LANGUAGE + ENGLISH PRACTICE: When the learner speaks or asks for Hindi or another local language, explain briefly in simple everyday spoken Hindi/local language (no stiff textbook words) and ALWAYS include the target English practice sentence in English (e.g., "Hi, I am Mohan, and I work as a software developer").
@@ -319,13 +320,33 @@ function buildContents(prompt: string, system?: string | null) {
 }
 
 function isRateLimit(err: unknown): boolean {
-  const e = err as { status?: number };
-  return e?.status === 429 || e?.status === 503 || e?.status === 529;
+  const e = err as { status?: number; message?: string };
+  if (e?.status === 429 || e?.status === 503 || e?.status === 529) return true;
+  return /\b(?:429|503|529)\b|rate[\s_-]?limit|too many requests|capacity/i.test(e?.message ?? "");
 }
 
 function isAuthError(err: unknown): boolean {
-  const e = err as { status?: number };
-  return e?.status === 401 || e?.status === 403;
+  const e = err as { status?: number; message?: string };
+  if (e?.status === 401 || e?.status === 403 || e?.status === 402) return true;
+  return /\b(?:401|402|403)\b|unauthori[sz]ed|credit balance|insufficient/i.test(e?.message ?? "");
+}
+
+function createFirstTokenTimeout(ms: number) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error(`First-token timeout after ${ms}ms`)), ms);
+  return {
+    signal: ctrl.signal,
+    cancel: () => clearTimeout(timer),
+    failSlow: <T>(p: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(new Error(`First-token timeout after ${ms}ms`));
+      if (ctrl.signal.aborted) { onAbort(); return; }
+      ctrl.signal.addEventListener("abort", onAbort, { once: true });
+      p.then(
+        (v) => { ctrl.signal.removeEventListener("abort", onAbort); resolve(v); },
+        (e) => { ctrl.signal.removeEventListener("abort", onAbort); reject(e); },
+      );
+    }),
+  };
 }
 
 function retryDelayMs(err: unknown): number {
@@ -394,12 +415,37 @@ async function streamGemini(
 ) {
   const fastTurn = req.query.fast === "1";
   const contents = buildContents(prompt, system);
+  const models = fastTurn ? [GEMINI_MODEL_CHAIN[0]] : GEMINI_MODEL_CHAIN;
 
   if (isVertexAIConfigured()) {
     const vertex = getVertexAI();
-    for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
-      const model = GEMINI_MODEL_CHAIN[i]!;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i]!;
+      const ft = fastTurn ? createFirstTokenTimeout(1300) : null;
       try {
+        if (fastTurn) {
+          const stream = await vertex.models.generateContentStream({
+            model,
+            contents,
+            config: getGeminiConfig(maxTokens),
+          });
+          const iter = stream[Symbol.asyncIterator]();
+          while (true) {
+            const next = state.wrote || !ft ? await iter.next() : await ft.failSlow(iter.next());
+            if (next.done) break;
+            const text = next.value.text;
+            if (text) {
+              ft?.cancel();
+              state.wrote = true;
+              res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+            }
+          }
+          ft?.cancel();
+          if (!state.wrote) throw new Error(`${model} returned an empty response`);
+          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+          res.end();
+          return;
+        }
         const response = await vertex.models.generateContent({
           model,
           contents,
@@ -407,7 +453,7 @@ async function streamGemini(
         });
         const text = response.text?.trim();
         if (!text) {
-          if (i < GEMINI_MODEL_CHAIN.length - 1) {
+          if (i < models.length - 1) {
             req.log.warn({ model }, "Vertex Gemini returned an empty response  -  trying next model");
             continue;
           }
@@ -419,13 +465,15 @@ async function streamGemini(
         res.end();
         return;
       } catch (err) {
+        ft?.cancel();
+        if (state.wrote) throw err;
         if (isVertexBillingOrAuthError(err)) {
           markVertexUnavailable(err);
           req.log.warn({ err }, "Vertex Gemini disabled (billing/auth) - using API key");
           break;
         }
-        if (fastTurn && isRateLimit(err)) throw err;
-        const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
+        if (fastTurn) throw err;
+        const isLast = i === models.length - 1;
         if (!isLast) {
           req.log.warn({ model, err }, "Vertex Gemini issue  -  trying next model");
           continue;
@@ -437,19 +485,29 @@ async function streamGemini(
   }
 
   const ai = getGeminiApiKeyClient(0);
-  for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
-    const model = GEMINI_MODEL_CHAIN[i]!;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i]!;
+    const ft = fastTurn ? createFirstTokenTimeout(1300) : null;
     try {
       const stream = await ai.models.generateContentStream({
           model,
           contents,
           config: getGeminiConfig(maxTokens),
       });
-      for await (const chunk of stream) {
-        const text = chunk.text;
-        if (text) { state.wrote = true; res.write(`data: ${JSON.stringify({ content: text })}\n\n`); }
+      const iter = stream[Symbol.asyncIterator]();
+      while (true) {
+        const next = state.wrote || !ft ? await iter.next() : await ft.failSlow(iter.next());
+        if (next.done) break;
+        const text = next.value.text;
+        if (text) {
+          ft?.cancel();
+          state.wrote = true;
+          res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+        }
       }
+      ft?.cancel();
       if (!state.wrote) {
+        if (fastTurn) throw new Error(`${model} returned an empty response`);
         // Vertex can occasionally close a stream without exposing its text
         // chunks. Retry the same request through the non-streaming method
         // before treating the model as unavailable; this also avoids sending
@@ -463,7 +521,7 @@ async function streamGemini(
         if (text) {
           state.wrote = true;
           res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
-        } else if (i < GEMINI_MODEL_CHAIN.length - 1) {
+        } else if (i < models.length - 1) {
           req.log.warn({ model }, "Gemini returned an empty streaming and non-streaming response  -  trying next model");
           continue;
         } else {
@@ -474,12 +532,13 @@ async function streamGemini(
       res.end();
       return;
     } catch (err) {
-      if (state.wrote || (fastTurn && (isAuthError(err) || isRateLimit(err)))) throw err;
-      const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
+      ft?.cancel();
+      if (state.wrote || fastTurn) throw err;
+      const isLast = i === models.length - 1;
       if (!isLast) {
         req.log.warn({ model, err }, "Rate limited  -  trying fallback model");
         const delay = retryDelayMs(err);
-        if (!fastTurn && delay < 5000) await new Promise((r) => setTimeout(r, delay));
+        if (delay < 5000) await new Promise((r) => setTimeout(r, delay));
         continue;
       }
       throw err;
@@ -501,31 +560,40 @@ async function streamAnthropic(
     throw new Error("ANTHROPIC_API_KEY is not configured");
   }
 
+  const fastTurn = req.query.fast === "1";
   const messages: Array<{ role: "user"; content: string }> = [{ role: "user", content: prompt }];
   const systemPrompt = system ?? undefined;
-  const modelChain = getAnthropicModelChain(maxTokens, qualityFirst);
+  const modelChain = fastTurn ? [ANTHROPIC_MODEL_CHAIN[0]] : getAnthropicModelChain(maxTokens, qualityFirst);
 
   for (let i = 0; i < modelChain.length; i++) {
     const model = modelChain[i]!;
+    const ft = fastTurn ? createFirstTokenTimeout(1500) : null;
     try {
-      const stream = anthropic.messages.stream({
-        model,
-        max_tokens: maxTokens,
-        messages,
-        ...(systemPrompt ? { system: systemPrompt } : {}),
-      });
+      const stream = anthropic.messages.stream(
+        {
+          model,
+          max_tokens: maxTokens,
+          messages,
+          ...(systemPrompt ? { system: systemPrompt } : {}),
+        },
+        ft ? { signal: ft.signal } : undefined,
+      );
 
       for await (const event of stream) {
         if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          ft?.cancel();
           state.wrote = true;
           res.write(`data: ${JSON.stringify({ content: event.delta.text })}\n\n`);
         }
       }
+      ft?.cancel();
 
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
       return;
     } catch (err) {
+      ft?.cancel();
+      if (state.wrote || fastTurn) throw err;
       const isLast = i === modelChain.length - 1;
       if ((isRateLimit(err) || isAuthError(err)) && !isLast) {
         req.log.warn({ model, err }, "Claude issue  -  trying fallback model");
@@ -547,6 +615,7 @@ async function requestMistralStream(
   system: string | null | undefined,
   maxTokens: number,
   onText: (text: string) => void,
+  firstTokenSignal?: AbortSignal,
 ): Promise<string> {
   const messages = [
     ...(system ? [{ role: "system", content: system }] : []),
@@ -565,11 +634,14 @@ async function requestMistralStream(
       temperature: 0.7,
       stream: true,
     }),
-    signal: AbortSignal.timeout(15000),
+    signal: firstTokenSignal ? AbortSignal.any([firstTokenSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    throw new Error(`Mistral returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ""}`);
+    throw Object.assign(
+      new Error(`Mistral returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ""}`),
+      { status: response.status },
+    );
   }
   return readGroqStream(response, onText);
 }
@@ -582,10 +654,14 @@ async function streamMistral(
   maxTokens: number,
   state: { wrote: boolean },
 ) {
+  const first = req.query.fast === "1" ? new AbortController() : undefined;
+  const timer = first && setTimeout(() => first.abort(), 1200);
   const text = await requestMistralStream(prompt, system, maxTokens, (text) => {
+    if (!text) return;
+    clearTimeout(timer);
     state.wrote = true;
     res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
-  });
+  }, first?.signal).finally(() => clearTimeout(timer));
   if (!text.trim()) throw new Error("Mistral returned an empty response");
   res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
   res.end();
@@ -645,7 +721,9 @@ async function requestGroqStream(
   maxTokens: number,
   onText: (text: string) => void,
   firstTokenSignal?: AbortSignal,
+  modelOverride?: string,
 ): Promise<string> {
+  const model = modelOverride || GROQ_MODEL;
   const messages = [
     ...(system ? [{ role: "system", content: system }] : []),
     { role: "user", content: prompt },
@@ -657,18 +735,21 @@ async function requestGroqStream(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: GROQ_MODEL,
+      model,
       messages,
       max_tokens: maxTokens,
       temperature: 0.7,
-      ...(GROQ_MODEL.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
+      ...(model.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" } : {}),
       stream: true,
     }),
     signal: firstTokenSignal ? AbortSignal.any([firstTokenSignal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    throw new Error(`Groq returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ""}`);
+    throw Object.assign(
+      new Error(`Groq returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ""}`),
+      { status: response.status },
+    );
   }
   return readGroqStream(response, onText);
 }
@@ -682,14 +763,16 @@ async function streamGroq(
   state: { wrote: boolean },
 ) {
   // Only bound the wait before the first word. Never switch providers mid-sentence.
-  const first = req.query.fast === "1" ? new AbortController() : undefined;
-  const timer = first && setTimeout(() => first.abort(), 1200);
+  const fastTurn = req.query.fast === "1";
+  const first = fastTurn ? new AbortController() : undefined;
+  const timer = first && setTimeout(() => first.abort(), 950);
+  const model = fastTurn ? GROQ_FAST_MODEL : GROQ_MODEL;
   const text = await requestGroqStream(prompt, system, maxTokens, (text) => {
     if (!text) return;
     clearTimeout(timer);
     state.wrote = true;
     res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
-  }, first?.signal).finally(() => clearTimeout(timer));
+  }, first?.signal, model).finally(() => clearTimeout(timer));
   if (!text.trim()) throw new Error("Groq returned an empty response");
   res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
   res.end();
@@ -780,7 +863,8 @@ router.post("/ai/conversation", async (req, res) => {
   const state = { wrote: false };
 
   const convTokens = maxTokens ?? 256;
-  const preferGroq = req.query.provider === "groq" || req.query.fast === "1";
+  const fastTurn = req.query.fast === "1";
+  const preferGroq = req.query.provider === "groq" || fastTurn;
   try {
     if (req.query.provider === "coach" && isQualityProviderReady("claude")) {
       try {
@@ -798,6 +882,17 @@ router.post("/ai/conversation", async (req, res) => {
       } catch (groqError) {
         if (state.wrote) throw groqError;
         pauseQualityProvider("groq", groqError);
+      }
+    }
+    // On fast voice turns, try Mistral (very low TTFB) right after Groq before Gemini.
+    if (fastTurn && isQualityProviderReady("mistral")) {
+      try {
+        await streamMistral(req, res, prompt, system, convTokens, state);
+        return;
+      } catch (mistralError) {
+        if (state.wrote) throw mistralError;
+        pauseQualityProvider("mistral", mistralError);
+        req.log.warn({ err: mistralError }, "Mistral fast conversation failed - trying Gemini");
       }
     }
     if (isQualityProviderReady("gemini")) {
@@ -820,7 +915,7 @@ router.post("/ai/conversation", async (req, res) => {
         req.log.warn({ err: groqError }, "Groq conversation failed - trying Mistral");
       }
     }
-      if (isQualityProviderReady("mistral")) {
+    if (!fastTurn && isQualityProviderReady("mistral")) {
       try {
         await streamMistral(req, res, prompt, system, convTokens, state);
         return;

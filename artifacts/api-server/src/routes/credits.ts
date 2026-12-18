@@ -12,6 +12,13 @@ import {
   LIVE_BLOCK_COST,
   LIVE_BLOCK_SECONDS,
 } from "../lib/credits.js";
+import {
+  computeLiveActiveMs,
+  createLiveMeter,
+  dueLiveBlocks,
+  pauseLiveMeter,
+  resumeLiveMeter,
+} from "../lib/live-meter.js";
 const router: IRouter = Router();
 // Admin smoke tests must be able to exercise metered products without mutating
 // the admin's real credit ledger. The server still returns a finite number so
@@ -165,9 +172,25 @@ router.post("/credits/interview/end", requireAuth, (req: Request, res: Response)
 // duplicate debits.
 router.post("/credits/live/start", requireAuth, async (req: Request, res: Response) => {
   const userId = req.session.userId!;
+  const body = (req.body ?? {}) as { resume?: boolean; liveId?: string };
   const active = req.session.live;
-  if (active && Date.now() < active.expiresAt) {
-    res.json({ ok: true, balance: isAdminSession(req) ? ADMIN_UNLIMITED_BALANCE : await getBalance(userId), liveId: active.id, startedAt: active.startedAt, blockSeconds: LIVE_BLOCK_SECONDS, charged: 0, blocksCharged: active.blocksCharged });
+  const now = Date.now();
+  // Only reuse an existing meter when the caller explicitly resumes that exact active liveId.
+  // A fresh Live Call ALWAYS starts from 0 active elapsed time so an old unclosed session can
+  // never retroactively trigger multiple block ticks on start.
+  if (body.resume && body.liveId && active && active.id === body.liveId && now < active.expiresAt) {
+    const activeMs = computeLiveActiveMs(active, now);
+    res.json({
+      ok: true,
+      balance: isAdminSession(req) ? ADMIN_UNLIMITED_BALANCE : await getBalance(userId),
+      liveId: active.id,
+      startedAt: active.startedAt,
+      paused: active.pausedAt !== null,
+      activeSeconds: Math.floor(activeMs / 1000),
+      blockSeconds: LIVE_BLOCK_SECONDS,
+      charged: 0,
+      blocksCharged: active.blocksCharged,
+    });
     return;
   }
   const balance = isAdminSession(req) ? ADMIN_UNLIMITED_BALANCE : await getBalance(userId);
@@ -176,15 +199,59 @@ router.post("/credits/live/start", requireAuth, async (req: Request, res: Respon
     return;
   }
   const id = nextMeterId(req, "live");
-  const now = Date.now();
-  // No upfront debit. The first credit is charged only after 12 full minutes.
-  req.session.live = {
-    id,
-    blocksCharged: 0,
+  // No upfront debit. The first credit is charged only after 12 full active minutes.
+  req.session.live = createLiveMeter(id, now);
+  res.json({
+    ok: true,
+    balance,
+    liveId: id,
     startedAt: now,
-    expiresAt: now + 24 * 60 * 60_000,
-  };
-  res.json({ ok: true, balance, liveId: id, startedAt: now, blockSeconds: LIVE_BLOCK_SECONDS, charged: 0, blocksCharged: 0 });
+    paused: false,
+    activeSeconds: 0,
+    blockSeconds: LIVE_BLOCK_SECONDS,
+    charged: 0,
+    blocksCharged: 0,
+  });
+});
+
+router.post("/credits/live/pause", requireAuth, (req: Request, res: Response) => {
+  const meter = req.session.live;
+  const { liveId } = (req.body ?? {}) as { liveId?: string };
+  if (!meter || (liveId && meter.id !== liveId)) {
+    res.status(409).json({ error: "no_active_live" });
+    return;
+  }
+  const now = Date.now();
+  const next = pauseLiveMeter(meter, now);
+  req.session.live = next;
+  res.json({
+    ok: true,
+    liveId: next.id,
+    paused: true,
+    activeSeconds: Math.floor(computeLiveActiveMs(next, now) / 1000),
+    blocksCharged: next.blocksCharged,
+    blockSeconds: LIVE_BLOCK_SECONDS,
+  });
+});
+
+router.post("/credits/live/resume", requireAuth, (req: Request, res: Response) => {
+  const meter = req.session.live;
+  const { liveId } = (req.body ?? {}) as { liveId?: string };
+  if (!meter || (liveId && meter.id !== liveId)) {
+    res.status(409).json({ error: "no_active_live" });
+    return;
+  }
+  const now = Date.now();
+  const next = resumeLiveMeter(meter, now);
+  req.session.live = next;
+  res.json({
+    ok: true,
+    liveId: next.id,
+    paused: false,
+    activeSeconds: Math.floor(computeLiveActiveMs(next, now) / 1000),
+    blocksCharged: next.blocksCharged,
+    blockSeconds: LIVE_BLOCK_SECONDS,
+  });
 });
 
 router.post("/credits/live/tick", requireAuth, async (req: Request, res: Response) => {
@@ -194,9 +261,21 @@ router.post("/credits/live/tick", requireAuth, async (req: Request, res: Respons
     res.status(409).json({ error: "no_active_live" });
     return;
   }
-  const body = req.body as { block?: number; liveId?: string };
+  const body = (req.body ?? {}) as { block?: number; liveId?: string };
   if (body.liveId !== meter.id) {
     res.status(409).json({ error: "live_superseded" });
+    return;
+  }
+  const now = Date.now();
+  const activeMs = computeLiveActiveMs(meter, now);
+  const activeSeconds = Math.floor(activeMs / 1000);
+  if (meter.pausedAt !== null) {
+    res.status(409).json({
+      error: "live_paused",
+      activeSeconds,
+      blocksCharged: meter.blocksCharged,
+      blockSeconds: LIVE_BLOCK_SECONDS,
+    });
     return;
   }
   const block = Number(body.block);
@@ -206,6 +285,16 @@ router.post("/credits/live/tick", requireAuth, async (req: Request, res: Respons
   }
   if (block > meter.blocksCharged + 1) {
     res.status(409).json({ error: "block_out_of_order", expected: meter.blocksCharged + 1 });
+    return;
+  }
+  const maxDueBlock = dueLiveBlocks(activeMs, LIVE_BLOCK_SECONDS);
+  if (block > maxDueBlock) {
+    res.status(409).json({
+      error: "block_not_due",
+      expectedMaxBlock: maxDueBlock,
+      activeSeconds,
+      blockSeconds: LIVE_BLOCK_SECONDS,
+    });
     return;
   }
   const result = isAdminSession(req)
@@ -223,12 +312,20 @@ router.post("/credits/live/tick", requireAuth, async (req: Request, res: Respons
     return;
   }
   if (block > meter.blocksCharged) req.session.live = { ...meter, blocksCharged: block };
-  res.json({ ok: true, balance: result.balance, charged: result.already ? 0 : LIVE_BLOCK_COST, blocksCharged: Math.max(block, meter.blocksCharged), startedAt: meter.startedAt });
+  res.json({
+    ok: true,
+    balance: result.balance,
+    charged: result.already ? 0 : LIVE_BLOCK_COST,
+    blocksCharged: Math.max(block, meter.blocksCharged),
+    startedAt: meter.startedAt,
+    activeSeconds,
+    paused: false,
+  });
 });
 
 router.post("/credits/live/end", requireAuth, (req: Request, res: Response) => {
   const meter = req.session.live;
-  const { liveId } = req.body as { liveId?: string };
+  const { liveId } = (req.body ?? {}) as { liveId?: string };
   if (meter && (!liveId || meter.id === liveId)) req.session.live = undefined;
   res.json({ ok: true });
 });

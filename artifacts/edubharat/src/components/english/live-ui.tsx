@@ -57,7 +57,7 @@ const VOICE_COPY: Record<VoiceState, { hi: string; en: string; hint: string }> =
   listening: { hi: "सुन रहे हैं… बोलिए", en: "Listening", hint: "Speak in English or your Helper Language" },
   thinking: { hi: "सोच रहे हैं…", en: "Thinking", hint: "Preparing a reply" },
   speaking: { hi: "बोल रहे हैं…", en: "Speaking", hint: "Listen, then answer" },
-  paused: { hi: "रुका हुआ", en: "Paused", hint: "Tap Resume to continue" },
+  paused: { hi: "रुका हुआ (क्रेडिट नहीं लगेगा)", en: "Paused", hint: "Credits paused · Tap Resume to continue" },
 };
 
 export function VoiceControlBar({
@@ -194,7 +194,7 @@ export function VoiceControlBar({
       </div>
       {state === "off" && (
         <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
-          Uses 1 credit per completed 12 minutes · no upfront charge
+          1 credit = 12 active minutes · paused time uses 0 credits
         </p>
       )}
     </div>

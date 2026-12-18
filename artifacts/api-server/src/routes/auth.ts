@@ -37,7 +37,14 @@ declare module "express-session" {
     /** Monotonic per-session generation used to make parallel interview starts idempotent. */
     interviewGeneration?: number;
     /** Server-authoritative meter for Live Conversation blocks. */
-    live?: { id: string; blocksCharged: number; startedAt: number; expiresAt: number };
+    live?: {
+      id: string;
+      blocksCharged: number;
+      startedAt: number;
+      pausedAt: number | null;
+      totalPausedMs: number;
+      expiresAt: number;
+    };
     /** Monotonic per-session generation used to make parallel live starts idempotent. */
     liveGeneration?: number;
     /** B2B company session — set by /api/b2b/auth/login, never by student login paths. */
