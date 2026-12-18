@@ -1,3 +1,4 @@
+import { ActivityVisual } from "@/components/english/live-visual";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -1362,6 +1363,7 @@ Keep every task specific, time-boxed, and India-relevant (job interviews, office
                 {planText && (
                   <div className="rounded-xl border bg-white p-4">
                     <PlanRenderer text={planText} />
+                    {!planStreaming && <ActivityVisual title="Your learning plan" content={planText} />}
                     <div className="flex items-center justify-end gap-2 pt-3 mt-3 border-t">
                       <Button
                         variant="ghost"
@@ -2092,6 +2094,7 @@ function LessonCard({
                 {content && (
                   <>
                     <p className="text-xs text-secondary leading-relaxed">{content.concept}</p>
+                    <ActivityVisual title={lesson.title} content={[content.concept, ...content.examples, content.practice].join("\n")} />
                     <div className="space-y-1.5">
                       <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Examples</p>
                       <ul className="space-y-1.5">

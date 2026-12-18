@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ActivityVisual } from "./live-visual";
 import { ArrowRight, Bookmark, BookmarkCheck, Download, Image as ImageIcon, Lightbulb, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatGeneratedText, type Mode } from "@/lib/english-tools";
@@ -143,6 +144,7 @@ export function ToolResultPanel({
             </div>
           </div>
 
+          <ActivityVisual title={title} content={cleanContent} />
           <div className="grid gap-2 sm:grid-cols-[1fr_0.82fr]">
             <div className="rounded-2xl border border-white/80 bg-white/80 p-3 shadow-sm">
               <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-indigo-700">

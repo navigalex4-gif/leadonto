@@ -1,3 +1,4 @@
+import { ActivityVisual } from "@/components/english/live-visual";
 import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { readPractice, recordDrill } from "@/lib/adaptive-practice";
 import { useAuth } from "@/lib/use-auth";
@@ -335,6 +336,7 @@ export default function EnglishGuruPractice() {
             </div>
           </div>
 
+          {drill.en.trim().split(/\s+/).length >= 5 && <ActivityVisual key={drill.en} title="Speaking practice" content={drill.en} />}
           {openWord && drill.words[openWord] && (
             <div className="mt-4 rounded-2xl border border-[#e6e1da] bg-[#faf8f5] px-4 py-3">
               <p className="text-sm font-extrabold capitalize">{openWord}</p>

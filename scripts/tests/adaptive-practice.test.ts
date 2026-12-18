@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adaptTurn, coachingMove, incompleteEnding, practiceFocus, preferredJobs, readPractice, recordDrill, resolveAddress, spokenAddress, turnTiming, updatePractice, weakReply } from "../../artifacts/edubharat/src/lib/adaptive-practice";
-import { teacherTurn, lessonForReply, resolveRequestedLesson } from "../../artifacts/edubharat/src/lib/live-visuals";
+import { teacherTurn, lessonForReply, resolveRequestedLesson, activityLesson } from "../../artifacts/edubharat/src/lib/live-visuals";
 import { SpeechTurn, endpointTiming } from "../../artifacts/api-server/src/lib/speech-turn";
 
 function storage() {
@@ -139,4 +139,12 @@ test("oblivious GIF and open-ended definitions render; explicit visual requests 
   assert.equal(resolveRequestedLesson("Can you tell me the meaning of oblivious?", [])?.scene, "oblivious");
   assert.equal(lessonForReply("Meticulous means very careful about small details. For example, she checked every number.")?.scene, "definition");
   assert.equal(lessonForReply("My name is Ravi."), undefined);
+});
+
+
+test("contextual storyboards cover role play and activities without basic greeting popups", () => {
+  assert.equal(lessonForReply("Imagine you are at a restaurant and the waiter brings the wrong order. How would you politely explain the problem?")?.scene, "talk");
+  assert.equal(lessonForReply("Imagine you are organising a community event. Compare the available venues and discuss why one is suitable.")?.scene, "definition");
+  assert.equal(activityLesson("Workplace practice","You need to explain a project delay to your manager.").scene,"definition");
+  assert.equal(lessonForReply("My name is Ravi."),undefined);
 });

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ImagePlay, X, RotateCcw, Pause, Play } from "lucide-react";
-import type { ConversationTurn, VisualLesson } from "@/lib/live-visuals";
+import { activityLesson, lessonForReply, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
+import { ContextStoryboard } from "./context-storyboard";
 import "./live-visual.css";
 
 function Person({ x, y, flip = false, coat = "#ea5636" }: { x: number; y: number; flip?: boolean; coat?: string }) {
@@ -158,21 +159,30 @@ export function SceneMedia({ lesson, className = "" }: { lesson: VisualLesson; c
   const src = `${base}/learning-scenes/${lesson.scene}.gif?v=${version}`;
   return <div className={`min-w-0 ${className}`}>
     <div className="relative overflow-hidden rounded-xl bg-teal-50">
-      {lesson.scene === "definition" ? <div key={version} role="img" aria-label={`Animated explanation of ${lesson.title}`} className={`lv-definition aspect-video overflow-hidden p-4 text-center ${playing ? "lv-definition-playing" : ""}`}>
-        <div className="lv-definition-word font-extrabold text-2xl sm:text-3xl text-teal-900">{lesson.title}</div>
-        <div className="lv-definition-meaning mt-2 rounded-xl bg-white/90 p-3 text-sm font-semibold text-slate-800">{lesson.meaning}</div>
-        {lesson.example && <div className="lv-definition-example mt-2 rounded-xl bg-amber-100 p-2 text-xs font-semibold text-slate-900">{lesson.example}</div>}
-      </div> : playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
+      {lesson.scene === "definition" ? <ContextStoryboard key={version} lesson={lesson} playing={playing} /> : playing && !failed ? <img key={src} src={src} alt={`Animated scene illustrating ${lesson.title}`} width={192} height={108}
         className="block w-full aspect-video object-contain" onError={() => setFailed(true)} /> :
         <svg viewBox="0 0 240 136" role="img" aria-label={`Illustration of ${lesson.title}`} className="lv-still block w-full aspect-video">
           <Artwork lesson={lesson.scene === "onto" ? { ...lesson, scene: "bridge" } : lesson.scene === "emotion" || lesson.scene === "oblivious" ? { ...lesson, scene: "talk" } : lesson} />
         </svg>}
-      <span className="absolute left-2 top-2 rounded-full bg-slate-950/75 px-2 py-1 text-[10px] font-bold text-white">{playing && !failed ? "ANIMATED SCENE" : "SCENE"}</span>
+      <span className="absolute left-2 top-2 rounded-full bg-slate-950/75 px-2 py-1 text-[10px] font-bold text-white">{playing && !failed ? lesson.scene === "definition" ? "STORYBOARD" : "ANIMATED GIF" : "SCENE"}</span>
     </div>
     <div className="mt-2 flex flex-wrap gap-2">
       <button type="button" onClick={() => { setFailed(false); setPlaying(true); setVersion(n => n + 1); }} className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-1.5 text-xs font-bold text-teal-900"><RotateCcw size={14} /> Replay</button>
       <button type="button" onClick={() => setPlaying(p => !p)} className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold text-slate-700">{playing ? <Pause size={14} /> : <Play size={14} />}{playing ? "Pause" : "Play"}</button>
     </div>
+  </div>;
+}
+
+// Shared optional visual panel for any completed learning activity.
+export function ActivityVisual({title,content}:{title:string;content:string}) {
+  const [open,setOpen]=useState(false);
+  const lesson=lessonForReply(content) ?? activityLesson(title,content);
+  if(!content.trim()) return null;
+  return <div className="my-2 rounded-xl border border-teal-200 bg-white p-2">
+    <button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-bold text-teal-900">
+      <ImagePlay size={16}/>{open?"Hide animated example":"Watch animated example"}
+    </button>
+    {open&&<SceneMedia key={content.slice(0,200)} lesson={lesson}/>}
   </div>;
 }
 
@@ -219,7 +229,7 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, live: boole
             <SceneMedia lesson={lesson} />
             <div className="min-w-0 text-[13px] sm:text-sm leading-snug text-slate-700">
               <h3 className="pr-6 font-extrabold text-teal-900 text-sm sm:text-base">{lesson.title}</h3>
-              <p>{lesson.meaning}</p>
+              <p className="max-h-32 overflow-y-auto">{lesson.meaning}</p>
               {language === "Hindi" && lesson.word && <p lang="hi" className="font-semibold text-teal-800">{lesson.word.hindi}</p>}
               {lesson.example && <p className="mt-1 font-semibold text-slate-900">{lesson.example}</p>}
             </div>

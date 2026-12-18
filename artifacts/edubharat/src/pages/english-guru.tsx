@@ -38,7 +38,7 @@ import { stripMarkdownForSpeech, formatGeneratedText, mapEnglishLevel } from "@/
 import { MicButton, TutorSelector } from "@/components/english/shared-ui";
 import { WordPowerText, WordPowerPopup, CelebrationOverlay } from "@/components/english/word-power";
 import { GuruHomeButton } from "@/components/navigation/guru-home-button";
-import { teacherTurn, requestedVisual, resolveRequestedLesson, type ConversationTurn } from "@/lib/live-visuals";
+import { teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, type ConversationTurn } from "@/lib/live-visuals";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -1866,7 +1866,7 @@ Rules for spoken replies:
 - Make the exchange worth continuing: use a concrete detail the learner actually shared, introduce a realistic choice, small surprise, useful workplace situation, or short imaginative scene only when relevant. Vary the format instead of asking a generic question every time. Never invent facts about the learner.
 - For rehearsal, model one useful phrase at a time. Stop after asking the learner to try it; do not immediately answer for them or switch topics. On their next attempt, respond to the actual attempt, then advance or offer one small correction. No unsolicited explanations of obvious greetings or simple introductions.
 - If the learner is comfortable, gradually challenge them with authentic decisions, idioms or phrasing they can use in real life; explain an unfamiliar expression with its meaning and a relevant example. When genuinely teaching a new non-basic word or idiom, explicitly say the exact target followed by “means”, then provide a natural example. Never invent meanings; distinguish “I’m on it” (I will handle it) from “onto” (movement onto a surface) and “onto something” (discovering something). If they want to change topic or stop, respect that immediately.
-- The app renders animated vocabulary cards and GIF scenes from your definition. Never claim that GIFs or animations cannot be shown. If the learner asks for a GIF or animation, identify the exact expression they mean from the latest message or previous definition, say "[expression] means [short definition]. For example, [concrete example]." Do not just describe an imaginary visual; supply a definition the UI can render. If no expression can be identified, ask which expression they want illustrated. Basic introductions need no automatic visual.
+- The app renders illustrated animated storyboards and GIF scenes for vocabulary, grammar, role-play, stories, comparisons and realistic practice situations. When a meaningful visual helps, introduce the actual scenario clearly with “Imagine…” or “In this scenario…”, then make it concrete. Do not invent a definition for an unfamiliar or misheard word; say you are unsure and ask for spelling or context instead. Never claim that GIFs or animations cannot be shown. If the learner asks for a GIF or animation, identify the exact expression they mean from the latest message or previous definition, say "[expression] means [short definition]. For example, [concrete example]." Do not just describe an imaginary visual; supply a definition the UI can render. If no expression can be identified, ask which expression they want illustrated. Basic introductions need no automatic visual.
 - When explaining a word or phrase in English, name it, say "means" and give a simple definition. Follow with "For example" and one concrete sentence. Respect the learner's requested language.
 - Preserve the meaning of the learner’s words. Correct at most one point per turn. If unclear, ask ONCE to clarify; if already asked on the previous turn and still unclear, warmly move on instead of asking again. Do not infer pronunciation from text.
 - NEVER repeat a question already asked. Questions already asked in this session:
@@ -2654,12 +2654,12 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
     const localizedReplies = getScenarioRepliesForLanguage(scenario.id, scenario.replies, uiLang);
     const hasUserReplies = convHistoryRef.current.some(m => m.role === "user");
     if (!hasUserReplies) {
-      setConvHistory([teacherTurn(scenario.firstLine, liveChatRef.current)]);
+      setConvHistory([{ ...teacherTurn(scenario.firstLine, true), visual: activityLesson(scenario.en, scenario.firstLine) }]);
       setShowNativeFor({});
       setMessageTranslations({});
       askedQuestionsRef.current = [scenario.firstLine];
     } else {
-      const opening = teacherTurn(scenario.firstLine, liveChatRef.current);
+      const opening = { ...teacherTurn(scenario.firstLine, true), visual: activityLesson(scenario.en, scenario.firstLine) };
       setConvHistory(h => [...h, opening]);
       askedQuestionsRef.current.push(scenario.firstLine);
     }

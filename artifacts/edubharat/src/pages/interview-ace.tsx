@@ -1,3 +1,4 @@
+import { ActivityVisual } from "@/components/english/live-visual";
 import { usePracticeMemory } from "@/lib/use-practice-memory";
 import { adaptTurn, practiceFocus, readPractice } from "@/lib/adaptive-practice";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
@@ -3856,6 +3857,7 @@ function QuestionReview({ q, idx, coachName, hasReport }: { q: QA; idx: number; 
             <p className="text-xs font-bold text-green-700 mb-1">{coachName}'s Feedback</p>
             <p className="text-sm text-green-950 whitespace-pre-wrap leading-relaxed">{formatGeneratedText(q.feedback ?? (hasReport ? "See overall analysis above for feedback on this answer." : "Generating your personalised feedback…"))}</p>
           </div>
+          {q.feedback && <ActivityVisual title="Interview feedback in context" content={formatGeneratedText(q.feedback)} />}
           {hasReport && (q.relevance || q.alignment || q.authenticityObservation) && (
             <div className="grid gap-2 sm:grid-cols-3">
               {q.relevance && (
