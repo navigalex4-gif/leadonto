@@ -6,11 +6,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-stable-voice-v17";
+const TTS_BUILD = "guru-narration-v18";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -127,6 +128,7 @@ const AUDIO_CACHE = new Map<string, AudioClip>();
 type GuruSpeaker = Pick<AudioClip, "provider" | "voiceLabel" | "route"> & { touched: number };
 const guruSpeakers = new Map<string, GuruSpeaker>();
 const selectingVoice = new Map<string, Promise<void>>();
+const recordingCaption = new Map<string, Promise<void>>();
 const edgeSessions = new Map<string, { voice: string; touched: number }>();
 
 const CHARACTER_GENDER: Record<string, "female" | "male"> = {
@@ -262,13 +264,31 @@ function isEndpointCoolingDown(model: string, mode: string, key: string): boolea
   return (endpointCooldownUntil.get(endpointCooldownKey(model, mode, key)) ?? 0) > Date.now();
 }
 
+// Retain only the status and the provider's retry window. Error bodies can
+// include account details or the learner's transcript.
+class SpeechHttpError extends Error {
+  readonly waitMs: number;
+  constructor(readonly status: number, retryAfter: string | null, body: string) {
+    super("Speech HTTP " + status);
+    const seconds = retryAfter?.trim();
+    const headerMs = !seconds ? 0 : /^\d+(?:\.\d+)?$/.test(seconds)
+      ? Number(seconds) * 1000 : (Date.parse(seconds) - Date.now()) || 0;
+    const hint = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+    this.waitMs = Math.ceil(Math.max(0, headerMs, Number(hint?.[1] ?? 0) * 1000));
+  }
+}
+
 function markEndpointCooldown(model: string, mode: string, key: string, statusOrMsg: unknown): void {
   const text = statusOrMsg instanceof Error ? statusOrMsg.message : String(statusOrMsg ?? "");
   const isRateLimit = /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(text);
   const isUnsupported = /\b(?:400|403|404)\b|not found|not supported|INVALID_ARGUMENT|PERMISSION_DENIED/i.test(text);
-  if (!isRateLimit && !isUnsupported) return;
-  const duration = isUnsupported ? 15 * 60_000 : 45_000;
-  endpointCooldownUntil.set(endpointCooldownKey(model, mode, key), Date.now() + duration);
+  const wait = statusOrMsg instanceof SpeechHttpError ? statusOrMsg.waitMs : 0;
+  // An invalid transcript must not disable a working model for other speakers.
+  if (statusOrMsg instanceof SpeechHttpError && statusOrMsg.status === 400) return;
+  if (!isRateLimit && !isUnsupported && !wait) return;
+  const duration = isUnsupported ? 15 * 60_000 : wait || 45_000;
+  const id = endpointCooldownKey(model, mode, key);
+  endpointCooldownUntil.set(id, Math.max(endpointCooldownUntil.get(id) ?? 0, Date.now() + duration));
 }
 
 function stripWavHeaderIfPresent(buf: Buffer): Buffer {
@@ -318,7 +338,7 @@ async function streamGeminiAudioEndpoint(
 
   if (!response.ok || !response.body) {
     const detail = await response.text().catch(() => "");
-    throw new Error(`${model} stream HTTP ${response.status}${detail ? `: ${detail.slice(0, 160)}` : ""}`);
+    throw new SpeechHttpError(response.status, response.headers.get("retry-after"), detail);
   }
 
   const reader = response.body.getReader();
@@ -827,21 +847,29 @@ const CLOUD_LOCALES: Record<string, string> = {
   Marathi: "mr-IN", Gujarati: "gu-IN", Kannada: "kn-IN", Malayalam: "ml-IN",
   Punjabi: "pa-IN", Urdu: "ur-IN", Odia: "or-IN", Assamese: "as-IN",
 };
-let vertexNextTry = 0;
-function cloudProject(){
-  try{
-    const raw=process.env["GOOGLE_CLOUD_TTS_SERVICE_ACCOUNT_JSON"]||process.env["GOOGLE_TTS_SERVICE_ACCOUNT_JSON"]||process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
-    const project=raw && JSON.parse(raw).project_id;
-    return typeof project==="string" && /^[a-z][a-z0-9-]{4,61}$/.test(project)?project:"";
-  }catch{return "";}
+type CloudTarget = "speech" | "vertex";
+function accountFor(target: CloudTarget) {
+  const speech = process.env["GOOGLE_CLOUD_TTS_SERVICE_ACCOUNT_JSON"] || process.env["GOOGLE_TTS_SERVICE_ACCOUNT_JSON"];
+  const vertex = process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
+  return target === "vertex" ? vertex || speech : speech || vertex;
 }
-let cloudToken: { value: string; expires: number } | undefined;
-let tokenPending: Promise<string> | undefined;
-async function getCloudTtsToken(): Promise<string> {
-  if (cloudToken && cloudToken.expires > Date.now() + 60_000) return cloudToken.value;
-  if (tokenPending) return tokenPending;
-  tokenPending = (async () => {
-    const raw = process.env["GOOGLE_CLOUD_TTS_SERVICE_ACCOUNT_JSON"] || process.env["GOOGLE_TTS_SERVICE_ACCOUNT_JSON"] || process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
+function cloudProject() {
+  try {
+    const raw = accountFor("vertex");
+    const project = raw && JSON.parse(raw).project_id;
+    return typeof project === "string" && /^[a-z][a-z0-9-]{4,61}$/.test(project) ? project : "";
+  } catch { return ""; }
+}
+// A Cloud TTS account can have different permissions from the Vertex account.
+const cloudTokens = new Map<CloudTarget, { value: string; expires: number }>();
+const tokenRequests = new Map<CloudTarget, Promise<string>>();
+async function getCloudTtsToken(target: CloudTarget = "speech"): Promise<string> {
+  const cached = cloudTokens.get(target);
+  if (cached && cached.expires > Date.now() + 60_000) return cached.value;
+  const pending = tokenRequests.get(target);
+  if (pending) return pending;
+  const request = (async () => {
+    const raw = accountFor(target);
     if (!raw) throw new Error("Cloud TTS credentials not configured");
     const account = JSON.parse(raw) as { client_email?: string; private_key?: string };
     if (!account.client_email || !account.private_key) throw new Error("Invalid Cloud TTS service account");
@@ -861,10 +889,11 @@ async function getCloudTtsToken(): Promise<string> {
     if (!response.ok) throw new Error("Cloud TTS OAuth HTTP " + response.status);
     const data = await response.json() as { access_token?: string; expires_in?: number };
     if (!data.access_token) throw new Error("Cloud TTS OAuth returned no access token");
-    cloudToken = { value: data.access_token, expires: Date.now() + (data.expires_in ?? 3600) * 1000 };
+    cloudTokens.set(target, { value: data.access_token, expires: Date.now() + (data.expires_in ?? 3600) * 1000 });
     return data.access_token;
-  })().finally(() => { tokenPending = undefined; });
-  return tokenPending;
+  })().finally(() => { tokenRequests.delete(target); });
+  tokenRequests.set(target, request);
+  return request;
 }
 const guruVoices = new Map([
   ["priya", "A"], ["rohit", "B"], ["arjun", "C"],
@@ -1089,7 +1118,10 @@ router.post("/tts", async (req, res) => {
     const models = pinned?.provider === "edge" ? [] : lockedSession ? [lockedSession.model] : guruModels;
     const order = keys.map((_, i) => i).sort((a, b) => Number(b === lockedSession?.keyIndex) - Number(a === lockedSession?.keyIndex));
     const startedAt = Date.now();
-    const deadline = startedAt + (lockedSession ? 2650 : wantStream ? 1850 : 2050);
+    const deadline = startedAt + (lockedSession ? (visual ? 3500 : 2650) : wantStream ? 1850 : 2050);
+    let releaseCaption: (() => void) | undefined;
+    let retryIn = 0;
+    const failuresByRoute = new Set<string>();
     let committed = false;
     let standby: Promise<AudioClip | undefined> | undefined;
     let attempts = 0;
@@ -1139,39 +1171,80 @@ router.post("/tts", async (req, res) => {
         const interactions = /^gemini-3\.8/.test(model);
         const mode: TtsTransportMode = interactions ? "interactions" : "generateContent_plain";
         const cacheId = `guru:${model}:${mode}:${character}:${geminiVoice}:${spokenLanguage}:${cleaned}`;
+        const project = (visual || lockedSession) && /^gemini-3\.8-flash(?:-lite)?-tts$/.test(model)
+          ? cloudProject() : "";
+        const candidates = project ? [...order.slice(0, 1), -1, ...order.slice(1)] : [...order];
+        const routeKey = (index: number) => index === -1 ? "vertex" : keys[index]!;
+        const readyAt = (index: number) => {
+          const key = routeKey(index);
+          return Math.max(guruAuthRetryAt.get(key) ?? 0,
+            endpointCooldownUntil.get(endpointCooldownKey(model, "guru_" + mode, key)) ?? 0);
+        };
+        // A cached greeting must not bind a new learner to a model that cannot
+        // currently answer. Existing sessions can always replay their recordings.
+        if (!lockedSession && !candidates.some(i => readyAt(i) <= Date.now())) continue;
+        if (lockedSession) {
+          const pending = recordingCaption.get(cacheId);
+          if (pending) await pending;
+          if (res.destroyed) return true;
+        }
         const hit = AUDIO_CACHE.get(cacheId);
         if (hit && !res.destroyed) {
           remember(hit);
           sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
           return true;
         }
-        const project=(visual || lockedSession) && model==="gemini-3.8-flash-tts" && vertexNextTry<Date.now() ? cloudProject():"";
-        // A slow Flash request must leave time for Flash-Lite in the same
-        // teacher's voice. Auth, alternate keys and retries share this budget.
+        if (lockedSession && !recordingCaption.has(cacheId)) {
+          let finish!: () => void;
+          recordingCaption.set(cacheId, new Promise<void>(resolve => { finish = resolve; }));
+          releaseCaption = () => {
+            recordingCaption.delete(cacheId);
+            finish();
+          };
+        }
         const modelDeadline = !lockedSession && visual && model === "gemini-3.8-flash-tts" && keys.length
           ? startedAt + 630 : deadline;
-        const candidates=project?[...order.slice(0,1),-1,...order.slice(1)]:order;
-        for (const keyIndex of candidates) {
-          const vertex=keyIndex===-1;
-          const apiKey = vertex?"vertex":keys[keyIndex]!;
-          if ((guruAuthRetryAt.get(apiKey) ?? 0) > Date.now() || isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
+        // Try independent routes first. A final attempt can recover a brief
+        // outage or a short quota window without ever changing the voice.
+        let retry: { index: number; at: number } | undefined;
+        const considerRetry = (index: number, at: number) => {
+          if (lockedSession && at + 350 < deadline && (!retry || at < retry.at)) retry = { index, at };
+        };
+        for (let pos = 0; pos <= candidates.length; pos++) {
+          const lastTry = pos === candidates.length;
+          if (lastTry && !retry) break;
+          const keyIndex = lastTry ? retry!.index : candidates[pos]!;
+          const vertex = keyIndex === -1;
+          const apiKey = routeKey(keyIndex);
+          const next = Math.max(readyAt(keyIndex), lastTry ? retry!.at : 0);
+          if (next > Date.now()) {
+            if (!lastTry || next + 350 >= deadline) {
+              failuresByRoute.add(vertex ? "vertex-wait" : "api-wait");
+              considerRetry(keyIndex, next);
+              continue;
+            }
+            await delay(next - Date.now(), undefined, { signal: close.signal }).catch(() => {});
+            if (close.signal.aborted || readyAt(keyIndex) > Date.now()) break;
+          }
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
           if (backupWins.signal.aborted || remaining < 120 || attempts >= attemptLimit) break search;
-          const firstAudioBudget = Math.min(remaining, modelDeadline - Date.now());
+          // Reserve time for a second route if the first one never responds.
+          const firstAudioBudget = Math.min(remaining, modelDeadline - Date.now(),
+            lockedSession && !attempts ? (visual ? 1850 : 1450) : remaining);
           if (firstAudioBudget < 100 || attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
           attempts++;
           const first = new AbortController();
           const timer = setTimeout(() => first.abort(), firstAudioBudget);
           const label = `${model}:${geminiVoice}(${character})`;
-          const route = { model, mode, keyIndex:vertex?undefined:keyIndex, touched: Date.now() };
+          const route = { model, mode, keyIndex: vertex ? undefined : keyIndex, touched: Date.now() };
           let received = false;
           try {
-            const signal = AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]);
+            const signal = AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : Math.max(3200, remaining))]);
             // The shared token refresh may finish in the background for a
             // later request. Never let it stall this learner's playback.
             const access = vertex ? {project, token: await Promise.race([
-              getCloudTtsToken(),
+              getCloudTtsToken("vertex"),
               new Promise<never>((_, reject) => {
                 if (signal.aborted) reject(signal.reason);
                 else signal.addEventListener("abort", () => reject(signal.reason), {once:true});
@@ -1205,7 +1278,7 @@ router.post("/tts", async (req, res) => {
             if (committed) res.end();
             else {
               remember({ provider: "gemini", voiceLabel: label, route });
-              sendAudio(res, wav, "audio/wav", "gemini", label, { "X-TTS-Mode": mode, "X-TTS-Timing": (Date.now() - startedAt) + "ms" });
+              sendAudio(res, wav, "audio/wav", "gemini", label, { "X-TTS-Mode": vertex ? "vertex" : mode, "X-TTS-Timing": (Date.now() - startedAt) + "ms" });
             }
             return true;
           } catch (err) {
@@ -1216,21 +1289,32 @@ router.post("/tts", async (req, res) => {
             }
             markEndpointCooldown(model, "guru_" + mode, apiKey, err);
             const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
-            if(vertex){
-              if(code==="401"||code==="403"||code==="404")vertexNextTry=Date.now()+10*60_000;
-              if(code && !res.headersSent)res.setHeader("X-Visual-Gemini-Cloud",code);
-              continue;
-            }
-            if (code === "401") guruAuthRetryAt.set(apiKey, Date.now() + 5 * 60_000);
             reason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
-            if (!project && (code === "400" || code === "404")) break;
+            failuresByRoute.add((vertex ? "vertex-" : "api-") + reason);
+            if (vertex && code && !res.headersSent) res.setHeader("X-Visual-Gemini-Cloud", code);
+            if (code === "401") {
+              if (vertex) cloudTokens.delete("vertex");
+              else guruAuthRetryAt.set(apiKey, Date.now() + 5 * 60_000);
+            }
+            if (!lastTry && (!code || /^5/.test(code) || code === "429" || (vertex && code === "401"))) {
+              considerRetry(keyIndex, Math.max(readyAt(keyIndex), Date.now() + 180));
+            }
           } finally {
             clearTimeout(timer);
           }
         }
+        if (lockedSession && candidates.length) {
+          retryIn = Math.max(0, Math.ceil((Math.min(...candidates.map(readyAt)) - Date.now()) / 1000));
+        }
       }
       if (res.destroyed) return true;
-      if (lockedSession) return false;
+      if (lockedSession) {
+        if (retryIn) res.setHeader("Retry-After", String(retryIn));
+        console.warn("[tts] selected Gemini voice unavailable", {
+          model: lockedSession.model, visual, attempts, retryIn, routes: [...failuresByRoute],
+        });
+        return false;
+      }
       if (!pinned) res.setHeader("X-TTS-Fallback", "gemini-" + reason);
       prepareBackup();
       // Once this stream has won, send its buffered beginning and append
@@ -1270,6 +1354,7 @@ router.post("/tts", async (req, res) => {
       return true;
     } finally {
       finished = true;
+      releaseCaption?.();
       clearTimeout(readyTimer);
       clearTimeout(warmup);
       res.off("close", cancel);
