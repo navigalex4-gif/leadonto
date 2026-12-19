@@ -1,3 +1,4 @@
+import { LessonMediaView, useLessonMedia } from "./lesson-studio";
 import { CartoonStage, Recall, useCartoonPlan } from "./cartoon-stage";
 import { recallCard } from "@/lib/cartoon-script";
 import { useState, type ReactNode } from "react";
@@ -207,7 +208,9 @@ export function VisualPopup({ lesson, language, text, close, actions, renderScen
   const generated =
     !!variant || !!lesson.cartoon || (!sceneAvailable && !photo && !realCorrection && !!(line || lesson.meaning));
   const plan = useCartoonPlan(lesson, realCorrection?.say || line, variant, generated);
-  const hasVisual = generated || (!realCorrection && (showPhoto || clip || sceneAvailable));
+  const phrase = realCorrection?.say || line || lesson.title;
+  const media = useLessonMedia(lesson, phrase, plan);
+  const hasVisual = !!media.item || generated || (!realCorrection && (showPhoto || clip || sceneAvailable));
   const definitionGap =
     plan.focus &&
     !lesson.context &&
@@ -220,13 +223,13 @@ export function VisualPopup({ lesson, language, text, close, actions, renderScen
       : undefined;
   const card = generated ? (recallCard(plan) ?? definitionGap) : undefined;
   const remix = () => {
+    media.reset();
     setVariant((n) => n + 1);
     setFormat("motion");
     setQuiz(false);
   };
   const still = generated ? format === "picture" : !!showPhoto;
   const sceneVisible = !!hasVisual && (!quiz || (generated && !!card));
-  const phrase = realCorrection?.say || line || lesson.title;
   const blank = !link && !realCorrection && !lesson.context && recallExample(lesson);
   const parts = !hasVisual && !link && !realCorrection && line ? phraseParts(line) : [];
   const hindi = language === "Hindi";
@@ -255,7 +258,7 @@ export function VisualPopup({ lesson, language, text, close, actions, renderScen
           : lesson.context
             ? "Sentence"
             : "Expression";
-  const offerMotion = !still || (!!link && !generated);
+  const offerMotion = media.item ? media.item.type?.startsWith("video/") : !still || (!!link && !generated);
   return (
     <dialog
       open
@@ -287,7 +290,9 @@ export function VisualPopup({ lesson, language, text, close, actions, renderScen
         data-motion={playing ? "play" : "pause"}
       >
         {sceneVisible &&
-          (generated ? (
+          (media.item && !quiz ? (
+            <LessonMediaView item={media.item} playing={playing} />
+          ) : generated ? (
             <CartoonStage
               plan={plan}
               playing={playing}
@@ -371,6 +376,7 @@ export function VisualPopup({ lesson, language, text, close, actions, renderScen
                 !lesson.word && <p className="lp-tip">{lesson.memoryTip}</p>}
             </>
           )}
+          {!quiz && phrase && media.controls}
         </div>
       </div>
       <footer>

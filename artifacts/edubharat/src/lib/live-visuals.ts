@@ -12,6 +12,7 @@ export type VisualLesson = {
   context?: boolean;
   cartoon?: boolean;
   format?: "gif" | "picture" | "motion";
+  render?: "video" | "picture";
   take?: number;
   subject?: string;
   picture?: LessonPicture;
@@ -282,7 +283,7 @@ export function spokenVisualRequest(text: string) {
 }
 
 export function requestedVisual(text: string): boolean {
-  return /\b(?:cartoons?|comics?|illustrate|gifs?|animations?|(?:show|see|display|give|send|find|need|want|use|using|with) (?:me |us )?(?:an? |the |that |this )?(?:pictures?|photos?|pics?|images?)|(?:picture|photo|pic|image) (?:of|for)|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|फ़?ोटो|तस्वीर|इमेज|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल|कार्टून/i.test(text);
+  return /\b(?:videos?|cartoons?|comics?|illustrate|gifs?|animations?|(?:show|see|display|give|send|find|need|want|use|using|with) (?:me |us )?(?:an? |the |that |this )?(?:pictures?|photos?|pics?|images?)|(?:picture|photo|pic|image) (?:of|for)|animate|animated (?:scene|example|visual|story)|visuali[sz]e|visually|visual (?:explanation|example)|show (?:me )?(?:a |an )?(?:picture|scene|visual|illustration))\b|फ़?ोटो|तस्वीर|इमेज|एनिमेशन|एनीमेशन|चित्र|जीआईएफ|जी आई एफ|जिफ़?|गिफ़?|विज़ुअल|कार्टून/i.test(text);
 }
 
 export function resolveRequestedLesson(student: string, history: ConversationTurn[]): VisualLesson | undefined {

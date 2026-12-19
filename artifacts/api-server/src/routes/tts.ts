@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-gemini-stream-v14";
+const TTS_BUILD = "guru-gemini-visual-v15";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -294,7 +294,7 @@ async function streamGeminiAudioEndpoint(
     body: JSON.stringify(interactions ? {
       model, stream: true, store: false,
       input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
-      response_format: { type: "audio" },
+      response_format: { type: "audio", mime_type: "audio/l16" },
       generation_config: { speech_config: [{ voice }] },
     } : {
       contents: [{ parts: [{ text, ...(useStyle && style ? { speech_metadata: { style } } : {}) }] }],
@@ -907,6 +907,8 @@ router.post("/tts", async (req, res) => {
   // Every named teacher and interviewer keeps one Gemini voice and one model across turns.
   const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
   const guru = req.query.voice === "guru" && guruVoices.has(character);
+  const visual = guru && req.query.lesson === "visual";
+  if (visual) res.setHeader("X-TTS-Lesson", "visual");
   const sessionKey = lockedTutorVoice && typeof voiceSession === "string" && /^[a-zA-Z0-9_-]{10,100}$/.test(voiceSession)
     ? `${voiceSession}:${character}` : null;
   const now = Date.now();
@@ -957,7 +959,7 @@ router.post("/tts", async (req, res) => {
   const cacheKey = preferEdge
     ? edgeKey
     : `gemini:${modelScope}:${modeScope}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-  const cached = AUDIO_CACHE.get(cacheKey);
+  const cached = visual ? undefined : AUDIO_CACHE.get(cacheKey);
   if (cached) {
     remember(cached);
     sendAudio(res, cached.audio, cached.contentType, cached.provider, cached.voiceLabel, {
@@ -1012,6 +1014,7 @@ router.post("/tts", async (req, res) => {
     const models = [...new Set([
       // Keep the tutor's voice fixed, but let a recovered Lite endpoint
       // handle the next turn after a temporary quota or availability issue.
+      ...(visual ? ["gemini-3.8-flash-tts"] : []),
       process.env["GEMINI_TTS_MODEL"]?.trim(), "gemini-3.8-flash-lite-tts",
       lockedSession?.model, "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
     ].filter((m): m is string => !!m && /^gemini-[a-z0-9.-]+$/.test(m)))];
@@ -1034,7 +1037,7 @@ router.post("/tts", async (req, res) => {
       if (!wantStream || committed || finished || res.destroyed || readyTimer) return;
       readyTimer = setTimeout(() => {
         if (!finished && !committed && !res.destroyed) backupWins.abort();
-      }, Math.max(0, startedAt + 800 - Date.now()));
+      }, Math.max(0, startedAt + (visual ? 1380 : 800) - Date.now()));
     };
     const acceptEdgePcm = (data: Buffer) => {
       if (finished || committed || res.destroyed || res.writableEnded) return;
@@ -1088,7 +1091,8 @@ router.post("/tts", async (req, res) => {
           let received = false;
           try {
             const wav = await streamGeminiAudioEndpoint(model, cleaned, geminiVoice,
-              effectiveScriptLang === "English"
+              visual ? "Warm, unhurried and clear, like teaching pronunciation. Emphasize the key phrase with natural pauses."
+              : effectiveScriptLang === "English"
                 ? "Warm conversational Indian English, clear and natural, like a private tutor."
                 : "Speak naturally in " + effectiveScriptLang + " and Indian English, keeping the same voice and reading both languages as written.",
               apiKey, false, () => {

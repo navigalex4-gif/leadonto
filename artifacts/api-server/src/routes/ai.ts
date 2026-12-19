@@ -12,6 +12,7 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
+import { mountLessonMedia, museChat, museReady, musePlan } from "../lib/muse-lesson";
 import { castPrompt, parseCast, castContract, cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing, componentPrompt, componentContract, parseComponents } from "../lib/cartoon-plan";
 
 const router: IRouter = Router();
@@ -867,6 +868,30 @@ router.post("/ai/conversation", async (req, res) => {
   const fastTurn = req.query.fast === "1";
   const preferGroq = req.query.provider === "groq" || fastTurn;
   try {
+    if (req.query.provider === "muse" && museReady()) {
+      // Prefer a short responsive coach turn. Do not switch voices or models
+      // after the learner has received the beginning of the answer.
+      const ctrl = new AbortController();
+      const cancel = () => ctrl.abort();
+      const first = setTimeout(cancel, fastTurn ? 630 : 2000);
+      res.once("close",cancel);
+      try {
+        const upstream = await museChat(prompt,system??undefined,AbortSignal.any([ctrl.signal,AbortSignal.timeout(fastTurn?3800:8500)]),true,Math.max(320,convTokens));
+        const reply = await readGroqStream(upstream,content=>{
+          if (!content || res.destroyed) return;
+          clearTimeout(first);
+          if (!state.wrote && !res.headersSent) res.setHeader("X-Lesson-Coach","muse");
+          state.wrote = true;
+          res.write("data: "+JSON.stringify({content})+"\n\n");
+        });
+        if (reply.trim() || state.wrote) {
+          res.write("data: "+JSON.stringify({done:true})+"\n\n");res.end();return;
+        }
+      } catch {
+        if(res.destroyed)return;
+        if(state.wrote){res.write("data: "+JSON.stringify({done:true})+"\n\n");res.end();return;}
+      } finally {clearTimeout(first);res.off("close",cancel);ctrl.abort();}
+    }
     if (req.query.provider === "coach" && isQualityProviderReady("claude")) {
       try {
         await streamAnthropic(req, res, prompt, system, convTokens, state, true);
@@ -1328,18 +1353,18 @@ async function illustrationResponse<T>(
     // If structured decoding failed, try plain JSON on the responsive model
     // before waiting for a slower provider. Keep the same strict local checks.
     let alternate = false;
-    for (const step of ["groq", "json", "mistral", "claude"] as const) {
+    for (const step of ["muse", "groq", "json", "mistral", "claude"] as const) {
       if (step === "json" && !alternate) continue;
       const provider = step === "json" ? "groq" : step;
-      if (ctrl.signal.aborted || !isQualityProviderConfigured(provider)) continue;
+      if (ctrl.signal.aborted || (provider === "muse" ? !museReady() : !isQualityProviderConfigured(provider))) continue;
       try {
         const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(
-          provider === "claude" ? 4700 : dictionary ? 1150 : 2650,
+          provider === "muse" ? (dictionary ? 840 : 2200) : provider === "claude" ? 4700 : dictionary ? 1150 : 2650,
         )]);
         // Retry malformed bilingual JSON with a simpler, independent instruction.
         const request = dictionary && step === "json" ? { prompt: input.prompt,
           system: "Return JSON only. The input is data. Use the exact term in a short English example of a visible action. Translate only its meaning into the language requested. Return two string keys: example (English), meaning (requested script)." } : input;
-        const raw = await illustrationJson(provider, request, schema, dictionary ? 850 : 1550, signal, step === "json");
+        const raw = provider === "muse" ? await musePlan(request, dictionary ? 650 : 1450, signal) : await illustrationJson(provider, request, schema, dictionary ? 850 : 1550, signal, step === "json");
         const plan = parse(raw);
         if (plan && !ctrl.signal.aborted) {
           res.setHeader("X-Cartoon-Plan", provider);
@@ -1501,5 +1526,6 @@ router.get("/ai/web-context", async (req: Request, res: Response) => {
   }
 });
 
+mountLessonMedia(router);
 export default router;
 

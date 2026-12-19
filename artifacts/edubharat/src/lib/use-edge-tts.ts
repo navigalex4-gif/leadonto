@@ -35,6 +35,7 @@ export type GoogleSpeakOptions = {
   firstAudioTimeoutMs?: number;
   streamAudio?: boolean;
   guruVoice?: boolean;
+  visualLesson?: boolean;
   livePlayback?: LivePlayback;
   onAudioStart?: () => void;
   /**
@@ -162,7 +163,7 @@ const _audioBlobCache = new Map<string, Blob>();
 const _audioBlobInFlight = new Map<string, Promise<Blob | null>>();
 
 function getBlobCacheKey(text: string, language: string, gender: string, options: GoogleSpeakOptions): string {
-  return JSON.stringify([options.guruVoice, options.voiceSession, options.voiceStyle, gender, language, options.speechStyle, options.nativeLanguage, text.trim()]);
+  return JSON.stringify([options.guruVoice, options.visualLesson, options.voiceSession, options.voiceStyle, gender, language, options.speechStyle, options.nativeLanguage, text.trim()]);
 }
 
 function getPlayableAudioCtx(): AudioContext | null {
@@ -653,6 +654,7 @@ function fetchChunkBlob(
 ): Promise<Response> {
   const params = new URLSearchParams();
   if (options.guruVoice) params.set("voice", "guru");
+  if (options.visualLesson) params.set("lesson", "visual");
   if (stream) params.set("stream", "1");
   if (stream || options.livePlayback) params.set("fast", "1");
   const qs = params.toString();

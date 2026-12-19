@@ -284,3 +284,25 @@
   .ct-box .lp-clause {font-size:12px;}
   .ct-box .lp-clauses[data-initial=true]{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);}
 }
+
+/* Optional renders stay with the sentence that requested them. */
+.lp-box .ms-controls {display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px;}
+.lp-box .ms-controls button {background:#f6f5ff;color:#4d387c;border-color:#d8d4f5;font-size:12px;min-height:30px;gap:5px;white-space:nowrap;}
+.lp-box .ms-controls button[aria-pressed=true] {background:#e8e3ff;color:#392475;border-color:#ad9de4}
+.lp-box .ms-controls small {width:100%;font-size:12px;color:#365468;}
+.ms-view{min-width:0;overflow:hidden;border-radius:11px;background:#eef4f7;text-align:center}
+.ms-view img,.ms-view video{display:block;width:100%;height:auto;aspect-ratio:16/9;max-height:32dvh;object-fit:contain;border-radius:10px}
+.ms-view small{font-size:11px;font-weight:600;color:#3b505e;line-height:1.45}
+.ms-shelf{position:relative;flex:none;z-index:26;padding:3px 9px;color:#22315a;display:flex;justify-content:flex-end;}
+.ms-shelf .ms-toggle{display:flex;align-items:center;gap:6px;color:#115e59;padding:4px 10px;border:1px solid #97decf;background:#edfffa;border-radius:20px;font-size:12px;font-weight:700;}
+.ms-shelf section{position:absolute;right:7px;top:100%;width:min(430px,97%);max-height:62dvh;overflow:auto;background:white;border:1px solid #b1d6cd;border-radius:16px;padding:12px;box-shadow:0 8px 36px #19244926;}
+.ms-shelf header{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
+.ms-items{display:grid;gap:4px;padding-top:5px;}
+.ms-items button{font-size:13px;text-align:left;overflow-wrap:anywhere;border-radius:8px;padding:7px;}
+.ms-items button[aria-pressed=true]{background:#e8f7f3}
+.ms-items b{color:#116152;text-transform:capitalize;}
+@media(max-width:640px){
+.lp-box .ms-controls{gap:4px;margin-top:5px}
+.lp-box .ms-controls button{padding:3px 6px;min-height:27px;font-size:11px}
+.lp-box .ms-view{width:min(100%,33dvh);margin:auto}
+}

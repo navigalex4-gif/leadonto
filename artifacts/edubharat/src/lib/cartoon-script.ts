@@ -108,6 +108,7 @@ export const objects = [
   "banana",
   "orange",
   "icecream",
+  "meal",
   "sandwich",
   "cake",
   "pizza",
@@ -263,6 +264,10 @@ const objectWords: Rules<Prop> = [
   ["apple", /apples?/],
   ["carrot", /carrots?/],
   ["orange", /oranges?|tangerines?/],
+  [
+    "meal",
+    /breakfast|lunch|dinner|poha|parathas?|dosa\w*|idlis?|chapatis?|roti\w*|upma|rice|cereal|puri|oats|eggs?/,
+  ],
   ["sandwich", /sandwich\w*|burger\w*|toast/],
   ["cake", /cakes?|birthday|cupcakes?/],
   ["pizza", /pizza\w*/],
@@ -709,6 +714,16 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
     !urgent
   )
     action = "travel";
+  if (
+    !bad &&
+    /\b(?:had|ate|eating|having|have|eats?)\b/i.test(phrase) &&
+    things.some((o) => o.id === "meal") &&
+    !urgent &&
+    !task
+  ) {
+    action = "eat";
+    if (!propWord || prop === "cup" || prop === "meal") prop = "meal";
+  }
   if (action === "spill" && prop !== "cup") prop = "cup";
   if (action === "wait" && !things.length) prop = "clock";
   const second = things.find((o) => o.id !== prop)?.id;
@@ -797,6 +812,21 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
           [0, 0, 69, 66, 2, 7],
         ]
       : undefined;
+  if (action === "eat" && prop === "meal" && !bad)
+    return {
+      seed,
+      actor,
+      action,
+      prop,
+      place: place ?? "kitchen",
+      mood: "delighted",
+      end: "proud",
+      phrase,
+      focus,
+      cue: /breakfast/i.test(phrase) ? "Breakfast time!" : "Time to eat!",
+      payoff: /\bhad\b/i.test(phrase) ? "Had means ate here." : "One bite at a time.",
+      exact: true,
+    };
   const pivot = lesson.link?.reason || "";
   const cue = pivot ? lesson.link!.result : "";
   const payoff = pivot ? "because " + pivot : "";

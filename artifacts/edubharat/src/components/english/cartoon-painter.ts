@@ -170,6 +170,22 @@ class Art {
           this.curve(gold, 12, -21, -1, 3, 32, 19, -20);
           this.line(brown, 5, 19, -20, 21, -25);
           break;
+        case "meal":
+          this.oval(0, 6, 34, 14, sky, ink);
+          this.oval(0, 3, 33, 13, milk, ink);
+          if (/\b(?:parathas?|rotis?|chapatis?|dosa\w*)\b/i.test(p.phrase)) {
+            for (let i = 0; i < 3; i++) this.oval(-3, -3 * i, 22, 10, gold, brown, 1.6);
+            for (const x of [-14, -7, 2, 9]) this.oval(x, -6 + Math.sin(x) * 4, 2, 1.2, brown);
+          } else {
+            this.oval(0, -2, 23, 10, /rice/i.test(p.phrase) ? milk : gold, orange, 1.7);
+            for (let i = 0; i < 21; i++)
+              this.oval(18 * Math.sin(31 * i), -3 + 6 * Math.cos(18 * i), 2.4, 2, [leaf, orange, milk][i % 3]!);
+            if (/\beggs?\b/i.test(p.phrase)) {
+              this.oval(0, -6, 17, 9, snow, ink, 1.4);
+              this.oval(1, -7, 7, 5, gold);
+            }
+          }
+          break;
         case "sandwich":
           this.box(-26, -18, 52, 35, 16, orange, ink);
           this.box(-27, -5, 54, 14, 6, brown, ink);
@@ -1106,6 +1122,19 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
       px = 209;
       py = 131 + 2 * b;
       tilt = 6 * w;
+      if (action === "eat" && prop === "meal") {
+        x = 132;
+        a.box(67, 158, 242, 17, 5, brown, ink);
+        a.thing("meal", 223, 142, 1.18, 0, p);
+        const lift = (1 - Math.cos(f * 2)) / 2;
+        const sx = 215 - 80 * lift,
+          sy = 135 - 45 * lift;
+        a.line(ink, 5, 174, 126 + 2 * b, sx, sy);
+        a.oval(sx, sy, 10, 5, sky, ink, 1.8);
+        if (lift < 0.92 && Math.sin(f * 2) > 0) a.oval(sx, sy - 4, 8, 4, gold);
+        draw = false;
+        break;
+      }
       if (action === "eat" || action === "drink") {
         px -= 29 * r;
         py -= 29 * r;

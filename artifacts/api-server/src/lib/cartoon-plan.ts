@@ -105,6 +105,7 @@ const objects = [
   "banana",
   "orange",
   "icecream",
+  "meal",
   "sandwich",
   "cake",
   "pizza",
