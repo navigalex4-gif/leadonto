@@ -1122,6 +1122,19 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
       px = 209;
       py = 131 + 2 * b;
       tilt = 6 * w;
+      if (action === "work" && prop === "meal") {
+        x = 127;
+        a.box(69, 161, 253, 32, 6, brown, ink);
+        a.oval(218, 157, 40, 9, orange, ink);
+        a.box(179, 121, 77, 33, 9, red, ink);
+        a.oval(217, 121, 39, 10, milk, ink);
+        a.oval(217, 122, 33, 7, gold);
+        a.line(brown, 7, 166, 125, 217 + 14 * w, 121 + 4 * b);
+        for (let n = 0; n < 3; n++)
+          a.curve(milk, 4, 195 + n * 20, 105, 183 + n * 20 + 10 * w, 95, 195 + n * 20, 75 + 3 * b);
+        draw = false;
+        break;
+      }
       if (action === "eat" && prop === "meal") {
         x = 132;
         a.box(67, 158, 242, 17, 5, brown, ink);
@@ -1284,6 +1297,12 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
   if (action === "swim") {
     a.box(0, 117, 384, 99, 0, "#46bddf");
     for (let i = 0; i < 8; i++) a.oval(i * 56 + 9 * w, 123, 31, 12, "#46bddf");
+  }
+  if (action === "react" && /\bmiss (?:my|the) boss\b/i.test(p.phrase)) {
+    a.oval(222, 74, 6, 6, milk);
+    a.oval(240, 61, 9, 9, milk);
+    a.oval(294, 67, 45, 52, milk, navy, 2);
+    a.hero("person", 294, 109, 0.56, 3 * w, -1, "calm", "meet", f, blue);
   }
   const lucky = action === "find" && prop === "money" && p.second === "key";
   if (lucky && impact < 0.6) {

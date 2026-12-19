@@ -812,6 +812,72 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
           [0, 0, 69, 66, 2, 7],
         ]
       : undefined;
+  if (!bad && /\b(?:join(?:ed|ing)?|attend(?:ed|ing)?) (?:a |the |this |our )?meeting\b/i.test(phrase))
+    return {
+      seed,
+      actor,
+      action: "meet",
+      prop: "none",
+      place: "office",
+      mood: start,
+      end: "delighted",
+      cue: "The meeting starts.",
+      payoff: "Glad to join you!",
+      phrase,
+      focus,
+      exact: true,
+    };
+  if (!bad && /\bmiss (?:my|the) boss\b/i.test(phrase))
+    return {
+      seed,
+      actor,
+      action: "react",
+      prop: "none",
+      place: "office",
+      mood: "sad",
+      end: "sad",
+      cue: "I miss my boss.",
+      payoff: "I wish they were here.",
+      phrase,
+      focus,
+      exact: true,
+    };
+  if (
+    !bad &&
+    /\b(?:go|travel|fly|going|travelling|traveling|flying) to (?:[a-z]+ )?[a-z]+\b/i.test(phrase) &&
+    !/\b(?:work|home|school|shop|bed|sleep|office|college)\b/i.test(phrase) &&
+    !things.length &&
+    /\b(?:travel|fly|india|airport|abroad|flight)\b/i.test(phrase)
+  )
+    return {
+      seed,
+      actor,
+      action: "travel",
+      prop: "plane",
+      place: "airport",
+      mood: "excited",
+      end: "delighted",
+      cue: "",
+      payoff: "",
+      phrase,
+      focus,
+      exact: true,
+    };
+  if (!bad && /\b(?:like|love|enjoy) cooking\b/i.test(phrase))
+    return {
+      seed,
+      actor,
+      action: "work",
+      prop: "meal",
+      place: "kitchen",
+      mood: "curious",
+      end: "proud",
+      cue: "Cooking",
+      payoff: "Ready to serve!",
+      phrase,
+      focus,
+      exact: true,
+    };
   if (action === "eat" && prop === "meal" && !bad)
     return {
       seed,

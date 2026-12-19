@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Clapperboard, ImagePlus, LoaderCircle, Play, X } from "lucide-react";
-import type { CartoonPlan } from "@/lib/cartoon-script";
+import { refinedPlan, type CartoonPlan } from "@/lib/cartoon-script";
 import type { VisualLesson } from "@/lib/live-visuals";
 import { paintCartoon } from "./cartoon-painter";
 import { makeMedia } from "./cartoon-media";
@@ -80,6 +80,7 @@ async function produce(item: Item, lesson: VisualLesson, plan: CartoonPlan) {
   const change = (update: Partial<Item>) => {
     if (!ctrl.signal.aborted) publish(jobs.map((it) => (it.id === item.id ? { ...it, ...update } : it)));
   };
+  let usePlanner = false;
   try {
     const request = await fetch(endpoint, {
       method: "POST",
@@ -95,6 +96,7 @@ async function produce(item: Item, lesson: VisualLesson, plan: CartoonPlan) {
       }),
     });
     if (!request.ok) throw Error();
+    usePlanner = true;
     const id = (await request.json()).id;
     if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error();
     const end = Date.now() + (kind === "picture" ? 74000 : 348000);
@@ -114,12 +116,48 @@ async function produce(item: Item, lesson: VisualLesson, plan: CartoonPlan) {
       if (!r.ok) throw Error();
       const blob = await r.blob();
       if (ctrl.signal.aborted) return;
-      if (blob.type !== (kind === "video" ? "video/mp4" : "image/webp")) throw Error();
+      if (
+        kind === "video"
+          ? blob.type !== "video/mp4"
+          : !["image/png", "image/webp", "image/jpeg"].includes(blob.type)
+      )
+        throw Error();
       change({ url: URL.createObjectURL(blob), type: blob.type, source: "Muse" });
       return;
     }
     throw Error();
   } catch {
+    if (ctrl.signal.aborted) return;
+    // Text-only Muse projects can direct the scene even when the
+    // native image/video model is missing. The browser encodes it.
+    let directed = false;
+    if (usePlanner && !plan.ai && !/\b(?:my name is|account number|password|my address)\b|@/i.test(line)) {
+      try {
+        const r = await fetch(endpoint.replace(/lesson-media$/, "cartoon"), {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(3100)]),
+          body: JSON.stringify({
+            focus: plan.focus || lesson.title,
+            phrase: line,
+            meaning: lesson.context ? "" : lesson.meaning,
+            variation: lesson.take ?? 0,
+            drawTarget: plan.drawTarget,
+            ...(plan.exact ? { action: plan.action, prop: plan.prop } : {}),
+          }),
+        });
+        if (r.status === 200) {
+          const scene = refinedPlan(await r.json(), { ...plan, focus: plan.focus || lesson.title });
+          if (scene) {
+            plan = scene;
+            directed = r.headers.get("x-cartoon-plan") === "muse";
+          }
+        }
+      } catch {
+        /* The current lesson remains available offline. */
+      }
+    }
     if (ctrl.signal.aborted) return;
     try {
       const blob =
@@ -130,7 +168,7 @@ async function produce(item: Item, lesson: VisualLesson, plan: CartoonPlan) {
         change({
           url: URL.createObjectURL(blob),
           type: blob.type,
-          source: blob.type === "image/gif" ? "Local GIF" : "Local",
+          source: directed ? "Muse plan" : blob.type === "image/gif" ? "Local GIF" : "Local",
         });
     } catch {
       change({ error: "Media unavailable. Replay the lesson." });
@@ -159,7 +197,12 @@ export function useLessonMedia(lesson: VisualLesson, line: string, plan: Cartoon
   const request = (kind: Kind) => setId(start(kind, line, lesson, plan));
   // Only explicit media requests start paid rendering, once per lesson.
   useEffect(() => {
-    if (lesson.render && line) setId(start(lesson.render, line, lesson, plan));
+    if (lesson.render && line) {
+      // Existing photo cards and exported PNGs remain in place. The
+      // optional render also appears in the shelf as it finishes.
+      if (lesson.render === "picture" && lesson.picture) return;
+      setId(start(lesson.render, line, lesson, plan));
+    }
   }, [lesson.render, line, lesson.title]);
   const item = items.find((it) => it.id === id && it.line === line);
   const controls = (
@@ -194,7 +237,12 @@ export function useLessonMedia(lesson: VisualLesson, line: string, plan: Cartoon
       )}
     </div>
   );
-  return { controls, item: item?.url ? item : undefined, reset: () => setId("") };
+  const preserve =
+    lesson.render === "picture" &&
+    item?.kind === "picture" &&
+    lesson.format === "picture" &&
+    item.source !== "Muse";
+  return { controls, item: item?.url && !preserve ? item : undefined, reset: () => setId("") };
 }
 export function LessonMediaView({ item, playing = true }: { item: Item; playing?: boolean }) {
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
@@ -211,11 +259,13 @@ export function LessonMediaView({ item, playing = true }: { item: Item; playing?
         <img src={item.url} alt={item.line} />
       )}
       <small>
-        {item.source === "Muse"
-          ? "Muse"
-          : item.source === "Local GIF"
-            ? "GIF preview · Muse unavailable"
-            : "On-device preview · Muse unavailable"}
+        {item.source === "Muse plan"
+          ? "Muse storyboard · On-device animation"
+          : item.source === "Muse"
+            ? "Muse"
+            : item.source === "Local GIF"
+              ? "GIF preview · Muse unavailable"
+              : "On-device preview · Muse unavailable"}
       </small>
     </div>
   );

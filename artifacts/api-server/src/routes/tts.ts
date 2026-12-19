@@ -285,13 +285,17 @@ async function streamGeminiAudioEndpoint(
   onPcmChunk: (chunk: Buffer) => void,
   signal: AbortSignal,
   interactions = false,
+  vertex?: {project:string;token:string},
 ): Promise<Buffer> {
   const base = "https://generativelanguage.googleapis.com/v1beta/";
-  const url = base + (interactions ? "interactions" : `models/${model}:streamGenerateContent?alt=sse`);
+  const url = vertex ? "https://aiplatform.googleapis.com/v1/projects/"+encodeURIComponent(vertex.project)+"/locations/global/publishers/google/models/"+model+":streamGenerateContent?alt=sse" : base + (interactions ? "interactions" : `models/${model}:streamGenerateContent?alt=sse`);
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-    body: JSON.stringify(interactions ? {
+    headers: { "Content-Type": "application/json", ...(vertex?{Authorization:"Bearer "+vertex.token}:{"x-goog-api-key":apiKey}) },
+    body: JSON.stringify(vertex ? {
+      contents:[{role:"user",parts:[{text,speechMetadata:{style}}]}],
+      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice}}}
+    } : interactions ? {
       model, stream: true, store: false,
       input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
       response_format: { type: "audio", mime_type: "audio/l16" },
@@ -813,6 +817,14 @@ const CLOUD_LOCALES: Record<string, string> = {
   Marathi: "mr-IN", Gujarati: "gu-IN", Kannada: "kn-IN", Malayalam: "ml-IN",
   Punjabi: "pa-IN", Urdu: "ur-IN", Odia: "or-IN", Assamese: "as-IN",
 };
+let vertexNextTry = 0;
+function cloudProject(){
+  try{
+    const raw=process.env["GOOGLE_CLOUD_TTS_SERVICE_ACCOUNT_JSON"]||process.env["GOOGLE_TTS_SERVICE_ACCOUNT_JSON"]||process.env["GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON"];
+    const project=raw && JSON.parse(raw).project_id;
+    return typeof project==="string" && /^[a-z][a-z0-9-]{4,61}$/.test(project)?project:"";
+  }catch{return "";}
+}
 let cloudToken: { value: string; expires: number } | undefined;
 let tokenPending: Promise<string> | undefined;
 async function getCloudTtsToken(): Promise<string> {
@@ -1076,8 +1088,11 @@ router.post("/tts", async (req, res) => {
           sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
           return true;
         }
-        for (const keyIndex of order) {
-          const apiKey = keys[keyIndex]!;
+        const project=visual && model==="gemini-3.8-flash-tts" && vertexNextTry<Date.now() ? cloudProject():"";
+        const candidates=project?[...order.slice(0,1),-1,...order.slice(1)]:order;
+        for (const keyIndex of candidates) {
+          const vertex=keyIndex===-1;
+          const apiKey = vertex?"vertex":keys[keyIndex]!;
           if ((guruAuthRetryAt.get(apiKey) ?? 0) > Date.now() || isEndpointCoolingDown(model, "guru_" + mode, apiKey)) continue;
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
@@ -1087,9 +1102,10 @@ router.post("/tts", async (req, res) => {
           const first = new AbortController();
           const timer = setTimeout(() => first.abort(), remaining);
           const label = `${model}:${geminiVoice}(${character})`;
-          const route = { model, mode, keyIndex, touched: Date.now() };
+          const route = { model, mode, keyIndex:vertex?undefined:keyIndex, touched: Date.now() };
           let received = false;
           try {
+            const access=vertex?{project,token:await getCloudTtsToken()}:undefined;
             const wav = await streamGeminiAudioEndpoint(model, cleaned, geminiVoice,
               visual ? "Warm, unhurried and clear, like teaching pronunciation. Emphasize the key phrase with natural pauses."
               : effectiveScriptLang === "English"
@@ -1107,13 +1123,13 @@ router.post("/tts", async (req, res) => {
                 res.setHeader("X-TTS-Provider", "gemini");
                 res.setHeader("X-TTS-Voice", label);
                 res.setHeader("X-TTS-Model", label);
-                res.setHeader("X-TTS-Mode", "stream_" + mode);
+                res.setHeader("X-TTS-Mode", vertex?"stream_vertex":"stream_" + mode);
                 res.setHeader("X-TTS-Build", TTS_BUILD);
                 res.setHeader("X-TTS-TTFB", (Date.now() - reqStartedAt) + "ms");
                 res.setHeader("X-Accel-Buffering", "no");
               }, data => {
                 if (committed && !res.writableEnded && !res.destroyed) res.write(data);
-              }, AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions);
+              }, AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions,access);
             if (res.destroyed) return true;
             saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
             if (committed) res.end();
@@ -1130,9 +1146,14 @@ router.post("/tts", async (req, res) => {
             }
             markEndpointCooldown(model, "guru_" + mode, apiKey, err);
             const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
+            if(vertex){
+              if(code==="401"||code==="403"||code==="404")vertexNextTry=Date.now()+10*60_000;
+              if(code && !res.headersSent)res.setHeader("X-Visual-Gemini-Cloud",code);
+              continue;
+            }
             if (code === "401") guruAuthRetryAt.set(apiKey, Date.now() + 5 * 60_000);
             reason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
-            if (code === "400" || code === "404") break;
+            if (!project && (code === "400" || code === "404")) break;
           } finally {
             clearTimeout(timer);
           }

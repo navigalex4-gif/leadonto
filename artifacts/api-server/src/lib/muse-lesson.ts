@@ -13,6 +13,7 @@ type Job = {
   expires: number;
   status: "pending" | "ready" | "failed";
   type?: string;
+  model?: string;
   data?: Buffer;
   code?: number;
 };
@@ -48,15 +49,95 @@ async function request(path: string, group: string, signal: AbortSignal, body?: 
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!r.ok) {
-    void r.body?.cancel().catch(() => {});
+    const err = (await r.json().catch(() => null)) as { error?: { code?: unknown; type?: unknown } } | null;
+    const detail = [err?.error?.code, err?.error?.type]
+      .filter((value) => typeof value === "string" && /^[a-z_]{2,42}$/.test(value))
+      .join(" ");
     if ([401, 402, 403, 429].includes(r.status))
       until.set(group, Date.now() + (r.status === 429 ? 45_000 : 240_000));
     // Never log prompts, credentials or raw provider responses.
-    console.warn("[lesson-muse] " + group + " HTTP " + r.status);
+    console.warn("[lesson-muse] " + group + " HTTP " + r.status + " " + detail);
     throw Object.assign(Error("Generation unavailable"), { status: r.status });
   }
   return r;
 }
+
+// Discover the public model IDs available to this project. A model missing
+// from one account must not disable a different family that it can access.
+type Capability = "photo" | "video" | "coach" | "plan";
+const defaults: Record<Capability, string[]> = {
+  photo: ["muse-image-2.0", "muse-image-1.0"],
+  video: ["muse-video-2.0"],
+  coach: ["muse-ember-1.1", "muse-ember-1.0", "muse-spark-1.3"],
+  plan: ["muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1"],
+};
+const unavailable = new Map<string, number>();
+export function selectMuse(kind: Capability, catalog?: string[]) {
+  if (!catalog?.length) return defaults[kind];
+  const groups =
+    kind === "photo"
+      ? ["image"]
+      : kind === "video"
+        ? ["video"]
+        : kind === "coach"
+          ? ["ember", "spark"]
+          : ["spark", "ember"];
+  return groups.flatMap((family) =>
+    catalog
+      .filter((m) => new RegExp("^muse-" + family + "(?:-\\d+(?:\\.\\d+)?)?(?:-preview)?$").test(m))
+      .sort((a, b) => b.localeCompare(a, "en", { numeric: true })),
+  );
+}
+let catalog: string[] | undefined;
+let expires = 0,
+  refreshing: Promise<void> | undefined;
+function discover() {
+  if (!key() || expires > Date.now()) return;
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    try {
+      const r = await request("/models", "catalog", AbortSignal.timeout(4200));
+      const json = (await r.json()) as { data?: { id?: string }[] };
+      const found = (json.data ?? []).flatMap((row) =>
+        typeof row.id === "string" && /^muse-[a-z0-9.-]{1,60}$/i.test(row.id) ? [row.id] : [],
+      );
+      if (found.length) catalog = found;
+      expires = Date.now() + 900000;
+      console.info("[lesson-muse] available " + found.slice(0, 24).join(","));
+    } catch {
+      expires = Date.now() + 120000;
+    } finally {
+      refreshing = undefined;
+    }
+  })();
+  return refreshing;
+}
+if (key() && process.env.NODE_ENV !== "test") void discover();
+
+async function withModel(
+  kind: Capability,
+  signal: AbortSignal,
+  submit: (model: string) => Promise<globalThis.Response>,
+) {
+  const checking = discover();
+  if (checking && kind !== "coach" && kind !== "plan") await checking;
+  const ids = selectMuse(kind, catalog);
+  let tried = 0;
+  for (const model of ids) {
+    if (signal.aborted || tried >= 2) break;
+    if ((unavailable.get(model) ?? 0) > Date.now()) continue;
+    tried++;
+    try {
+      const response = await submit(model);
+      return { model, response };
+    } catch (err) {
+      if ((err as { status?: number }).status !== 404) throw err;
+      unavailable.set(model, Date.now() + 900000);
+    }
+  }
+  throw Object.assign(Error("Model not enabled"), { status: 404 });
+}
+
 export async function museChat(
   prompt: string,
   system: string | undefined,
@@ -66,16 +147,24 @@ export async function museChat(
 ) {
   if (!allowance("all", "chat", Number(process.env.MUSE_DAILY_TEXT) || 1400))
     throw Object.assign(Error("Limit"), { status: 429 });
-  return request("/chat/completions", "chat", signal, {
-    model: stream ? "muse-ember-1.1" : "muse-spark-1.3",
-    messages: [
-      { role: "system", content: (system ?? "").slice(0, 8800) },
-      { role: "user", content: prompt.slice(-3400) },
-    ],
-    reasoning_effort: "minimal",
-    max_tokens: Math.min(tokens, 1650),
-    stream,
+  const result = await withModel(stream ? "coach" : "plan", signal, async (model) => {
+    const base = {
+      model,
+      messages: [
+        { role: "system", content: (system ?? "").slice(0, 8800) },
+        { role: "user", content: prompt.slice(-3400) },
+      ],
+      max_tokens: Math.min(tokens, 1650),
+      stream,
+    };
+    try {
+      return await request("/chat/completions", "chat", signal, { ...base, reasoning_effort: "minimal" });
+    } catch (e) {
+      if ((e as { status?: number }).status !== 400 || signal.aborted) throw e;
+      return request("/chat/completions", "chat", signal, base);
+    }
   });
+  return result.response;
 }
 export async function musePlan(input: { prompt: string; system: string }, tokens: number, signal: AbortSignal) {
   const r = await museChat(input.prompt, input.system, signal, false, tokens);
@@ -116,28 +205,38 @@ async function render(job: Job, s: Lesson) {
   try {
     let bytes: Buffer;
     if (s.kind === "picture") {
-      const r = await request("/images/generations", "picture", AbortSignal.timeout(65000), {
-        model: "muse-image-2.0",
-        prompt,
-        size: "768x432",
-        output_format: "webp",
-        response_format: "b64_json",
-        safety_identifier,
-      });
+      const deadline = AbortSignal.timeout(65000);
+      const { response: r, model: chosen } = await withModel("photo", deadline, (model) =>
+        request("/images/generations", "picture", deadline, {
+          model,
+          prompt,
+          ...(model.includes("image-2") ? { size: "768x432", output_format: "webp" } : {}),
+          response_format: "b64_json",
+          safety_identifier,
+        }),
+      );
+      job.model = chosen;
       const b = ((await r.json()) as { data?: { b64_json?: string }[] }).data?.[0]?.b64_json;
       if (!b || b.length > 8000000) throw Error();
       bytes = Buffer.from(b, "base64");
-      if (bytes.subarray(0, 4).toString() !== "RIFF" || bytes.subarray(8, 12).toString() !== "WEBP") throw Error();
-      job.type = "image/webp";
+      if (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP")
+        job.type = "image/webp";
+      else if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") job.type = "image/png";
+      else if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") job.type = "image/jpeg";
+      else throw Error();
     } else {
-      const r = await request("/videos", "video", AbortSignal.timeout(18000), {
-        model: "muse-video-2.0",
-        prompt,
-        ratio: "16:9",
-        resolution: "720p",
-        duration: 4,
-        safety_identifier,
-      });
+      const deadline = AbortSignal.timeout(18000);
+      const { response: r, model: chosen } = await withModel("video", deadline, (model) =>
+        request("/videos", "video", deadline, {
+          model,
+          prompt,
+          ratio: "16:9",
+          resolution: "720p",
+          duration: 4,
+          safety_identifier,
+        }),
+      );
+      job.model = chosen;
       let state = (await r.json()) as { id: string; status: string };
       if (!state.id || !/^[\w.-]{1,160}$/.test(state.id) || state.id.includes("..")) throw Error();
       const path = "/videos/" + state.id;
@@ -244,7 +343,7 @@ export function mountLessonMedia(router: Router) {
       return;
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Lesson-Source", job.kind === "video" ? "muse-video-2.0" : "muse-image-2.0");
+    res.setHeader("X-Lesson-Source", job.model ?? "muse");
     res.type(job.type).send(job.data);
   });
 }
