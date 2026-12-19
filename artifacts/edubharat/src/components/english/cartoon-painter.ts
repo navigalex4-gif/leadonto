@@ -1123,6 +1123,30 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
           a.line(blue, 2, 167, 160, 168 + 68 * progress, 160);
         }
       }
+      if (action === "work" && /\b(?:fix(?:es|ed|ing)?|repair\w*|mend\w*)\b/i.test(p.phrase)) {
+        x = 123;
+        px = 227;
+        py = 126;
+        tilt = 0;
+        size = 1.1;
+        if (prop === "lightbulb") {
+          if (impact > 0.35) {
+            a.star(px, py - 10, 44 + 3 * w, gold, 12);
+            a.oval(px, py - 10, 35, 35, "#fff2a0");
+          }
+          a.box(px - 12, py + 8, 24, 22, 4, ink);
+          a.oval(px, py - 8, 25, 25, impact > 0.35 ? "#fff9ce" : "#9faac2", ink);
+          a.line(ink, 2.7, px - 5, py + 10, px - 9, py - 10, px, py - 4, px + 9, py - 10, px + 5, py + 10);
+          draw = false;
+        }
+        a.group(149, 142, 1, -18 + 13 * b + impact * 30, () => {
+          a.line(ink, 9, 0, 0, 51, 0);
+          a.line(sky, 5, 0, 0, 51, 0);
+          a.oval(51, 0, 10, 10, sky, ink, 2.3);
+          a.path([51, 0, 63, -6, 63, 6], ink);
+        });
+        spark = impact > 0.6;
+      }
       if (action === "play") {
         px = 235;
         py = 155 - 47 * Math.abs(b);

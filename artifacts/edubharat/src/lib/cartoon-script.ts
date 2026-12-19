@@ -664,7 +664,8 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
       "sneeze",
     ].includes(x.id),
   );
-  const actionWord = urgent ?? verbsIn[0];
+  const task = verbsIn.find((v) => v.id === "work" && /^(?:fix|repair|mend)/i.test(v.word));
+  const actionWord = urgent ?? task ?? verbsIn[0];
   const abstract =
     !!focus &&
     !lesson.picture &&
@@ -815,6 +816,25 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
       focus,
       exact: true,
     };
+  if (action === "work" && /\b(?:fix(?:es|ed|ing)?|repair\w*|mend\w*)\b/i.test(phrase) && !bad) {
+    const lamp = prop === "lightbulb";
+    return {
+      seed,
+      actor,
+      action,
+      prop,
+      second,
+      drawTarget,
+      place: place ?? "home",
+      mood: "determined",
+      end: "proud",
+      cue: lamp ? "The light is out." : "It’s broken.",
+      payoff: lamp ? "The light is back on!" : "It works again!",
+      phrase,
+      focus,
+      exact: !drawTarget,
+    };
+  }
   const lucky = /^serendipity$/i.test(focus) && /\bcoin\b/i.test(phrase) && /\bkeys\b/i.test(phrase);
   if (lucky)
     return {
@@ -917,7 +937,13 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
   }
   const main = matches(species, local.phrase)[0]?.id;
   const specific = matches(objectWords, local.phrase)[0];
-  const keep = (local.exact || !!(local.cue && local.payoff)) && local.action !== "think";
+  // A generated definition can be abstract, but its example still names a
+  // specific object and action. Never replace a repair with a balancing gag.
+  const explicitAction =
+    !!specific &&
+    matches(verbs, local.phrase).some((hit) => hit.id === local.action) &&
+    !/\b(?:never|not|didn.t|couldn.t|don.t|without)\b/i.test(local.phrase);
+  const keep = (local.exact || explicitAction || !!(local.cue && local.payoff)) && local.action !== "think";
   if (local.stamp && v.prop !== "custom") return;
   const action = keep ? local.action : (v.action as Action);
   const sameAction = action === v.action && (!specific || !keep || v.prop === local.prop);
@@ -926,11 +952,11 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
     ai: true,
     actor: main ?? (v.actor as Actor),
     action,
-    place: matches(placeWords, local.phrase)[0]?.id ?? (v.place as Stage),
+    place: matches(placeWords, local.phrase)[0]?.id ?? (keep && local.cue ? local.place : (v.place as Stage)),
     mood: matches(moodWords, local.phrase)[0]?.id ?? (v.mood as Mood),
     end: keep ? local.end : (v.end as Mood),
     prop: (specific || local.cue) && keep ? local.prop : (v.prop as Prop),
-    stamp: stamp ?? local.stamp,
+    stamp: local.prop !== "custom" && keep && specific ? undefined : (stamp ?? local.stamp),
     cue: local.cue || (sameAction ? (v.cue as string) : ""),
     payoff: local.payoff || (sameAction ? (v.payoff as string) : ""),
   };

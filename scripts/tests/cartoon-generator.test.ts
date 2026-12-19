@@ -23,6 +23,8 @@ import {
   sketchContract,
   drawingPrompt,
   parseDrawing,
+  parseComponents,
+  componentPrompt,
 } from "../../artifacts/api-server/src/lib/cartoon-plan";
 import { CartoonGif } from "../../artifacts/edubharat/src/components/english/cartoon-media";
 
@@ -344,4 +346,54 @@ test("single wheel and rider stay connected with and without model support", () 
   const model = refinedPlan(parseDrawing(JSON.stringify({ parts }), req), plan)!;
   assert.equal(model.stamp?.[0]?.[4], model.stamp?.[0]?.[5]);
   assert.deepEqual([model.actor, model.action, model.place, model.ai], ["bear", "travel", "forest", true]);
+});
+
+test("generated definitions protect the concrete action when the model suggests an unrelated scene", () => {
+  const user = "What does resourceful mean?";
+  const example = "She used her resourceful skills to fix the broken lamp with a paperclip.";
+  const parsed = parseWord(JSON.stringify({ meaning: "Solving problems with what you have", example }), {
+    term: "resourceful",
+    language: "English",
+  })!;
+  assert.equal(parsed.example, "She found a resourceful way to fix the broken lamp with a paperclip.");
+  const turn = wordScene(parsed.term, parsed.meaning, parsed.example);
+  const v = illustrationFor(turn, user, [])!;
+  const p = createPlan(v, v.example);
+  const suggestion = {
+    anchor: "resourceful",
+    actor: "fox",
+    action: "juggle",
+    place: "park",
+    prop: "ball",
+    mood: "calm",
+    end: "surprised",
+    cue: "Three go up.",
+    payoff: "Catch them.",
+  };
+  const improved = refinedPlan(suggestion, p)!;
+  assert.deepEqual([improved.action, improved.prop], ["work", "lightbulb"]);
+  assert(!/three|catch/i.test(improved.cue + improved.payoff));
+});
+test("the design of wheels and fruit changes with the generated components", () => {
+  const spec = {
+    form: "single wheel",
+    size: "large",
+    surface: "smooth",
+    top: "none",
+    main: "blue",
+    trim: "navy",
+    accent: "red",
+  };
+  for (const name of ["unicycle", "scooter", "skateboard", "tricycle", "pineapples", "pears", "grapes"]) {
+    const request = componentPrompt({ name })!;
+    const data = parseComponents(JSON.stringify(spec), request)!;
+    assert(data?.stamp.length >= 2, name);
+    for (const part of data.stamp)
+      assert(
+        part.length % 2 === 0 && part.length <= 18 && part.every((n) => n >= 0 && n <= 100 && Number.isInteger(n)),
+      );
+    assert.notDeepEqual(parseComponents(JSON.stringify({ ...spec, main: "orange" }), request)?.stamp, data.stamp);
+    assert(!parseComponents(JSON.stringify({ ...spec, main: "bad" }), request));
+  }
+  assert(!componentPrompt({ name: "teapot" }));
 });

@@ -12,7 +12,7 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
-import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing } from "../lib/cartoon-plan";
+import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing, componentPrompt, componentContract, parseComponents } from "../lib/cartoon-plan";
 
 const router: IRouter = Router();
 
@@ -1366,6 +1366,11 @@ async function illustrationResponse<T>(
 router.post("/ai/cartoon", async (req, res) => {
   const drawing = drawingPrompt(req.body ?? {});
   if (drawing) {
+    const parts = componentPrompt(drawing);
+    if (parts) {
+      await illustrationResponse(res, parts, componentContract, raw => parseComponents(raw, parts));
+      return;
+    }
     await illustrationResponse(res, drawing, drawingContract, raw => parseDrawing(raw, drawing));
     return;
   }
