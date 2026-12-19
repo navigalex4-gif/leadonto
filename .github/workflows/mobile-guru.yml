@@ -195,3 +195,157 @@ jobs:
             }finally{audio.kill();await browser.close()}
           })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
           JS
+  lesson:
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    steps:
+      - name: Prepare synthetic microphone and audio monitor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils fonts-noto-core
+          npm install --no-save playwright-core@1.56.1
+
+
+
+
+      - name: Check progression, visual speech, Muse image and video recovery
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=teacher
+          pactl set-default-sink teacher
+          node <<'JS'
+          const {chromium}=require('playwright-core'),fs=require('fs'),{spawn}=require('child_process');
+          (async()=>{
+            const browser=await chromium.launch({channel:'chrome',ignoreDefaultArgs:['--mute-audio'],args:['--autoplay-policy=no-user-gesture-required']});
+            const p=await browser.newPage({viewport:{width:360,height:740},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+            const audio=spawn('parec',['--device=teacher.monitor','--format=s16le','--rate=16000','--channels=1','--latency-msec=20']);
+            let end=0,turn=0,results=[],reports=[];
+            audio.stdout.on('data',b=>{
+              if(!end)return;
+              let sum=0;for(let i=0;i+1<b.length;i+=2)sum+=b.readInt16LE(i)**2;
+              if(Math.sqrt(sum/(b.length/2))>110){
+                const elapsed=Date.now()-end;
+                results.push(elapsed);console.log('OUTPUT',turn,elapsed);end=0;
+              }
+            });
+            p.on('console',async msg=>{
+              if(msg.text().includes('voice-latency')&&!msg.text().includes('first-reply-audio'))console.log('TEST app',msg.text(),await msg.args()[1]?.jsonValue());if(msg.text().includes('first-reply-audio')){
+                const info=await msg.args()[1].jsonValue();reports.push(info.elapsedMs);console.log('APP',JSON.stringify(info));
+              }
+            });
+            p.on('response', async r=>{if(['/api/ai/cartoon','/api/ai/illustrated-word'].includes(new URL(r.url()).pathname)){console.log('TEST planner HTTP',r.status(),r.headers()['x-cartoon-plan'],(await r.text().catch(()=>"")).slice(0,380));}});
+            p.on('requestfailed',r=>console.log('API',new URL(r.url()).pathname,r.failure()?.errorText));
+            p.on('response',async r=>{const u=new URL(r.url());if(u.pathname==='/api/stt'){try{const data=await r.json();console.log('TEST STT',data.text||data.transcript,JSON.stringify(Object.keys(data)),r.request().timing().responseEnd)}catch{}}if(/^\/api\/(stt|ai|tts)/.test(u.pathname)) console.log('API',u.pathname,r.status(),r.headers()['x-tts-provider'],r.headers()['x-tts-cache'],r.headers()['x-tts-ttfb']||r.headers()['x-tts-timing'],r.headers()['x-tts-voice'],r.headers()['x-tts-mode'],r.headers()['x-tts-fallback'],u.searchParams.get('voice'),r.headers()['x-tts-build'])});
+            await p.exposeFunction('finishedInput',(i,t)=>{turn=i;end=t;console.log('INPUT_END',turn,t)});
+            const student=[];
+            await p.addInitScript(wavs=>{
+              let index=0;
+              const ctx=new AudioContext(),mic=ctx.createMediaStreamDestination();
+              navigator.mediaDevices.getUserMedia=async()=>{await ctx.resume();return mic.stream.clone()};
+              const clips=wavs.map(w=>ctx.decodeAudioData(Uint8Array.from(atob(w),c=>c.charCodeAt(0)).buffer));
+              const orig=MediaRecorder.prototype.start;
+              MediaRecorder.prototype.start=function(...args){
+                const ret=orig.apply(this,args);
+                if(!args.length||index>=clips.length)return ret;
+                const i=index++;
+                setTimeout(async()=>{
+                  const src=ctx.createBufferSource();src.buffer=await clips[i];src.connect(mic);
+                  const samples=src.buffer.getChannelData(0);let n=samples.length-1;
+                  while(n>0&&Math.abs(samples[n])<0.015)n--;
+                  const at=Date.now()+Math.round(n*1000/ctx.sampleRate);
+                  src.start();setTimeout(()=>window.finishedInput(i+1,at),Math.max(0,at-Date.now()));
+                },1400);return ret;
+              };
+            },student);
+            try{
+              await p.goto('https://leadonto.com/english-guru/app?lang=Hindi',{waitUntil:'domcontentloaded'});
+              const start=p.locator('.guru-call-controls button:has(.lucide-phone-call)').or(p.getByRole('button',{name:/Start Live Call|लाइव कॉल|लाइव बातचीत|लाइव शुरू/})).first();
+              console.log('STATE',(await p.locator('body').innerText()).slice(0,420).replace(/\s+/g,' '));await start.first().waitFor({timeout:12000});
+              await p.waitForTimeout(3000);
+              await start.click();
+              await p.waitForTimeout(2500);
+              if(await start.isVisible())await start.click();
+          
+              const box=p.locator('[data-testid=guru-latest-conversation]');
+              const visual=async label=>{
+                let info=await box.evaluate(el=>{
+                  const v=el.querySelector('[aria-label="Visual explanation"]');
+                  const m=v?.querySelector('img,svg[role="img"],canvas:not([hidden])');const scene=v?.querySelector('.ct-scene')?.dataset;
+                  const r=(m||v?.querySelector('.lp-clauses'))?.getBoundingClientRect();
+                  const top=document.querySelector('.guru-call-controls')?.getBoundingClientRect().bottom;
+                  const bottom=document.querySelector('.guru-reply-form')?.getBoundingClientRect().top;
+                  const visible=!!r&&r.width>20&&r.height>30&&r.top>=(top??0)-2&&r.bottom<=(bottom??innerHeight)+2;
+                  return {visible,action:scene?.action,prop:scene?.prop,actor:scene?.actor,maker:scene?.maker,place:scene?.place,picture:m?.getAttribute('data-picture'),popup:v?.getAttribute('data-focus'),links:v?.querySelector('.lp-clauses')?.innerText.replace(/\s+/g,' '),source:m?.getAttribute('src')||m?.getAttribute('aria-label'),top,bottom,y:r?.y,h:r?.height,scroll:document.documentElement.scrollWidth,screen:innerWidth,latest:el.innerText.slice(0,300).replace(/\s+/g,' ')};
+                });
+                console.log('TEST',label,JSON.stringify(info));if(label.startsWith('speech'))console.log('TEST transcript',(await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,760));return info;
+              };
+              const input=p.locator('.guru-reply-form input');
+              const submit=p.locator('.guru-reply-form button[type=submit]');
+              const failures=[];
+              let voice=0,jobs=0;
+              p.on('response',r=>{
+                const u=new URL(r.url());
+                if(u.searchParams.get('lesson')==='visual'){
+                   if(r.status()===200 &&r.headers()['x-tts-lesson']==='visual')voice++;
+                   console.log("NARRATE",r.status(),r.headers()['x-tts-lesson'],r.headers()['x-tts-provider'],r.headers()['x-tts-fallback']);
+                }
+                if(u.pathname==='/api/ai/lesson-media'){
+                  if(r.status()===202)jobs++;
+                  console.log('MEDIA start',r.status());
+                }
+                if(u.pathname==='/api/ai/conversation')console.log('COACH',r.status(),r.headers()['x-lesson-coach']||'backup');
+                if(r.headers()['x-lesson-source'])console.log('MEDIA result',r.headers()['x-lesson-source']);
+              });
+              const tryTurn=async (step,phrase,required)=>{
+                await input.fill(phrase,{timeout:19000});
+                await submit.click({timeout:32000});
+                await p.waitForTimeout(780);
+                if(required)await box.getByText(required).first().waitFor({timeout:3850}).catch(()=>{});
+                const x=await visual('lesson'+step);
+                if(!x.latest || required&&!required.test(x.latest)||/Use because to give a reason|example from your day|try adding a reason/i.test(x.latest))failures.push(step);
+                return x;
+              }
+              const first=await tryTurn(0,'This morning, I had breakfast.',/what did you have for breakfast/i);
+              if(first.action!=='eat'||first.prop!=='meal'||first.place!=='kitchen'||!first.visible)failures.push('meal');
+              console.log("SNAP-breakfast",(await box.locator('dialog').screenshot({type:'jpeg',quality:72,scale:'css',timeout:4200})).toString('base64'));
+              const video=box.getByRole('button',{name:'Create video',exact:true});
+              const picture=box.getByRole('button',{name:'Muse picture',exact:true});
+              await video.click({timeout:5000});await p.waitForTimeout(500);
+              await picture.click({timeout:5000});await p.waitForTimeout(450);
+              await box.getByRole('button',{name:'Hear slowly',exact:true}).click({timeout:6500});
+              await p.waitForTimeout(1750);
+              await tryTurn(1,'Poha and tea.',/poha and tea/i);
+              await tryTurn(2,'computer system',/computer/i);
+              await tryTurn(3,'typing',/typing/i);
+              await tryTurn(4,'I am very glad to join the meeting.',/discuss in the meeting/i);
+              await tryTurn(5,'I was late because I missed the bus. What does it mean?',/बस छूट/);
+              await tryTurn(6,'I miss the boss. What is boss?',/boss/i);
+              await tryTurn(7,'I was miss. अरे आगे बढ़ो यार, हो गया.',/अब नया सवाल/);
+              await tryTurn(8,'mera naam Priya hai aur mujhe cooking karna pasand hai.',/like to cook/i);
+              await tryTurn(9,'मुझे भारत जाना है।',/want to go to India/i);
+              await tryTurn(10,'यूनिवर्सिटी',/university/i);
+              await tryTurn(11,'I enjoy growing vegetables on my balcony.',null);
+              await p.waitForTimeout(4200);
+              console.log("COACH-ANSWER",(await box.innerText()).replace(/\s+/g,' ').slice(0,250));
+              await input.fill("Hold.");await submit.click({timeout:28000});await p.waitForTimeout(1050);
+              const paused=(await p.locator('.guru-call-controls').first().innerText()).replace(/\s+/g,' ');
+              console.log("PAUSED",paused);
+              if(!/resume|जारी|फिर से|चालू करें/i.test(paused)&&!(await p.getByRole("button",{name:/Resume/i}).count()))failures.push("pause");
+              if(!voice||jobs!==2)failures.push("media or voice dispatch");
+              const shelf=p.locator('.ms-shelf');
+              await shelf.locator('.ms-toggle').click({timeout:6500});
+              await shelf.locator('.ms-toggle').filter({hasText:/2 ready/}).waitFor({timeout:325000}).catch(()=>{});
+              for(const kind of ['picture','video']){
+                const btn=shelf.locator('.ms-items button').filter({hasText:kind==='video'?/Video/:/Picture/}).first();
+                await btn.click({timeout:4000});
+                await p.waitForTimeout(1400);
+                const v=await shelf.evaluate(el=>{const x=el.querySelector('img,video');const meta=el.querySelector('.ms-view');return [meta?.dataset.source,x?.nodeName,x?.naturalWidth||x?.videoWidth,x?.duration,x?.currentTime,document.documentElement.scrollWidth]});
+                console.log('MOVIE',kind,JSON.stringify(v));
+                if(v[2]<50||!v[2]||kind==='video'&&v[1]!=='VIDEO')failures.push(kind);
+                if(v[0]!=='Muse')failures.push(kind+' provider');
+                if(v[2])console.log('SNAP-'+kind,(await shelf.locator('.ms-view').first().screenshot({type:'jpeg',quality:68,scale:'css',timeout:5000})).toString('base64'));
+              }
+              console.log("FINAL",JSON.stringify({failures,voice,jobs}));if(failures.length)process.exitCode=1;
+            }finally{audio.kill();await browser.close()}
+          })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
+          JS
