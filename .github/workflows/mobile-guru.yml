@@ -193,3 +193,4 @@ jobs:
             }finally{audio.kill();await browser.close()}
           })().catch(e=>{console.error('ERROR',e.message);process.exit(1)})
           JS
+# Repeat monitoring at the deployed revision
