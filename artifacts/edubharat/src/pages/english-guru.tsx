@@ -1266,13 +1266,16 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     return () => clearInterval(id);
   }, [liveChat, convFlowState, hintMs]);
 
-  // Sync tutor to profile when profile changes externally
+  // Initial profile hydration may select the saved teacher. After the learner
+  // starts, only the teacher picker may change the speaker.
+  const teacherSelected = useRef(false);
   useEffect(() => {
+    if (teacherSelected.current || liveChat || convHistoryRef.current.some(turn => turn.role === "user")) return;
     const byId = TUTORS.find(t => t.id === profile.preferredTutor);
     const byStyle = TUTORS.find(t => t.voiceStyle === profile.voiceStyle);
     const preferred = byId ?? byStyle;
     if (preferred && preferred.id !== tutorId) setTutorId(preferred.id);
-  }, [profile.preferredTutor, profile.voiceStyle, tutorId]);
+  }, [profile.preferredTutor, profile.voiceStyle, tutorId, liveChat]);
 
   const speak = useCallback((text: string, language = uiLang, onEnd?: () => void, opts: GoogleSpeakOptions = {}) => {
     const t = stripMarkdownForSpeech(text)
@@ -1288,6 +1291,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
       onAudioError: setVoiceError,
       ...opts,
       guruVoice: true,
+      nativeLanguage: opts.nativeLanguage ?? (uiLang !== "English" ? uiLang : undefined),
       streamAudio: liveChatRef.current,
       firstAudioTimeoutMs: liveChatRef.current ? 4_000 : undefined,
       voiceGender: opts.voiceGender ?? tutor.voiceGender,
@@ -1332,6 +1336,7 @@ function EnglishGuruContent({ embedded = false }: { embedded?: boolean }) {
     unlockAudio();
     cancelActiveTurn();
     const generation = liveTurnGenerationRef.current;
+    teacherSelected.current = true;
     setTutorId(id);
     updateProfile({ voiceStyle: t.voiceStyle as typeof profile.voiceStyle, voiceGender: t.voiceGender, preferredTutor: id });
     // Keep the lesson, prior turns, suggestions and translation context intact.
@@ -2500,6 +2505,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
       livePausedRef.current = false;
       setConvFlowState("idle");
       silenceProbeCountRef.current = 0;
+      synth.resetVoiceSession();
       setSessionSeed(seed => seed + 1);
       if (hadActivity) setShowSessionSummary(true);
       return;
@@ -2635,6 +2641,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
   useEffect(() => {
     stopLiveRef.current = () => {
       flushGuestActiveTime();
+      synth.resetVoiceSession();
       setLiveChat(false);
       setLivePaused(false);
       livePausedRef.current = false;
@@ -3738,6 +3745,8 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                     </Button>
                     <Button variant="ghost" size="sm" className="ml-auto h-9 px-3 text-xs text-slate-600 hover:text-slate-900"
                       onClick={() => {
+                        cancelActiveTurn();
+                        synth.resetVoiceSession();
                         setConvHistory([teacherTurn(activeScenarioObj.id === "intro" ? intro : activeScenarioObj.firstLine, true)]);
                         setSuggestions(getScenarioRepliesForLanguage(activeScenarioObj.id, activeScenarioObj.replies, uiLang));
                         setShowNativeFor({});
@@ -3750,7 +3759,6 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
                         void endLiveBlock(liveIdRef.current ?? undefined);
                         liveIdRef.current = null;
                         setLiveChat(false);
-                        speech.stop();
                         setConvFlowState("idle");
                       }}>
                       {copy.startFreshLabel}
