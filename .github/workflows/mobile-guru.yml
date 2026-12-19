@@ -300,7 +300,7 @@ jobs:
                 const u=new URL(r.url());
                 if(u.searchParams.get('lesson')==='visual'){
                    if(r.status()===200 &&r.headers()['x-tts-lesson']==='visual')voice++;
-                   console.log("NARRATE",r.status(),r.headers()['x-tts-lesson'],r.headers()['x-tts-provider'],r.headers()['x-tts-fallback'],r.headers()['x-visual-gemini-cloud']);
+                   console.log("NARRATE",r.status(),r.headers()['x-tts-voice'],r.headers()['x-tts-ttfb'],r.headers()['x-tts-build'],r.headers()['x-tts-lesson'],r.headers()['x-tts-provider'],r.headers()['x-tts-fallback'],r.headers()['x-visual-gemini-cloud']);
                 }
                 if(u.pathname==='/api/ai/lesson-media'){
                   if(r.status()===202)jobs++;
@@ -372,6 +372,8 @@ jobs:
     steps:
       - name: Test the desktop conversation and lesson controls at 1366 by 768
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core
           npm install --no-save playwright-core@1.56.1
           node <<'JS'
           const { chromium }=require("playwright-core");
