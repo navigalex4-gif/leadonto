@@ -122,14 +122,14 @@ jobs:
               console.log('RESULT',JSON.stringify({results,reports}));
               const input=p.locator('.guru-reply-form input');
               const submit=p.locator('.guru-reply-form button[type=submit]');
-              for(const [i,phrase] of ['Show me a GIF of a nervous person.','Show me a picture of a job interview.','तेज़ बारिश का GIF दिखाओ','Show an animation of the ball rolling under the table.','What does because mean?', 'I stayed home because it was raining.','Show a funny cartoon of a rabbit juggling carrots at the beach.','Show a GIF of a fox jumping over a puddle in the park.','Show me a picture of a penguin reading a book in the library.', 'Show me a cartoon of a panda playing a violin at the beach.', 'What does serendipity mean?', 'What does resourceful mean?', 'Show me a cartoon of a bear riding a unicycle in the forest.', 'Show me a cartoon of a fox juggling pineapples in the kitchen.'].entries()) {
+              for(const [i,phrase] of ['Show me a GIF of a nervous person.','Show me a picture of a job interview.','तेज़ बारिश का GIF दिखाओ','Show an animation of the ball rolling under the table.','What does because mean?', 'I stayed home because it was raining.','Show a funny cartoon of a rabbit juggling carrots at the beach.','Show a GIF of a fox jumping over a puddle in the park.','Show me a picture of a penguin reading a book in the library.', 'Show me a cartoon of a panda playing a violin at the beach.', 'What does serendipity mean?', 'What does resourceful mean?', 'Show me a cartoon of a bear riding a unicycle in the forest.', 'Show me a cartoon of a fox juggling pineapples in the kitchen.', 'Show me a cartoon of a panda fixing a broken lamp at home.'].entries()) {
                 await input.fill(phrase);
                 await submit.click({timeout:24000});
                 await p.waitForTimeout(850);
                 if(i===5)await box.locator('dialog[open]').waitFor({timeout:6500}).catch(()=>{});
                 if(i===7||i===8)await box.locator('img[data-generated]').waitFor({timeout:7200}).catch(()=>{});
                 if(i===11)await box.locator('[data-focus="Resourceful"]').waitFor({timeout:7000}).catch(()=>{});
-                if(i>=10)await box.locator('[data-maker="planned"]').waitFor({timeout:7700}).catch(()=>{});
+                if(i>=10&&i<14)await box.locator('[data-maker="planned"]').waitFor({timeout:7700}).catch(()=>{});
                 const current=await visual('exact'+i);
                 if(i===6){
                   if(current.actor!=="rabbit"||current.action!=="juggle"||current.prop!=="carrot")process.exitCode=1;
@@ -151,6 +151,7 @@ jobs:
                 if(i===11&&(current.popup!=='Resourceful'||!/resourceful/i.test(current.source)||!/[\u0900-\u097f]/.test(current.latest)))process.exitCode=1;
                 if(i===12&&(current.actor!=='bear'||current.place!=='forest'||current.prop!=='custom'||current.maker!=='planned'))process.exitCode=1;
                 if(i===13&&(current.actor!=='fox'||current.place!=='kitchen'||current.action!=='juggle'||current.prop!=='custom'||current.maker!=='planned'))process.exitCode=1;
+                if(i===14&&(current.actor!=="panda"||current.action!=="work"||current.prop!=="lightbulb"))process.exitCode=1;
                 if(!current.visible||current.scroll>current.screen)process.exitCode=1;
                 if(i===0) {
                   if(!current.source?.includes('feel-nervous.gif')) process.exitCode=1;
@@ -161,8 +162,8 @@ jobs:
                 if([4,5].includes(i) && (!current.links||!current.links.includes('because')))process.exitCode=1;
                 if(i===5 && !/What did you do at home/i.test(current.latest))process.exitCode=1;
                 if(i===5 && (!current.links?.includes('stayed home')||!current.source?.includes('rain.gif')))process.exitCode=1;
-                if(current.popup && [10,11,12,13].includes(i))await p.waitForTimeout(550);
-                if(current.popup && [10,11,12,13].includes(i))console.log('SNAPmobile-'+i,(await box.locator('dialog').first().screenshot({type:'jpeg',quality:62,scale:'css',timeout:5500})).toString('base64'));
+                if(current.popup && [11,12,13,14].includes(i))await p.waitForTimeout(550);
+                if(current.popup && [11,12,13,14].includes(i))console.log('SNAPmobile-'+i,(await box.locator('dialog').first().screenshot({type:'jpeg',quality:62,scale:'css',timeout:5500})).toString('base64'));
                 if(i===10){
                   await box.getByRole('button',{name:'Quiz',exact:true}).click({timeout:4200});
                   const testWord=box.locator('.ct-recall input');
