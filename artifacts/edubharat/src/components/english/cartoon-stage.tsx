@@ -32,6 +32,9 @@ export function useCartoonPlan(lesson: Illustrated, line: string, variant: numbe
         body: JSON.stringify({
           focus: local.focus,
           drawTarget: local.drawTarget,
+          ...(local.focus && local.prop !== "none" && local.prop !== "custom" && (local.cue || local.exact)
+            ? { action: local.action, prop: local.prop }
+            : {}),
           phrase: local.phrase,
           meaning: lesson.context ? "" : lesson.meaning.slice(0, 170),
           variation: variant + (lesson.take ?? 0),

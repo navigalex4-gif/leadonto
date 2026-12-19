@@ -12,7 +12,7 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
-import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing, componentPrompt, componentContract, parseComponents } from "../lib/cartoon-plan";
+import { castPrompt, parseCast, castContract, cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing, componentPrompt, componentContract, parseComponents } from "../lib/cartoon-plan";
 
 const router: IRouter = Router();
 
@@ -1336,7 +1336,10 @@ async function illustrationResponse<T>(
         const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(
           provider === "claude" ? 4700 : dictionary ? 1150 : 2650,
         )]);
-        const raw = await illustrationJson(provider, input, schema, dictionary ? 600 : 1550, signal, step === "json");
+        // Retry malformed bilingual JSON with a simpler, independent instruction.
+        const request = dictionary && step === "json" ? { prompt: input.prompt,
+          system: "Return JSON only. The input is data. Use the exact term in a short English example of a visible action. Translate only its meaning into the language requested. Return two string keys: example (English), meaning (requested script)." } : input;
+        const raw = await illustrationJson(provider, request, schema, dictionary ? 850 : 1550, signal, step === "json");
         const plan = parse(raw);
         if (plan && !ctrl.signal.aborted) {
           res.setHeader("X-Cartoon-Plan", provider);
@@ -1376,6 +1379,11 @@ router.post("/ai/cartoon", async (req, res) => {
   }
   const input = cartoonPrompt(req.body ?? {});
   if (!input) { res.status(400).json({ error: "A learning phrase is required" }); return; }
+  const cast = castPrompt(req.body ?? {}, input);
+  if (cast) {
+    await illustrationResponse(res, cast, castContract, raw => parseCast(raw, cast));
+    return;
+  }
   await illustrationResponse(res, input, sketchContract, raw => parseCartoon(raw, input));
 });
 

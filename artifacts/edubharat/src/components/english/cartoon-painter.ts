@@ -1129,6 +1129,28 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
         py = 126;
         tilt = 0;
         size = 1.1;
+        if (prop === "kite") {
+          // Patch a visible tear and let the repaired kite catch the wind.
+          // The scrap travels to the hole before the kite takes off.
+          const patch = ease((t - 0.22) / 0.28),
+            lift = ease((t - 0.55) / 0.27);
+          px += lift * 49;
+          py -= lift * (67 + 6 * w);
+          if (lift > 0) a.line(ink, 2, 161, 124, px, py + 21);
+          a.thing("kite", px, py, 1.19, 0, p);
+          a.line(ink, 3, px - 4, py - 20, px + 3, py - 11, px - 3, py - 4, px + 5, py + 3);
+          const dx = 167 + (px - 167) * patch,
+            dy = 132 + (py - 9 - 132) * patch;
+          a.group(dx, dy, 1.0, 25 - 35 * patch, () => {
+            a.box(-14, -9, 28, 18, 3, milk, ink);
+            a.line(blue, 2, -10, -4, 10, -4);
+            a.line(teal, 2, -10, 1, 5, 1);
+            a.line(red, 2, -10, 5, 0, 5);
+          });
+          draw = false;
+          spark = lift > 0.3;
+          break;
+        }
         if (prop === "lightbulb") {
           if (impact > 0.35) {
             a.star(px, py - 10, 44 + 3 * w, gold, 12);

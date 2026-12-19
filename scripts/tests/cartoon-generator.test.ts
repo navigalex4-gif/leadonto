@@ -17,6 +17,8 @@ import {
 import { teacherTurn, quickLesson } from "../../artifacts/edubharat/src/lib/live-visuals";
 import {
   cartoonPrompt,
+  castPrompt,
+  parseCast,
   parseCartoon,
   parseWord,
   wordPrompt,
@@ -396,4 +398,55 @@ test("the design of wheels and fruit changes with the generated components", () 
     assert(!parseComponents(JSON.stringify({ ...spec, main: "bad" }), request));
   }
   assert(!componentPrompt({ name: "teapot" }));
+});
+test("a dictionary outage keeps the English adjective and demonstrates how the problem is solved", async (t) => {
+  const stub = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  for (const term of ["resourceful", "ingenious", "inventive"]) {
+    const turn = await illustratedWord("", term, "Hindi", 1000);
+    assert(turn);
+    const scene = illustrationFor(turn, "What does " + term + " mean?", [])!;
+    const p = createPlan(scene, scene.example);
+    assert.deepEqual([p.prop, p.action, p.exact], ["kite", "work", true]);
+    assert.match(p.payoff, /old ticket/);
+    assert.equal(recallCard(p)?.answer.toLowerCase(), term);
+    assert.match(scene.meaning, /[\u0900-\u097f]/);
+    stub.mock.mockImplementation(async () => {
+      throw Error("offline");
+    });
+  }
+});
+test("a translation fallback retains the English target and the definition separately", () => {
+  const text = "किसी काम को धैर्य और लगन से करने वाला।";
+  const lesson = illustrationFor({ role: "ai", text }, "What does diligent mean?", [])!;
+  assert.equal(lesson.subject, "Diligent");
+  const spoken = teacherTurn(text, true, "What does diligent mean?");
+  const generated = illustrationFor(spoken, "What does diligent mean?", [])!;
+  assert.equal(generated.subject, "Diligent");
+  assert.equal(generated.meaning, text);
+  assert.equal(lesson.meaning, text);
+  assert.equal(lesson.context, false);
+});
+test("an existing scenario can be recast without a model rewriting the source or drawing", () => {
+  const input = {
+    focus: "Serendipity",
+    phrase: "I found a gold coin while looking for my keys. Pure serendipity!",
+    action: "find",
+    prop: "money",
+  };
+  const cast = castPrompt(input, cartoonPrompt(input))!;
+  const perf = {
+    actor: "fox",
+    place: "home",
+    mood: "curious",
+    end: "delighted",
+    cue: "Where are my keys?",
+    payoff: "A gold coin!",
+    action: "juggle",
+    prop: "ball",
+    anchor: "Wrong",
+  };
+  const plan = parseCast(JSON.stringify(perf), cast)!;
+  assert.deepEqual([plan.actor, plan.anchor, plan.action, plan.prop], ["fox", "Serendipity", "find", "money"]);
+  assert(!parseCast(JSON.stringify({ ...perf, mood: "invalid" }), cast));
+  assert(!castPrompt({ ...input, prop: "custom" }, cartoonPrompt(input)));
 });

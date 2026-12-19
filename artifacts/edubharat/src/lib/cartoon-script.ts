@@ -541,6 +541,21 @@ export function illustrationFor(
   )
     line = asked;
   if (custom || !old) item.example = line;
+  // If only a native-language gloss was available, never use it as the
+  // English example. Retain the term and its gloss for the recall exercise.
+  const missingTerm = !old?.cartoon && !item.link && !item.picture && !item.contrast && definitionFocus(student);
+  if (
+    missingTerm &&
+    /[\u0900-\u0DFF\u0600-\u06FF]/u.test(reply) &&
+    (!/[a-z]{2}/i.test(line) || line.toLowerCase() === missingTerm) &&
+    !example
+  ) {
+    item.title = missingTerm[0]!.toUpperCase() + missingTerm.slice(1);
+    item.context = false;
+    item.meaning = reply;
+    item.cartoon = true;
+    item.example = line = item.title;
+  }
   if (item.picture && local && !item.link && !example && line.toLowerCase().includes(item.title.toLowerCase()))
     item.example = line;
   const n = history.filter((t) => t.role === "ai" && t.visual).length;
@@ -818,6 +833,7 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
     };
   if (action === "work" && /\b(?:fix(?:es|ed|ing)?|repair\w*|mend\w*)\b/i.test(phrase) && !bad) {
     const lamp = prop === "lightbulb";
+    const patch = prop === "kite" && /\b(?:torn|tear|tape|wrapper|patch|ticket|paper)\b/i.test(phrase);
     return {
       seed,
       actor,
@@ -828,8 +844,14 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
       place: place ?? "home",
       mood: "determined",
       end: "proud",
-      cue: lamp ? "The light is out." : "It’s broken.",
-      payoff: lamp ? "The light is back on!" : "It works again!",
+      cue: patch ? "There’s a tear in the kite!" : lamp ? "The light is out." : "It’s broken.",
+      payoff: patch
+        ? /\bticket\b/i.test(phrase)
+          ? "An old ticket makes a patch!"
+          : "Patched up and flying again!"
+        : lamp
+          ? "The light is back on!"
+          : "It works again!",
       phrase,
       focus,
       exact: !drawTarget,
@@ -1151,6 +1173,25 @@ export function instantWord(student: string, language: string) {
   }
   return;
 }
+// A last resort when the dictionary is unavailable. A concrete situation
+// illustrates the shared sense, while each word keeps its own definition.
+function wordFallback(term: string, language: string) {
+  if (language !== "English" && language !== "Hindi") return;
+  const repairs: Record<string, [string, string]> = {
+    resourceful: ["Good at solving problems with what you have", "जो मौजूदा साधनों से समस्या का हल निकाल ले"],
+    inventive: ["Good at coming up with new ideas", "नए तरीके सोचने वाला"],
+    clever: ["Quick to think of a good solution", "अच्छा हल जल्दी सोच लेने वाला"],
+    ingenious: ["Especially clever at finding unusual solutions", "अनोखा और समझदारी भरा हल निकालने वाला"],
+    creative: ["Able to imagine and make new things", "नए विचारों से कुछ बनाने वाला"],
+  };
+  if (!Object.hasOwn(repairs, term)) return;
+  const sense = repairs[term]!;
+  return wordScene(
+    term,
+    sense[language === "Hindi" ? 1 : 0],
+    "My " + term + " friend fixed a torn kite with an old bus ticket.",
+  );
+}
 export async function illustratedWord(base: string, term: string, language: string, timeout: number) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -1162,7 +1203,7 @@ export async function illustratedWord(base: string, term: string, language: stri
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ term, language }),
     });
-    if (result.status !== 200) return;
+    if (result.status !== 200) return wordFallback(term, language);
     const data = await result.json();
     if (
       data?.term === term &&
@@ -1179,5 +1220,5 @@ export async function illustratedWord(base: string, term: string, language: stri
   } finally {
     clearTimeout(timer);
   }
-  return;
+  return wordFallback(term, language);
 }
