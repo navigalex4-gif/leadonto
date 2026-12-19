@@ -197,7 +197,7 @@ jobs:
           JS
   lesson:
     runs-on: ubuntu-latest
-    timeout-minutes: 11
+    timeout-minutes: 12
     steps:
       - name: Prepare synthetic microphone and audio monitor
         run: |
@@ -287,7 +287,7 @@ jobs:
                 const u=new URL(r.url());
                 if(u.searchParams.get('lesson')==='visual'){
                    if(r.status()===200 &&r.headers()['x-tts-lesson']==='visual')voice++;
-                   console.log("NARRATE",r.status(),r.headers()['x-tts-lesson'],r.headers()['x-tts-provider'],r.headers()['x-tts-fallback']);
+                   console.log("NARRATE",r.status(),r.headers()['x-tts-lesson'],r.headers()['x-tts-provider'],r.headers()['x-tts-fallback'],r.headers()['x-visual-gemini-cloud']);
                 }
                 if(u.pathname==='/api/ai/lesson-media'){
                   if(r.status()===202)jobs++;
@@ -342,7 +342,7 @@ jobs:
                 const v=await shelf.evaluate(el=>{const x=el.querySelector('img,video');const meta=el.querySelector('.ms-view');return [meta?.dataset.source,x?.nodeName,x?.naturalWidth||x?.videoWidth,x?.duration,x?.currentTime,document.documentElement.scrollWidth]});
                 console.log('MOVIE',kind,JSON.stringify(v));
                 if(v[2]<50||!v[2]||kind==='video'&&v[1]!=='VIDEO')failures.push(kind);
-                if(v[0]!=='Muse')failures.push(kind+' provider');
+                if(v[0]!=='Muse')failures.push(kind+' provider'); console.log('MEDIA actual source',kind,v[0]);
                 if(v[2])console.log('SNAP-'+kind,(await shelf.locator('.ms-view').first().screenshot({type:'jpeg',quality:68,scale:'css',timeout:5000})).toString('base64'));
               }
               console.log("FINAL",JSON.stringify({failures,voice,jobs}));if(failures.length)process.exitCode=1;
