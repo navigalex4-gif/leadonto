@@ -797,12 +797,18 @@ async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<type
   let audio: Buffer;
   try {
     if (guru && !onPcm) {
-      // A preloaded follow-up sometimes stalls. Retry within the same 2.8 s
-      // budget, with a new worker request id. Never retry audible PCM here.
+      // Keep the original clip eligible while a stalled request retries once.
+      // Only complete clips can race. PCM may already be playing.
+      const first = runEdgeWorkerRequest({ text, voice }, 3_750);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const retry = new Promise<void>((start) => {
+        timer = setTimeout(start, 1_200);
+        void first.catch(() => start());
+      }).then(() => runEdgeWorkerRequest({ text, voice }, 2_550));
       try {
-        audio = await runEdgeWorkerRequest({ text, voice }, 1_350);
-      } catch {
-        audio = await runEdgeWorkerRequest({ text, voice }, 1_450);
+        audio = await Promise.any([first, retry]);
+      } finally {
+        clearTimeout(timer);
       }
     } else {
       audio = await runEdgeWorkerRequest({ text, voice }, onPcm ? 4_000 : fast ? 3_500 : 9_500, onPcm);

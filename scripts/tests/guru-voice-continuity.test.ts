@@ -31,11 +31,13 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line=
   clearTimeout(timer);
   const {id,stream,text}=JSON.parse(line);
   if(text.includes("fail-edge")) console.log(JSON.stringify({id,ok:false}));
-  else {
+  else if(text.includes("slow-edge")) {
+    setTimeout(()=>console.log(JSON.stringify({id,ok:true,b64:audio})),1600);
+  } else {
     if(stream) console.log(JSON.stringify({id,pcm:audio}));
     console.log(JSON.stringify({id,ok:true,b64:audio}));
   }
-  timer=setTimeout(()=>process.exit(0),400);
+  timer=setTimeout(()=>process.exit(0),text.includes("slow-edge") ? 1900 : 400);
 });`,
   { mode: 0o700 },
 );
@@ -233,4 +235,14 @@ test("a Cloud fallback uses its actual named voice through replays, cache hits a
   );
   assert.deepEqual(await speak(id, "आप कैसे हैं?", { lang: "Hindi" }), hindi);
   assert.deepEqual(models, ["en-IN-Wavenet-A", "hi-IN-Chirp3-HD-Kore"]);
+});
+
+test("a slow preloaded reply can finish on the original pinned speaker", async () => {
+  const id = "guru-slow-voice-1";
+  const original = await speak(id, "outage lock the voice.");
+  assert.equal(original.provider, "edge");
+  const reply = await speak(id, "slow-edge different follow up.", {
+    pin: original.voice,
+  });
+  assert.deepEqual(reply, original);
 });
