@@ -21,6 +21,8 @@ import {
   parseWord,
   wordPrompt,
   sketchContract,
+  drawingPrompt,
+  parseDrawing,
 } from "../../artifacts/api-server/src/lib/cartoon-plan";
 import { CartoonGif } from "../../artifacts/edubharat/src/components/english/cartoon-media";
 
@@ -280,4 +282,66 @@ test("unrelated and failed dictionary responses do not replace the live teacher"
   );
   const turn = await illustratedWord("", "carefree", "English", 1000);
   assert.equal(turn?.visual?.subject, "The carefree girl danced in the rain.");
+});
+
+test("the action overrides a nearby location label in a coaching example", () => {
+  const ask = "I spilled coffee on my laptop.";
+  const v = live(ask, "That's rough! Try saying, I spilled coffee on my laptop and I need help.")!;
+  assert.equal(v.title, "Your sentence");
+  const plan = createPlan(v, v.example);
+  assert.deepEqual([plan.phrase, plan.action, plan.prop, plan.second], [ask, "spill", "cup", "laptop"]);
+});
+test("new objects can be drawn independently of the script and validated against the same turn", () => {
+  const data = {
+    parts: [
+      { kind: "box", color: "teal", x: 23, y: 22, width: 52, height: 54 },
+      { kind: "ring", color: "navy", x: 4, y: 23, width: 25, height: 26 },
+      { kind: "triangle", color: "teal", x: 60, y: 8, width: 38, height: 57 },
+    ],
+  };
+  const line = "Show me a cartoon of a rabbit carrying a watering can in the garden.";
+  const v = live(line)!;
+  const plan = createPlan(v, v.example);
+  assert.equal(plan.drawTarget, "watering can");
+  assert.equal(plan.exact, false);
+  const request = drawingPrompt({ ...plan })!;
+  assert.equal(request.name, "watering can");
+  assert.equal(request.prompt, JSON.stringify({ object: "watering can" }));
+  const drawing = parseDrawing(JSON.stringify(data), request)!;
+  const p = refinedPlan(drawing, plan)!;
+  assert.deepEqual(
+    [p.actor, p.action, p.place, p.prop, p.stamp?.length, p.ai],
+    ["rabbit", "carry", "park", "custom", 3, true],
+  );
+  assert(!refinedPlan({ ...drawing, anchor: "pencil" }, plan));
+  assert(
+    !refinedPlan(
+      {
+        ...drawing,
+        stamp: [
+          [7, 0, 2, 2, 2, 2],
+          [1, 0, 1, 1, 1, 1],
+        ],
+      },
+      plan,
+    ),
+  );
+  assert(!drawingPrompt({ drawTarget: "pear", phrase: "A pearly car." }));
+  assert(!parseDrawing(JSON.stringify({ parts: [data.parts[0], { ...data.parts[1], x: -200 }] }), request));
+  assert(!parseDrawing(JSON.stringify({ parts: [data.parts[0], { ...data.parts[1], color: "#12" }] }), request));
+});
+test("single wheel and rider stay connected with and without model support", () => {
+  const v = live("Show me a cartoon of a bear riding a unicycle in the forest.")!;
+  const plan = createPlan(v, v.example);
+  assert.equal(plan.drawTarget, "unicycle");
+  assert.equal(plan.stamp?.[0]?.[0], 3);
+  const req = drawingPrompt({ ...plan })!;
+  const parts = [
+    { kind: "wheel", color: "navy", x: 16, y: 35, width: 65, height: 63 },
+    { kind: "box", color: "red", x: 47, y: 12, width: 6, height: 57 },
+    { kind: "box", color: "teal", x: 25, y: 9, width: 49, height: 7 },
+  ];
+  const model = refinedPlan(parseDrawing(JSON.stringify({ parts }), req), plan)!;
+  assert.equal(model.stamp?.[0]?.[4], model.stamp?.[0]?.[5]);
+  assert.deepEqual([model.actor, model.action, model.place, model.ai], ["bear", "travel", "forest", true]);
 });

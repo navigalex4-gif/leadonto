@@ -12,7 +12,7 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
-import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract } from "../lib/cartoon-plan";
+import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract, drawingContract, drawingPrompt, parseDrawing } from "../lib/cartoon-plan";
 
 const router: IRouter = Router();
 
@@ -1274,7 +1274,7 @@ type IllustrationInput = { prompt: string; system: string };
 type IllustrationProvider = "groq" | "mistral" | "claude";
 async function illustrationJson(
   provider: IllustrationProvider, input: IllustrationInput,
-  schema: typeof sketchContract, tokens: number, signal: AbortSignal,
+  schema: typeof sketchContract, tokens: number, signal: AbortSignal, retry = false,
 ) {
   if (provider === "claude") {
     const client = getAnthropic();
@@ -1300,7 +1300,7 @@ async function illustrationJson(
       model, max_tokens: tokens, temperature: 0.32,
       messages: [{ role: "system", content: input.system }, { role: "user", content: input.prompt }],
       ...(strict ? { reasoning_effort: "low" } : {}),
-      response_format: strict ? { type: "json_schema", json_schema: schema } : { type: "json_object" },
+      response_format: strict && !retry ? { type: "json_schema", json_schema: schema } : { type: "json_object" },
     }),
   });
   if (!response.ok) {
@@ -1325,23 +1325,30 @@ async function illustrationResponse<T>(
   activeCartoons++;
   const attempts: string[] = [];
   try {
-    for (const provider of ["groq", "mistral", "claude"] as const) {
+    // If structured decoding failed, try plain JSON on the responsive model
+    // before waiting for a slower provider. Keep the same strict local checks.
+    let alternate = false;
+    for (const step of ["groq", "json", "mistral", "claude"] as const) {
+      if (step === "json" && !alternate) continue;
+      const provider = step === "json" ? "groq" : step;
       if (ctrl.signal.aborted || !isQualityProviderConfigured(provider)) continue;
       try {
         const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(
           provider === "claude" ? 4700 : dictionary ? 1150 : 2650,
         )]);
-        const raw = await illustrationJson(provider, input, schema, dictionary ? 600 : 1300, signal);
+        const raw = await illustrationJson(provider, input, schema, dictionary ? 600 : 1550, signal, step === "json");
         const plan = parse(raw);
         if (plan && !ctrl.signal.aborted) {
           res.setHeader("X-Cartoon-Plan", provider);
           res.json(plan);
           return;
         }
-        attempts.push(provider + "-format");
+        alternate = step === "groq";
+        attempts.push(step + "-format");
       } catch (error) {
         const status = (error as { status?: number }).status;
-        attempts.push(provider + "-" + (Number.isInteger(status) ? status : "unavailable"));
+        alternate = step === "groq" && (status === 400 || status === 422);
+        attempts.push(step + "-" + (Number.isInteger(status) ? status : "unavailable"));
       }
     }
     if (!res.destroyed) {
@@ -1357,6 +1364,11 @@ async function illustrationResponse<T>(
 }
 
 router.post("/ai/cartoon", async (req, res) => {
+  const drawing = drawingPrompt(req.body ?? {});
+  if (drawing) {
+    await illustrationResponse(res, drawing, drawingContract, raw => parseDrawing(raw, drawing));
+    return;
+  }
   const input = cartoonPrompt(req.body ?? {});
   if (!input) { res.status(400).json({ error: "A learning phrase is required" }); return; }
   await illustrationResponse(res, input, sketchContract, raw => parseCartoon(raw, input));

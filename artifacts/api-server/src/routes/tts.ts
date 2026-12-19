@@ -672,6 +672,12 @@ function getEdgeWorker(): ChildProcessWithoutNullStreams {
   const python = process.env["EDGE_TTS_PYTHON"] || "python3";
   const proc = spawn(python, ["-u", "-c", EDGE_WORKER_PY], { stdio: ["pipe", "pipe", "pipe"] });
   edgeWorkerProc = proc;
+  // A worker that exits between the writable check and write emits an error
+  // on stdin as well as in the callback. Release its waiters for fallback.
+  proc.stdin.on("error", () => {
+    if (edgeWorkerProc === proc) resetEdgeWorker("Edge speech worker pipe closed");
+  });
+  proc.stderr.resume();
 
   const rl = readline.createInterface({ input: proc.stdout });
   rl.on("line", (line) => {
@@ -782,7 +788,17 @@ function resolveEdgeVoice(
 async function generateEdge(text: string, { voice, voiceLabel }: ReturnType<typeof resolveEdgeVoice>, fast = false, guru = false, onPcm?: (chunk: Buffer) => void): Promise<{ audio: Buffer; voice: string }> {
   let audio: Buffer;
   try {
-    audio = await runEdgeWorkerRequest({ text, voice }, onPcm ? 4_000 : guru ? 2_800 : fast ? 3_500 : 9_500, onPcm);
+    if (guru && !onPcm) {
+      // A preloaded follow-up sometimes stalls. Retry within the same 2.8 s
+      // budget, with a new worker request id. Never retry audible PCM here.
+      try {
+        audio = await runEdgeWorkerRequest({ text, voice }, 1_350);
+      } catch {
+        audio = await runEdgeWorkerRequest({ text, voice }, 1_450);
+      }
+    } else {
+      audio = await runEdgeWorkerRequest({ text, voice }, onPcm ? 4_000 : fast ? 3_500 : 9_500, onPcm);
+    }
     if (audio.length < 100) throw new Error("Edge TTS worker returned insufficient audio");
   } catch (error) {
     if (guru) throw error;

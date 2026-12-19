@@ -37,7 +37,10 @@ const fur: Record<Actor, string> = {
 const coats = [teal, red, blue, lilac, "#ec6536", "#297eab", "#e85480", navy];
 
 class Art {
-  constructor(readonly c: CanvasRenderingContext2D) {}
+  constructor(
+    readonly c: CanvasRenderingContext2D,
+    readonly phase = 0,
+  ) {}
   group(x: number, y: number, scale: number, deg: number, fn: () => void, sy = scale) {
     const c = this.c;
     c.save();
@@ -128,6 +131,19 @@ class Art {
               if (kind === 0) this.oval(a!, b!, Math.min(d!, 49), Math.min(e!, 49), col, ink, 2.4);
               if (kind === 1) this.box(a!, b!, Math.min(100 - a!, d!), Math.min(100 - b!, e!), 4, col, ink, 2.4);
               if (kind === 2) this.path([a!, b!, d!, e!, ...rest], col, ink, 2.4);
+              if (kind === 3 || kind === 4) {
+                const rx = Math.min(d!, 49),
+                  ry = Math.min(e!, 49);
+                this.oval(a!, b!, rx, ry, "", ink, 7);
+                this.oval(a!, b!, rx, ry, "", col, 3);
+                if (kind === 3) {
+                  for (let i = 0; i < 8; i++) {
+                    const f = this.phase * 2 + (i * tau) / 8;
+                    this.line(navy, 1.7, a!, b!, a! + rx * Math.cos(f), b! + ry * Math.sin(f));
+                  }
+                  this.oval(a!, b!, 5, 5, gold, ink, 2);
+                }
+              }
             });
           }
           break;
@@ -664,8 +680,8 @@ class Art {
             this.oval(-25, -29, 6, 7, milk);
           });
         for (const d of [-1, 1]) {
-          const a = d * 11 + swing * d,
-            b = -8 - (fast ? Math.max(0, d * beat) * 12 : 0);
+          const a = pose === "pedal" ? d * (8 + 13 * Math.cos(f * 2)) : d * 11 + swing * d,
+            b = pose === "pedal" ? -1 + 18 * d * Math.sin(2 * f) : -8 - (fast ? Math.max(0, d * beat) * 12 : 0);
           this.line(ink, 12, d * 10, -37, d * 11 + swing * d * 0.4, -20, a, b);
           this.box(a - 8, b - 4, 21, 12, 5, kind === "penguin" ? gold : milk, ink, 2.9);
         }
@@ -688,7 +704,7 @@ class Art {
             handY = -77 + 7 * beat;
             handX = 43;
           }
-          if (["balance", "juggle", "fall"].includes(pose)) {
+          if (["balance", "juggle", "fall", "pedal"].includes(pose)) {
             handX = d * 52;
             handY = -69 + d * 12 * beat;
           }
@@ -801,7 +817,7 @@ class Art {
 export const ART_WIDTH = 384,
   ART_HEIGHT = 216;
 export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: number) {
-  const a = new Art(c),
+  const a = new Art(c, t * tau),
     f = t * tau,
     w = Math.sin(f),
     r = (1 - Math.cos(f)) * 0.5,
@@ -844,6 +860,7 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
     draw = prop !== "none",
     z = prop;
   let spark = false;
+  const rider = action === "travel" && prop === "custom";
   const travel = ["car", "bus", "train", "plane", "bicycle", "boat", "rocket"].includes(prop);
   const shadows = (xx: number, yy: number, k: number) => a.oval(xx, yy, 48 * k, 7 * k, "#35315b32");
   const who = (
@@ -1039,6 +1056,16 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
         scale = 0.83;
         y = 159;
         tilt = 1.4 * b;
+        if (rider) {
+          x = 73 + 234 * (0.5 - 0.5 * Math.cos(f));
+          px = x;
+          py = 158;
+          scale = 0.76;
+          size = 1.18;
+          y = 149;
+          rot = 6 * w;
+          tilt = 3 * w;
+        }
       }
       break;
     case "wait":
@@ -1174,7 +1201,11 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
       spark = m === "proud" || m === "delighted" || m === "excited";
       break;
   }
-  who(actor, x, y, scale, rot, 1, m, action, f, colors);
+  if (rider) {
+    a.thing(z, px, py, size, tilt, p);
+    draw = false;
+  }
+  who(actor, x, y, scale, rot, 1, m, rider ? "pedal" : action, f, colors);
   if (action === "swim") {
     a.box(0, 117, 384, 99, 0, "#46bddf");
     for (let i = 0; i < 8; i++) a.oval(i * 56 + 9 * w, 123, 31, 12, "#46bddf");

@@ -1,5 +1,5 @@
 import type { ConversationTurn, VisualLesson } from "./live-visuals";
-import { clarification } from "./conversation-focus";
+import { clarification, findPicture } from "./conversation-focus";
 
 export const actors = ["fox", "panda", "cat", "dog", "rabbit", "penguin", "bear", "frog", "person"] as const;
 export const moods = [
@@ -156,7 +156,7 @@ export type Action = ElementOf<typeof actions>;
 export type Stage = ElementOf<typeof stages>;
 export type Prop = ElementOf<typeof objects>;
 // Each stamp is a bounded set of filled shapes in a 100 x 100 artboard.
-// 0 = ellipse, 1 = rounded rectangle, 2 = polygon. No model-generated markup.
+// 0 = ellipse, 1 = rounded rectangle, 2 = polygon, 3 = wheel, 4 = ring. No model-generated markup.
 export type Stamp = number[][];
 export type CartoonPlan = {
   actor: Actor;
@@ -168,6 +168,7 @@ export type CartoonPlan = {
   cue: string;
   payoff: string;
   stamp?: Stamp;
+  drawTarget?: string;
   seed: number;
   ai?: boolean;
   exact: boolean;
@@ -243,7 +244,7 @@ const verbs: Rules<Action> = [
   ["read", /read\w*|studi\w*|study\w*|learn\w*|revis\w*/],
   ["write", /write\w*|wrote|writ\w*|note\w*|homework|spell\w*/],
   ["draw", /paint\w*|drew|draw\w*|sketch\w*/],
-  ["work", /work(?:ed|ing|s)?|typ\w*|email\w*|cod(?:e|ing)|busy/],
+  ["work", /fix(?:es|ed|ing)?|repair\w*|mend\w*|work(?:ed|ing|s)?|typ\w*|email\w*|cod(?:e|ing)|busy/],
   ["open", /open\w*|unlock\w*/],
   ["play", /play\w*|kicked|batting|practi[cs]\w*/],
   ["choose", /choos\w*|chose|compar\w*|decid\w*|dilemma|either|prefer\w*/],
@@ -506,15 +507,29 @@ export function illustrationFor(
   if (statementLine && local && !example && (!old || custom || old.picture) && !old?.link) line = statementLine;
   if (!old && !force && /^(?:try (?:adding|to)|add a |give (?:a|me)|can you|think of a|what |please )/i.test(line))
     return;
-  const item: Illustrated = old
-    ? { ...old }
-    : {
-        title: target ? target[0]!.toUpperCase() + target.slice(1) : "Your sentence",
-        scene: "definition",
-        context: !target,
-        meaning: target && reply !== line ? reply : "",
-        example: line,
-      };
+  // A place keyword is weaker than an action the learner just described.
+  // "I spilled coffee" must never acquire a lesson on ordering at a café.
+  const described =
+    local &&
+    !explicit &&
+    !asked &&
+    old?.picture?.sheet === "places" &&
+    !old.link &&
+    !old.contrast &&
+    (findPicture(statementLine)?.picture.id !== old.picture.id ||
+      matches(verbs, statementLine).some((x) => !["talk", "meet", "listen", "argue"].includes(x.id)));
+  if (described) line = statementLine;
+  const item: Illustrated = described
+    ? { title: "Your sentence", example: line, meaning: "", context: true, scene: "definition", cartoon: true }
+    : old
+      ? { ...old }
+      : {
+          title: target ? target[0]!.toUpperCase() + target.slice(1) : "Your sentence",
+          scene: "definition",
+          context: !target,
+          meaning: target && reply !== line ? reply : "",
+          example: line,
+        };
   if (
     explicit &&
     asked &&
@@ -561,6 +576,63 @@ export function illustrationFor(
   return item;
 }
 
+function objectAfter(text: string, hit?: { id: Action; word: string; index: number }) {
+  if (
+    !hit ||
+    ![
+      "juggle",
+      "balance",
+      "give",
+      "play",
+      "ride",
+      "travel",
+      "carry",
+      "lift",
+      "catch",
+      "throw",
+      "drop",
+      "fly",
+      "chase",
+      "eat",
+      "drink",
+      "hide",
+      "find",
+      "open",
+      "read",
+      "draw",
+      "bounce",
+      "work",
+      "jump",
+    ].includes(hit.id)
+  )
+    return;
+  if (hit.id === "work" && !/^(?:fix|repair|mend)/i.test(hit.word)) return;
+  const tail = text
+    .slice(hit.index + hit.word.length)
+    .trim()
+    .replace(/^(?:over |on |with |after |up |across |for )/i, "")
+    .replace(/^(?:a|an|the|some|my|your|his|her|their|our|one|two|three|four|five|\d+) /i, "")
+    .split(
+      /(?:\s+\b(?:at|in|on|around|through|with|to|from|near|and|when|because|during|while|under|into|above|by|beside|but|so|for|across|before|over|outside|behind|past)\b|[!?,.;])/i,
+    )[0]
+    ?.trim()
+    .toLowerCase();
+  if (
+    !tail ||
+    tail.length > 42 ||
+    tail.length < 2 ||
+    !/^[a-z][a-z-]*(?: [a-z][a-z-]*){0,3}$/.test(tail) ||
+    /^(?:he|she|it|me|you|them|this|that|myself|him|us|her|out|up|down|away|high|again|quickly|well|late|today|now|together|yesterday|fun|english|hindi|hard|home|there|inside|outside|better|something|nothing|ready|right|left)\b/.test(
+      tail,
+    ) ||
+    matches(objectWords, tail).length ||
+    matches(species, tail).length ||
+    matches(placeWords, tail).length ||
+    matches(moodWords, tail).length
+  )
+    return;
+  return tail;
+}
 export function createPlan(lesson: Illustrated, line: string, variation = 0): CartoonPlan {
   const focus = generic.test(lesson.title) ? "" : lesson.title;
   const phrase = (lesson.subject || line || lesson.example || lesson.meaning || lesson.title).trim().slice(0, 225);
@@ -671,7 +743,9 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
   if (!place && /\b(?:keys?|sofa|bed|after work)\b/i.test(text)) stage = "home";
   if (/on the moon|outer space/i.test(text)) stage = "space";
   if (/stayed (?:at )?home/i.test(text)) stage = "home";
+  const drawTarget = !bad && !lesson.link ? objectAfter(phrase, actionWord) : undefined;
   const exact =
+    !drawTarget &&
     !bad &&
     !abstract &&
     (!!actionWord || !!feelings.length || !!rain || !!propWord || isNamed) &&
@@ -684,8 +758,16 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
     );
   // Compose a recognisable instrument locally as well as supporting
   // free-form remote shapes. A bow is animated independently of the body.
-  const stamp: Stamp | undefined =
-    prop === "custom"
+  const cycle = drawTarget && /\bunicycles?\b/i.test(drawTarget) && action === "travel";
+  if (cycle) prop = "custom";
+  const stamp: Stamp | undefined = cycle
+    ? [
+        [3, 0, 50, 67, 30, 30],
+        [1, 6, 46, 9, 8, 59],
+        [1, 10, 29, 6, 42, 9],
+        [0, 4, 50, 67, 6, 6],
+      ]
+    : prop === "custom"
       ? [
           [0, 10, 50, 73, 27, 24],
           [0, 3, 50, 45, 21, 17],
@@ -752,6 +834,7 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
     };
   return {
     seed,
+    drawTarget,
     stamp,
     actor,
     other,
@@ -773,7 +856,12 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
 const plain = (v: unknown) => typeof v === "string" && v.length <= 74 && !/[<>\\{}]|https?:|www\.|@/i.test(v);
 export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | undefined {
   if (!raw || typeof raw !== "object") return;
-  const v = raw as Record<string, unknown>;
+  const input = raw as Record<string, unknown>;
+  const asset = input.objectOnly === true;
+  if (asset && (!local.drawTarget || input.anchor !== local.drawTarget || input.prop !== "custom")) return;
+  const v: Record<string, unknown> = asset
+    ? { ...local, prop: "custom", stamp: input.stamp, anchor: input.anchor }
+    : input;
   if (
     !actors.includes(v.actor as Actor) ||
     !moods.includes(v.mood as Mood) ||
@@ -803,11 +891,29 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
           piece.length <= 18 &&
           piece.every((n) => Number.isInteger(n) && n >= 0 && n <= 100) &&
           piece[1] < 12 &&
-          (piece[0] === 2 ? piece.length >= 8 : piece[0] < 2 && piece.length === 6),
+          (piece[0] === 2 ? piece.length >= 8 : piece[0] <= 4 && piece.length === 6),
       )
     )
       return;
     stamp = art;
+  }
+  if (asset && stamp) {
+    // Keep a generated wheel circular and attached to the rider even if a
+    // coarse draft places the saddle or the pedals outside the frame.
+    if (local.action === "travel" && /\bunicycles?\b/i.test(local.drawTarget ?? "") && local.stamp) {
+      const wheel = stamp.find((s) => s[0] === 3 || s[0] === 0);
+      const frame = stamp.find((s) => s[0] === 1);
+      const seat = stamp.find((s) => s[0] === 1 && s[4]! > s[5]!);
+      const radius = Math.min(31, Math.max(25, wheel?.[4] ?? 29));
+      const y = 97 - radius;
+      stamp = [
+        [3, wheel?.[1] ?? 0, 50, y, radius, radius],
+        [1, frame?.[1] ?? 6, 46, 9, 8, y - 9],
+        [1, seat?.[1] ?? 10, 29, 6, 42, 9],
+        [0, 4, 50, y, 6, 6],
+      ];
+    }
+    return { ...local, prop: "custom", stamp, ai: true };
   }
   const main = matches(species, local.phrase)[0]?.id;
   const specific = matches(objectWords, local.phrase)[0];
