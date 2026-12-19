@@ -1,0 +1,66 @@
+name: Desktop Hindi lesson
+on:
+  push:
+    branches: [test/guru-desktop-hi-04cd5ac]
+permissions: {}
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Test the desktop conversation and lesson controls at 1366 by 768
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core
+          fc-match :lang=hi
+          npm install --no-save playwright-core@1.56.1
+          node <<'JS'
+          const { chromium }=require("playwright-core");
+          (async()=>{
+            const browser=await chromium.launch({channel:"chrome",args:["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream","--autoplay-policy=no-user-gesture-required"]});
+            try{
+              const p=await browser.newPage({viewport:{width:1366,height:768}});
+              p.on("pageerror",e=>console.log('TEST desktop page',e.message.slice(0,160)));
+              await p.goto("https://leadonto.com/english-guru/app?lang=Hindi",{waitUntil:"domcontentloaded"});
+              const start=p.locator('.guru-call-controls button:has(.lucide-phone-call)').or(p.getByRole('button',{name:/Start Live Call|लाइव कॉल|लाइव बातचीत|लाइव शुरू/})).first();
+              await start.waitFor({timeout:15000});
+              await p.waitForTimeout(2500);
+              await start.click();
+              await p.waitForTimeout(2500);
+              if(await start.isVisible())await start.click();
+              const input=p.locator(".guru-reply-form input");
+              const send=p.locator(".guru-reply-form button[type=submit]");
+              await input.fill("This morning, I had breakfast.");
+              await send.click({timeout:22000});
+              const turn=p.locator("[data-testid=guru-latest-conversation]");
+              const pop=turn.locator('dialog[open]').first();
+              await pop.waitFor({timeout:8000});
+              await p.waitForTimeout(1000);
+              const info=await pop.evaluate(el=>{
+                const action=el.querySelector(".ct-scene")?.dataset.action, buttons=[...el.querySelectorAll("button")];
+                const top=document.querySelector('.guru-call-controls')?.getBoundingClientRect().bottom??0;
+                const bottom=document.querySelector('.guru-reply-form')?.getBoundingClientRect().top??innerHeight;
+                let rect=el.getBoundingClientRect();
+                return {action,top,first:rect.top,last:rect.bottom,bottom,overflow:document.documentElement.scrollWidth>innerWidth,media:buttons.map(b=>b.getAttribute("aria-label")||b.innerText).slice(0,16),question:el.parentElement?.parentElement?.innerText.slice(0,240).replace(/\s+/g,' ')};
+              });
+              await p.evaluate(()=>document.fonts.ready);
+              const cdp=await p.context().newCDPSession(p);
+              await cdp.send("DOM.enable");await cdp.send("CSS.enable");
+              const root=await cdp.send("DOM.getDocument");
+              const h=await cdp.send("DOM.querySelector",{nodeId:root.root.nodeId,selector:"dialog[open] .lp-meaning"});
+              const lang=h.nodeId?await cdp.send("CSS.getPlatformFontsForNode",{nodeId:h.nodeId}):null;
+              console.log("DESKTOP fonts",JSON.stringify(lang));
+              console.log("DESKTOP",JSON.stringify(info));
+              console.log("SNAP-wide",(await p.screenshot({type:"jpeg",quality:70,scale:"css"})).toString("base64"));
+              if(info.action!=="eat" || info.first<info.top-3 || info.last>info.bottom+3 || info.overflow || !info.media.includes("Create video") || !info.media.includes("Hear slowly"))process.exitCode=1;
+              const close=pop.locator('button.lp-close');
+              await close.click({timeout:3000});
+              await pop.waitFor({state:"hidden",timeout:3500});
+              await input.fill("I had poha and tea.");
+              await send.click({timeout:22000});
+              await turn.getByText(/who made it/i).first().waitFor({timeout:6000});
+              console.log("DESKTOP continued", (await turn.innerText()).replace(/\s+/g," ").slice(0,140));
+              console.log("FINAL desktop",process.exitCode?"failed":"ok");
+            }finally{await browser.close()}
+          })().catch(e=>{console.error("ERROR",e.message.slice(0,300));process.exitCode=1})
+          JS
