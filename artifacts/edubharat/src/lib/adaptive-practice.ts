@@ -58,7 +58,12 @@ export function adaptTurn(id: Account, text: string, kind: "coach" | "interview"
   const words = text.trim().split(/\s+/).length;
   const developed = /\b(?:because|so that|for example|as a result|which meant|instead|although)\b|क्योंकि|इसलिए/i.test(text);
   const evidence = /\d+\s*(?:%|percent|days?|hours?|people|customers?|students?)|\b(?:saved|reduced|increased|improved|resolved|delivered|resulted|achieved)\b/i.test(text);
-  const shift = needsHelp ? -1 : words >= 10 && developed ? 1 : words < 4 && !/[?]$/.test(text) ? -1 : 0;
+  // Single words and short replies can be complete answers in a live lesson.
+  // Only real difficulty warrants extra help. Let comfortable new answers
+  // retire a previous prompt for help even without a connector like "because".
+  const recovering = kind === "coach" && p.fluency < 0 && words >= 5 && !needsHelp;
+  const shift = needsHelp ? -1 : recovering || (words >= 10 && developed) ? 1
+    : kind !== "coach" && words < 4 && !/[?]$/.test(text) ? -1 : 0;
   // Track only repeated, high-confidence patterns. Correct use retires a practice goal.
   const pastChange = /\byesterday[ ,]+i (?:go|come|do|see|meet|buy|take|eat|visit|work|play)\b/i.test(text) ? 1
     : /\byesterday[ ,]+i (?:went|came|did|saw|met|bought|took|ate|visited|worked|played)\b/i.test(text) ? -1 : 0;
@@ -105,16 +110,16 @@ export function coachingMove(p: Practice, index: number, selected = pickMove(p, 
   const moves = [
     "Act as the listener in their situation and let them choose what to say next.",
     "Use one specific detail from their reply to build a realistic small surprise.",
-    "Offer a sharper version of their own idea, then hand them the floor to try it.",
+    "If the wording needs work, offer one natural version. Continue the conversation using their idea.",
     "Respond like a curious friend to one detail and invite a reason or contrast.",
   ];
-  const focus = p.fluency <= -2 ? "Give one short sentence starter with a blank they can finish. Wait for them."
+  const focus = p.fluency <= -2 ? "Use simple words. Accept a short answer and ask one easy follow-up about it. Give a complete example only if they need help."
     : p.evidence <= -2 ? "Invite one specific example or outcome from their life."
     : p.fluency >= 2 ? "Stretch them with a new audience or a more nuanced alternative." : "";
   const revisit = p.past >= 2 ? "When it fits, practise a past-tense verb in a story about yesterday."
     : p.agreement >= 2 ? "When relevant, model one third-person singular verb and invite one example." : "";
   return `${revisit} When it fits an ordinary practice turn: ${moves[selected]} ${focus}
-Answer direct questions first. If you asked them to repeat a line, compare their attempt with that line and let them retry one small part. Never judge pronunciation from text. Do not stack questions or use filler praise, generic follow-ups or invented details. Let them stop or change topic freely.`;
+Answer direct questions first. Accept a successful attempt and build on what they said. If they struggle, model the correction once and move forward. Never require another attempt. Never judge pronunciation from text. Do not stack questions or use filler praise, generic follow-ups or invented details. Let them stop or change topic freely.`;
 }
 
 export function recordDrill(id: Account, index: number, passed: boolean) {

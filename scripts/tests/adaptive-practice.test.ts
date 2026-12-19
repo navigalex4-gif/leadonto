@@ -279,3 +279,14 @@ test("a slow partial recording releases the complete recording within the remain
   assert(Date.now() - started < 800);
   assert.equal(pending.active, false);
 });
+
+test("short coaching answers do not trigger remedial drills and progress retires previous help", () => {
+  for (const reply of ["Yes.", "Poha and tea.", "Typing.", "By train.", "जी"]) {
+    assert.equal(adaptTurn(854,reply,"coach").fluency,0);
+  }
+  updatePractice(854,{fluency:-2});
+  assert.doesNotMatch(coachingMove(readPractice(854),2), /blank|retry/i);
+  assert.equal(adaptTurn(854,"I enjoy growing vegetables on my balcony.","coach").fluency,-1);
+  assert.equal(adaptTurn(854,"It is my favourite hobby.","coach").fluency,0);
+  assert.equal(adaptTurn(854,"I don't understand.","coach",true).fluency,-1);
+});

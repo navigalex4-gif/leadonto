@@ -54,7 +54,7 @@ import {
 import { quickLesson, visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
 import { illustrationFor, definitionFocus, illustratedWord } from "@/lib/cartoon-script";
 import { LessonShelf } from "@/components/english/lesson-studio";
-import { coachingTurn, flowControl, freshPrompt, genericDrill, meaningSource, mediaRequest } from "@/lib/live-course";
+import { coachingTurn, spokenPractice, flowControl, freshPrompt, genericDrill, meaningSource, mediaRequest } from "@/lib/live-course";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
 import { saveLanguageSettings } from "@/components/shared/language-sheet";
@@ -1818,6 +1818,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
           return;
         }
 
+        const visualRequest = !isSilenceProbe && requestedVisual(userMsg);
         const practiceTurn = !isSilenceProbe && !translationRequested && !isDirectLanguageRequest && levelCheckQuestionIdx === null;
         const preference = practiceTurn
           ? spokenAddress(userMsg, practisingLine || practiceStyle === "roleplay") : undefined;
@@ -1842,7 +1843,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         if (liveChatRef.current) setSessionForm(learnerForm);
         const guidance = addressInstruction(learnerForm);
         if (practiceTurn && !feedback && !preference && memory.learn && !practisingLine && !userMsg.includes("?")) {
-          adaptTurn(user?.id, userMsg, "coach", inputLooksUnclear);
+          if (!command && !media && !visualRequest) adaptTurn(user?.id, userMsg, "coach", learnerStuck || inputLooksUnclear);
           refreshPractice(i => i + 1);
         }
         const prevWasClarification = wasPreviousTurnClarification(convHistoryRef.current);
@@ -1887,7 +1888,6 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
             : isSilenceProbe
               ? "silence"
               : "conversation";
-        const visualRequest = !isSilenceProbe && requestedVisual(userMsg);
         const requestedLesson = quick ? quick.visual : (!isSilenceProbe && !isDirectLanguageRequest
           ? resolveRequestedLesson(userMsg, convHistoryRef.current) : undefined);
         // A translated reply still gets the English illustration. Keep its spoken language intact.
@@ -1980,6 +1980,7 @@ Rules for spoken replies:
 - Start with a useful short sentence, preferably under ten words. Speak like a person. If they give their name, use it once and follow up on their own detail. Avoid repeating introductions, asking for a name they gave or stacking questions.
 - Use one to three short spoken sentences. Ask at most one question when it moves this exchange forward. A direct answer, invitation to retry, or response in character can stand on its own.
 - Make the exchange worth continuing: use a concrete detail the learner actually shared, introduce a realistic choice, small surprise, useful workplace situation, or short imaginative scene only when relevant. Vary the format instead of asking a generic question every time. Never invent facts about the learner.
+- When coaching, use complete, speakable examples. Do not set a fill-in-the-blank exercise unless explicitly requested. A short answer can fully answer your question. Ask about the new detail and move on.
 - For rehearsal, model one useful phrase at a time. Stop after asking the learner to try it; do not immediately answer for them or switch topics. On their next attempt, respond to the actual attempt, then advance or offer one small correction. No unsolicited explanations of obvious greetings or simple introductions.
 - If the learner is comfortable, gradually challenge them with authentic decisions, idioms or phrasing they can use in real life; explain an unfamiliar expression with its meaning and a relevant example. When genuinely teaching a new non-basic word or idiom, explicitly say the exact target followed by “means”, then provide a natural example. Never invent meanings; distinguish “I’m on it” (I will handle it) from “onto” (movement onto a surface) and “onto something” (discovering something). If they want to change topic or stop, respect that immediately.
 - Illustrations play automatically for useful examples. For a story, role-play, grammar correction or comparison, show the idea through one everyday action. Begin a scene with “Imagine” or “Picture this” when natural. A specific GIF request takes priority over an older topic. Give a simple explanation with a concrete example or act out the requested situation. If the subject is unclear, ask for it. Never describe UI controls.
@@ -2007,6 +2008,7 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
             const match = partialText.match(/^(?:[A-Za-z]+:\s*)?([\s\S]{6,}?[.!?।！？])(?:\s|$)/);
             if (!match) return;
             const rawFirst = match[1]?.trim() ?? "";
+            if (practiceTurn && spokenPractice(rawFirst, userMsg) !== rawFirst) return;
             if (!rawFirst || /\b(?:Mr|Mrs|Dr|Ms|Prof|e\.g|i\.e)\.$/i.test(rawFirst) || weakReply(rawFirst) || genericDrill(rawFirst, userMsg) || inputLooksUnclear
                 || historySlice.some(m => m.role === "ai" && m.text.startsWith(rawFirst))) return;
             if (nativeInputDetected && !isUsableNativeResponse(rawFirst, responseHelperLanguage)) return;
@@ -2046,6 +2048,14 @@ ${askedQuestionsRef.current.slice(-10).map((q, i) => `${i + 1}. ${q.slice(0, 180
               nativeInputDetected,
             },
           );
+          if (practiceTurn && turnKind === "conversation" && !quick && !localLesson) {
+            const usable = spokenPractice(response, userMsg);
+            if (usable !== response) {
+              const next = usable || freshPrompt(userMsg, convHistoryRef.current);
+              response = !spokenFirstText ? next : spokenFirstText.includes("?") || spokenFirstText === next
+                ? spokenFirstText : spokenFirstText + " " + next;
+            }
+          }
           guidedResponse = response;
           if (!response.trim() && spokenFirstText) response = spokenFirstText;
         }

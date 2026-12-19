@@ -103,7 +103,8 @@ function discover() {
       );
       if (found.length) catalog = found;
       expires = Date.now() + 900000;
-      console.info("[lesson-muse] available " + found.slice(0, 24).join(","));
+      const total = json.data?.length ?? 0;
+      console.info("[lesson-muse] catalog size " + total + ", Muse IDs " + (found.slice(0, 24).join(",") || "none"));
     } catch {
       expires = Date.now() + 120000;
     } finally {

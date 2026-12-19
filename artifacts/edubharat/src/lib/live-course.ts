@@ -80,6 +80,23 @@ export function meaningSource(student: string, h: ConversationTurn[]) {
   }
   return;
 }
+// Blank spaces are silent when read aloud. Keep a useful spoken question
+// if the model tacks a worksheet onto it. Explicit quizzes still work.
+export function spokenPractice(reply: string, student: string): string {
+  const gap = /(?:_{2,}|\[\s*(?:blank|word)?\s*\]|(?:^|\s)_{1}(?=\s|[.!?])|\bfill[ -](?:in[ -])?(?:the[ -])?(?:blanks?|gaps?)\b|खाली जगह भर)/iu;
+  const said = normal(student);
+  const echo = said.split(" ").length >= 4 && !student.includes("?") &&
+    !/\b(?:help|pronounce|repeat|rehearse|practise|practice|correct|translate)\b/i.test(student) &&
+    normal(reply).includes(said) &&
+    /\b(?:try (?:saying|repeating)|repeat (?:it|that|after me)|say it again|you (?:can|could) say|give it a go)\b/i.test(reply);
+  if (!gap.test(reply) && !echo) return reply;
+  if (/\b(?:quiz|gap|blanks?|fill in|missing word|cloze)\b|खाली जगह|रिक्त स्थान/iu.test(student))
+    return reply.replace(/_+|\[\s*(?:blank|word)?\s*\]/gi, " blank ").replace(/ +/g, " ").trim();
+  const sentences = reply.match(/[^.!?।]+[.!?।]+/gu) ?? [];
+  return sentences.find(s => s.includes("?") && !gap.test(s) &&
+    !/\b(?:repeat|try again|can you finish|can you complete)\b/i.test(s))?.trim() ?? "";
+}
+
 export function genericDrill(response: string, input: string) {
   if (/\bbecause\b|missed (?:my|the) bus|बस छूट|क्योंकि/i.test(input)) return false;
   return /(?:I was late because I missed the bus|give me one example from your day|start with [“”"]?this morning|try adding a reason|use because to give a reason|start the second part with|पिछले उदाहरण को एक बार|सवाल छोटा करके)/i.test(
@@ -93,6 +110,11 @@ export function freshPrompt(student: string, h: ConversationTurn[]) {
     /^(?:(?:i (?:love|like|enjoy|play|study|work in|live in|am learning)|my hobby is) )?([a-z][a-z'-]*(?: [a-z'-]+){0,3})$/i,
   )?.[1];
   const choices: string[] = [];
+  const hobby = /^I (?:like|enjoy|love) ([a-z][a-z'-]+ing(?: [a-z][a-z'-]+){0,8})$/i.exec(line)?.[1];
+  if (hobby && !/\b(?:because|so|and|but|when|that|myself|me|i|we)\b/i.test(hobby)) {
+    const action = hobby.replace(/\bmy\b/gi, "your").replace(/\bour\b/gi, "your");
+    choices.push("What do you enjoy most about " + action + "?", "How did you get into " + action + "?");
+  }
   if (
     topic &&
     !/^(?:i|my|this|the|he|she|we|they|it|is|how|what|why|can|do|please|a|to|mujhe|mera|you|could|will|was|that)\b/i.test(
@@ -100,6 +122,8 @@ export function freshPrompt(student: string, h: ConversationTurn[]) {
     )
   )
     choices.push("What interests you about " + topic + "?", "When did you first hear about " + topic + "?");
+  if (/^I (?:accidentally )?(?:spilled|spilt|fell|tripped|slipped|dropped|lost|broke|missed|forgot|hurt)\b/i.test(line))
+    choices.push("Oh no! What did you do next?", "Was anyone there to help?");
   if (/^I (?:felt|feel|am feeling)\b/i.test(line)) choices.push("What made you feel that way?");
   if (/^I (?:went|saw|played|met|had|watched|made|did|ate|visited|got)\b/i.test(line))
     choices.push("What happened next?", "Who was with you?");

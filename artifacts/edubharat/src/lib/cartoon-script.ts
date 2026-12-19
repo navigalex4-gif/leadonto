@@ -395,6 +395,7 @@ const places: Partial<Record<Action, Stage>> = {
   sleep: "home",
   eat: "kitchen",
   drink: "cafe",
+  spill: "kitchen",
   grow: "park",
   dance: "stadium",
   chase: "city",

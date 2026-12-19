@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   coachingTurn,
+  spokenPractice,
   flowControl,
   freshPrompt,
   meaningSource,
@@ -93,4 +94,28 @@ test("generic coaching is replaced even when a provider is down", () => {
     h.push({ role: "ai", text: x });
   }
   assert.match(freshPrompt("pottery", h), /pottery/i);
+});
+
+test("keep a relevant question instead of voicing or illustrating a missing word", () => {
+  const line = "I enjoy growing vegetables on my balcony.";
+  const question = "What kind of vegetables do you grow?";
+  assert.equal(spokenPractice(question + " Try saying, I grow ____ on my balcony. Fill in the blank.",line),question);
+  assert.equal(spokenPractice("Try saying, I grow ____ on my balcony.", line),"");
+  assert.equal(spokenPractice("I ___ apples.", "Give me a fill in the blank quiz."), "I blank apples.");
+  assert.equal(spokenPractice("I drew a blank.",line),"I drew a blank.");
+  const first = freshPrompt(line, []);
+  assert.match(first, /growing vegetables on your balcony/);
+  assert.notEqual(first, freshPrompt(line, [{role:"ai",text:first}]));
+});
+
+test("a successful sentence advances, while genuine corrections and pronunciation requests remain intact", () => {
+  const line = "I spilled coffee on my lap.";
+  const echo = "Sorry about that! You can say, I spilled coffee on my lap. Try repeating it.";
+  assert.equal(spokenPractice(echo,line),"");
+  assert.match(freshPrompt(line,[]), /what did you do next/i);
+  assert.equal(spokenPractice(echo,"I spill coffee on my lap yesterday."),echo);
+  assert.equal(spokenPractice(echo,"Help me pronounce this sentence."),echo);
+  const turn = {title:"My sentence",meaning:"",example:line,scene:"definition" as const};
+  assert.equal(createPlan(turn,line).place,"kitchen");
+  assert.equal(createPlan({...turn,example:"I spilled coffee at the beach."},"I spilled coffee at the beach.").place,"beach");
 });
