@@ -39,11 +39,8 @@ export type GoogleSpeakOptions = {
   livePlayback?: LivePlayback;
   onAudioStart?: () => void;
   /**
-   * Native/helper language name (e.g. "Malayalam"). When supplied, the API
-   * server splits a mixed reply into native-script and English runs and voices
-   * each run with its own neural voice — so an English word inside a native
-   * explanation is spoken naturally instead of by the native voice (and vice
-   * versa). Omit for single-voice output (greetings, English-only replies).
+   * Helper language hint for shared scripts. Short bilingual phrases are
+   * kept together so a quoted English word does not change the speaker.
    */
   nativeLanguage?: string;
   /**
@@ -163,6 +160,10 @@ const _audioBlobCache = new Map<string, Blob>();
 const _audioBlobInFlight = new Map<string, Promise<Blob | null>>();
 
 function getBlobCacheKey(text: string, language: string, gender: string, options: GoogleSpeakOptions): string {
+  if (options.guruVoice) {
+    // The resolved language, not the UI preference or playback speed, identifies the clip.
+    return JSON.stringify(["guru", options.voiceSession, options.voiceStyle, gender, language, text.trim()]);
+  }
   return JSON.stringify([options.guruVoice, options.visualLesson, options.voiceSession, options.voiceStyle, gender, language, options.speechStyle, options.nativeLanguage, text.trim()]);
 }
 
@@ -186,7 +187,11 @@ type QueuedSpeech = {
   options: GoogleSpeakOptions;
   onAllDone: () => void;
 };
-type SpeechChunk = { text: string; language: string };
+type GuruSpeaker = {
+  server?: { provider: string; label: string };
+  device?: SpeechSynthesisVoice;
+};
+type SpeechChunk = { text: string; language: string; speaker?: GuruSpeaker };
 const _speechQueue: QueuedSpeech[] = [];
 let _queueActive = false;
 // Hook instances register here to be notified when global stop happens
@@ -367,6 +372,10 @@ const SCRIPT_LANGUAGE_RANGES: Array<{ language: string; re: RegExp }> = [
   { language: "Urdu", re: /[\u0600-\u06FF]/u },
 ];
 
+// Match server detection when a lesson quotes more than one Indic script.
+const GURU_SCRIPT_ORDER = ["Tamil", "Telugu", "Bengali", "Gujarati", "Kannada", "Malayalam",
+  "Punjabi", "Odia", "Urdu", "Hindi"].map(name => SCRIPT_LANGUAGE_RANGES.find(r => r.language === name)!);
+
 function languageForCharacter(char: string, nativeLanguage?: string, baseLanguage = "English"): string {
   if (!nativeLanguage || nativeLanguage === baseLanguage) return baseLanguage;
   const match = SCRIPT_LANGUAGE_RANGES.find(({ re }) => re.test(char));
@@ -482,6 +491,16 @@ const TUTOR_EDGE_VOICES: Record<string, string> = {
   sanjay: "gu-IN-NiranjanNeural",
   aryan: "ta-IN-ValluvarNeural",
 };
+const GURU_CLOUD_VOICES: Record<string, string> = {
+  priya: "A", rohit: "B", arjun: "C", maya: "D", neha: "E", rahul: "F",
+};
+const HELPER_EDGE_VOICES: Record<string, [string, string]> = {
+  Hindi: ["Swara", "Madhur"], Marathi: ["Aarohi", "Manohar"], Bengali: ["Tanishaa", "Bashkar"],
+  Tamil: ["Pallavi", "Valluvar"], Telugu: ["Shruti", "Mohan"], Gujarati: ["Dhwani", "Niranjan"],
+  Kannada: ["Sapna", "Gagan"], Malayalam: ["Sobhana", "Midhun"], Punjabi: ["Vaani", "Ojas"],
+  Odia: ["Subhasini", "Sukant"], Assamese: ["Yashica", "Priyom"], Urdu: ["Gul", "Salman"],
+};
+const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
 const TUTOR_RATE_OFFSETS: Record<string, number> = {
   priya: 1.0, priya_coach: 1.0, maya: 0.98, neha: 1.0, ananya: 1.03, meera_coach: 1.01,
   rohit: 1.01, raj: 0.98, arjun: 1.0, rahul: 0.99, vikram: 1.02, kabir: 0.99, sanjay: 1.0, aryan: 1.01,
@@ -510,6 +529,26 @@ function isAllowedLockedVoice(
     return selectedVoice.endsWith(`:${TUTOR_GEMINI_VOICES[tutorKey]}(${tutorKey})`);
   }
   return false;
+}
+
+// A matching gender or teacher suffix alone does not identify the speaker.
+// A prefetched file, stream, replay and queued sentence use the same object.
+function acceptSpeaker(chunk: SpeechChunk, tutor: string, provider: string | null, label: string | null) {
+  const pin = chunk.speaker;
+  if (!pin) return isAllowedLockedVoice(tutor, provider, label);
+  if (!provider || !label || pin.device) return false;
+  if (pin.server) return pin.server.provider === provider && pin.server.label === label;
+  const locale = BROWSER_LANGUAGE_CODES[chunk.language];
+  const helper = HELPER_EDGE_VOICES[chunk.language]?.[MALE_STYLES.has(tutor) ? 1 : 0];
+  const edge = chunk.language === "English" ? TUTOR_EDGE_VOICES[tutor] : `${locale}-${helper}Neural`;
+  const cloud = chunk.language === "English" ? "en-IN-Wavenet-" + GURU_CLOUD_VOICES[tutor]
+    : `${locale}-Chirp3-HD-${TUTOR_GEMINI_VOICES[tutor]}`;
+  const valid = provider === "google-cloud" ? label === `${cloud}(${tutor})`
+    : provider === "edge" ? label === `${edge}(${tutor})`
+    : provider === "gemini" && isAllowedLockedVoice(tutor, provider, label);
+  if (!valid) return false;
+  pin.server = { provider, label };
+  return true;
 }
 
 function matchesGender(voice: SpeechSynthesisVoice, gender: "male" | "female") {
@@ -558,19 +597,30 @@ function speakWithBrowserFallback(
   gender: "male" | "female",
   options: GoogleSpeakOptions,
   onDone: () => void,
+  speaker?: GuruSpeaker,
 ): boolean {
+  if (speaker?.server) return false;
   if (typeof window === "undefined" || !("speechSynthesis" in window) || !text.trim()) return false;
   const locked = LOCKED_TUTOR_VOICES.has((options.voiceStyle ?? "").trim().toLowerCase());
   try {
     const utterance = new SpeechSynthesisUtterance(text);
     const languageCode = BROWSER_LANGUAGE_CODES[language] ?? "en-IN";
     utterance.lang = languageCode;
-    const pinned = options.livePlayback?.deviceVoice;
+    const pinned = speaker?.device ?? options.livePlayback?.deviceVoice;
     const selected = pinned?.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase())
       ? pinned : chooseBrowserVoice(language, gender);
     if (locked && (!selected || !selected.lang.toLowerCase().startsWith(languageCode.slice(0, 2).toLowerCase())
         || !matchesGender(selected, gender))) return false;
-    utterance.voice = selected;
+    if (speaker && selected) {
+      // A browser can reorder or remove voices after its initial voiceschanged.
+      // Never let the system silently pick the new default.
+      const exact = window.speechSynthesis.getVoices().find(v => v.voiceURI === selected.voiceURI &&
+        v.name === selected.name && v.lang === selected.lang && v.localService === selected.localService);
+      if (!exact) return false;
+      speaker.device = exact;
+      utterance.voice = exact;
+      utterance.lang = exact.lang;
+    } else utterance.voice = selected;
     utterance.rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
     utterance.pitch = Math.max(0.5, Math.min(options.pitch ?? (gender === "female" ? 1.05 : 0.92), 2));
     const generation = _speakGen;
@@ -668,6 +718,7 @@ function fetchChunkBlob(
       gender,
       voiceStyle: options.voiceStyle,
       voiceSession: options.voiceSession,
+      pinnedVoice: chunk.speaker?.server?.label,
       nativeLanguage: options.nativeLanguage,
       speechStyle: options.speechStyle,
     }),
@@ -682,19 +733,21 @@ function prefetchChunkToCache(
 ): Promise<Blob | null> {
   const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
   const cacheKey = getBlobCacheKey(chunk.text, chunk.language, gender, options);
+  if (chunk.speaker?.device) return Promise.resolve(null);
   const existing = _audioBlobCache.get(cacheKey);
   if (existing) return Promise.resolve(existing);
   const inFlight = _audioBlobInFlight.get(cacheKey);
   if (inFlight) return inFlight;
 
-  const p = fetchChunkBlob({ text: chunk.text.trim(), language: chunk.language }, gender, {
+  const p = fetchChunkBlob({ ...chunk, text: chunk.text.trim() }, gender, {
     ...options,
     voiceStyle: styleKey || undefined,
   }, AbortSignal.timeout(options.firstAudioTimeoutMs ?? 20_000))
     .then(async (res) => {
-      if (!res.ok || !isAllowedLockedVoice(styleKey, res.headers.get("X-TTS-Provider"), res.headers.get("X-TTS-Voice"))) return null;
+      if (!res.ok) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith("audio/") || blob.size < 512) return null;
+      if (!acceptSpeaker(chunk, styleKey, res.headers.get("X-TTS-Provider"), res.headers.get("X-TTS-Voice"))) return null;
       if (_audioBlobCache.size > 40) {
         const oldest = _audioBlobCache.keys().next().value;
         if (oldest) _audioBlobCache.delete(oldest);
@@ -710,17 +763,23 @@ function prefetchChunkToCache(
   return p;
 }
 
-/**
- * Warm both the server RAM cache and the local client Blob cache for an upcoming
- * greeting or static phrase so playback begins instantaneously when triggered.
- */
-function namedSpeechChunks(text: string, language: string, options: GoogleSpeakOptions): SpeechChunk[] {
+// Use the same script decision for live replies, replays and visual narration.
+// The helper preference disambiguates scripts shared by multiple languages.
+function namedSpeechChunks(text: string, language: string, options: GoogleSpeakOptions, speakers: Map<string, GuruSpeaker>): SpeechChunk[] {
   if (options.guruVoice) {
-    // Keep short bilingual examples together for Gemini. Split longer answers at
-    // sentence boundaries so follow-up audio can load during playback.
-    return splitSentenceChunks(text).map(sentence => ({ text: sentence,
-      language: options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(sentence)
-        ? options.nativeLanguage : language }));
+    return splitSentenceChunks(text).map(sentence => {
+      const hint = options.nativeLanguage ?? language;
+      const script = GURU_SCRIPT_ORDER.find(({ re }) => re.test(sentence))?.language;
+      const spoken = script === "Hindi" && hint === "Marathi" ? "Marathi"
+        : script === "Bengali" && hint === "Assamese" ? "Assamese" : script ?? "English";
+      const key = options.voiceStyle + ":" + spoken;
+      let speaker = speakers.get(key);
+      if (!speaker) {
+        speaker = {};
+        speakers.set(key, speaker);
+      }
+      return { text: sentence, language: spoken, speaker };
+    });
   }
   return !options.nativeLanguage && !/[\u0900-\u0D7F\u0600-\u06FF]/u.test(text)
     ? splitSentenceChunks(text.trim()).map(sentence => ({ text: sentence, language }))
@@ -906,11 +965,11 @@ function playChunkChain(
   const ctrl = new AbortController();
   _abort = ctrl;
   const playback = options.livePlayback;
-  const fallbackLanguage = options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText)
+  const fallbackLanguage = !chunk.speaker && options.nativeLanguage && /[\u0900-\u0D7F\u0600-\u06FF]/u.test(chunkText)
     ? options.nativeLanguage : language;
   // Reserve time for device startup; fall back to any matching browser voice if
   // an offline local-only voice isn't pre-installed (e.g. Linux / mobile Chrome).
-  const candidate = playback && !index && !options.queueSpeech
+  const candidate = !chunk.speaker?.server && playback && !index && !options.queueSpeech
     ? (chooseBrowserVoice(fallbackLanguage, gender, true) ?? chooseBrowserVoice(fallbackLanguage, gender, false))
     : null;
   // Android often exposes only a system voice with unknown gender. Don't abort
@@ -922,18 +981,21 @@ function playChunkChain(
   const timeout = backup && playback ? Math.max(options.guruVoice ? 650 : 0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
   const hangTimer = setTimeout(() => {
     if (_abort !== ctrl || myGen !== _speakGen) return;
-    if (backup && playback) playback.deviceVoice = backup;
+    if (backup && playback) {
+      if (!chunk.speaker) playback.deviceVoice = backup;
+      else if (!chunk.speaker.server) chunk.speaker.device ??= backup;
+    }
     ctrl.abort();
   }, timeout);
   const next = () => playChunkChain(chunks, index + 1, myGen, gender, options, onAllDone);
   const useFallbackThenNext = () => {
     if (myGen !== _speakGen) return;
-    if (speakWithBrowserFallback(chunkText, fallbackLanguage, gender, options, next)) return;
+    if (speakWithBrowserFallback(chunkText, fallbackLanguage, gender, options, next, chunk.speaker)) return;
     options.onAudioError?.("Teacher audio is temporarily unavailable. Tap Listen to retry.");
     next();
   };
-  if (playback?.deviceVoice && playback.deviceVoice.lang.toLowerCase().startsWith(
-    (BROWSER_LANGUAGE_CODES[fallbackLanguage] ?? "en-IN").slice(0, 2).toLowerCase())) {
+  if (chunk.speaker?.device || (!chunk.speaker && playback?.deviceVoice && playback.deviceVoice.lang.toLowerCase().startsWith(
+    (BROWSER_LANGUAGE_CODES[fallbackLanguage] ?? "en-IN").slice(0, 2).toLowerCase()))) {
     clearTimeout(hangTimer);
     useFallbackThenNext();
     return;
@@ -947,8 +1009,9 @@ function playChunkChain(
     return true;
   };
 
-  // Start prefetching chunk+1 immediately so sentence transitions have ~0ms gap
-  prefetchNextChunk(chunks, index + 1, gender, options);
+  // Let the opening clip choose the speaker before a queued clip can race it.
+  const deferNext = Boolean(chunk.speaker && !chunk.speaker.server);
+  if (!deferNext) prefetchNextChunk(chunks, index + 1, gender, options);
 
   const blobCacheKey = getBlobCacheKey(chunkText, language, gender, options);
 
@@ -966,7 +1029,10 @@ function playChunkChain(
       });
       if (myGen !== _speakGen) return null;
       if (ctrl.signal.aborted) throw new DOMException("Playback deadline", "AbortError");
-      if (hit) return hit;
+      if (hit) {
+        if (deferNext) prefetchNextChunk(chunks, index + 1, gender, options);
+        return hit;
+      }
     }
     const playableCtx = getPlayableAudioCtx();
     if (playableCtx?.state === "suspended") {
@@ -974,6 +1040,7 @@ function playChunkChain(
     }
     // Only stream the first live clip on an unlocked device. Retries use a complete file.
     const canStreamPcm = Boolean(options.streamAudio && !options.queueSpeech && !index && !attempt
+      && (!options.guruVoice || (options.rate ?? 1) >= 1)
       && playableCtx?.state === "running" && playableCtx.createBufferSource);
     const res = await fetchChunkBlob(chunk, gender, options, ctrl.signal, canStreamPcm);
     if (!res.ok || ctrl.signal.aborted) {
@@ -998,11 +1065,15 @@ function playChunkChain(
     }
     const selectedVoice = res.headers.get("X-TTS-Voice") ?? res.headers.get("X-TTS-Model");
     const tutorKey = (options.voiceStyle ?? "").trim().toLowerCase();
-    if (!isAllowedLockedVoice(tutorKey, res.headers.get("X-TTS-Provider"), selectedVoice)) {
+    if (myGen !== _speakGen) { void res.body?.cancel().catch(() => {}); return null; }
+    if (!acceptSpeaker(chunk, tutorKey, res.headers.get("X-TTS-Provider"), selectedVoice)) {
+      void res.body?.cancel().catch(() => {});
       console.error("[TTS] Rejected mismatched tutor voice", { tutorKey, selectedVoice });
+      if (chunk.speaker && retry()) return null;
       useFallbackThenNext();
       return null;
     }
+    if (deferNext) prefetchNextChunk(chunks, index + 1, gender, options);
     console.info("[TTS] selected voice", {
       provider: res.headers.get("X-TTS-Provider"),
       voice: selectedVoice,
@@ -1011,7 +1082,9 @@ function playChunkChain(
     });
     const contentType = res.headers.get("Content-Type") ?? "";
     if (contentType.includes("audio/pcm")) {
-      const rate = Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
+      // Web Audio rate changes shift pitch. Play PCM at native pitch and
+      // route slow repeats through pitch-preserving media playback instead.
+      const rate = options.guruVoice ? 1 : Math.max(0.95, Math.min(options.rate ?? 1.0, 1.15));
       await playPcmStreamResponse(
         res,
         chunkText,
@@ -1069,12 +1142,14 @@ function playChunkChain(
       const baseRate = options.rate ?? 1.0;
       const personaRate = baseRate >= 0.9 ? baseRate * (TUTOR_RATE_OFFSETS[tutorStyleKey] ?? 1.0) : baseRate;
       const rate = Math.max(0.75, Math.min(personaRate, 1.15));
+      audio.preservesPitch = true;
       audio.playbackRate = rate;
 
       // Decode alongside playback so visual preparation never delays the voice.
       let envelope: Envelope | null = null;
       const decoded = computeEnvelope(blob);
       void decoded.then((env) => { envelope = env; });
+      const contextRate = options.guruVoice ? 1 : rate;
       let contextPlayback: { context: AudioContext; start: number } | undefined;
       const question = /[?？؟]/u.test(chunkText);
       let animation = 0;
@@ -1082,7 +1157,7 @@ function playChunkChain(
       const tick = () => {
         if (finished || myGen !== _speakGen || _audio !== audio) return;
         const position = contextPlayback
-          ? Math.max(0, contextPlayback.context.currentTime - contextPlayback.start) * rate : audio.currentTime;
+          ? Math.max(0, contextPlayback.context.currentTime - contextPlayback.start) * contextRate : audio.currentTime;
         if (!contextPlayback && (audio.paused || audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) {
           publishMouthLevel(CLOSED_MOUTH);
         } else if (envelope) {
@@ -1146,7 +1221,7 @@ function playChunkChain(
         try {
           const source = context.createBufferSource();
           source.buffer = clip.buffer;
-          source.playbackRate.value = rate;
+          source.playbackRate.value = contextRate;
           source.connect(context.destination);
           source.onended = () => {
             source.disconnect();
@@ -1199,6 +1274,11 @@ export function useGoogleTTS() {
   // Track whether THIS instance is the active speaker so only it fires onEnd
   const ownerRef = useRef(false);
   const voiceSessionRef = useRef("");
+  const speakers = useRef(new Map<string, GuruSpeaker>());
+  const resetVoiceSession = useCallback(() => {
+    voiceSessionRef.current = "";
+    speakers.current = new Map();
+  }, []);
 
   const sessionId = useCallback(() => {
     voiceSessionRef.current ||= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -1208,7 +1288,7 @@ export function useGoogleTTS() {
   const prepare = useCallback(async (text: string, language: string, options: GoogleSpeakOptions) => {
     if (!text.trim() || !options.voiceStyle || !LOCKED_TUTOR_VOICES.has(options.voiceStyle)) return false;
     const scoped = { ...options, voiceSession: sessionId() };
-    const clips = await Promise.all(namedSpeechChunks(text, language, scoped).map(chunk =>
+    const clips = await Promise.all(namedSpeechChunks(text, language, scoped, speakers.current).map(chunk =>
       prefetchChunkToCache(chunk, options.voiceGender === "male" ? "male" : "female", scoped)));
     return clips.length > 0 && clips.every(Boolean);
   }, [sessionId]);
@@ -1255,7 +1335,6 @@ export function useGoogleTTS() {
       ownerRef.current = true;
       setIsSpeaking(true);
 
-      const MALE_STYLES = new Set(["rohit", "arjun", "rahul", "raj", "vikram", "kabir", "sanjay", "aryan"]);
       const styleKey = (options.voiceStyle ?? "").trim().toLowerCase();
       const gender: "male" | "female" =
         MALE_STYLES.has(styleKey) ? "male" : LOCKED_TUTOR_VOICES.has(styleKey) ? "female" : options.voiceGender === "male" ? "male" : "female";
@@ -1264,9 +1343,9 @@ export function useGoogleTTS() {
       // begins. This prevents overlapping voices and preserves every response
       // instead of cutting the current speaker off when a new request arrives.
       const isLockedTutor = LOCKED_TUTOR_VOICES.has(styleKey);
-      const chunks = isLockedTutor ? namedSpeechChunks(text, language, options)
-        : splitIntoSpeechChunks(text, language, options.nativeLanguage, options.forceNativeLanguage);
       if (isLockedTutor) options = { ...options, voiceStyle: styleKey, voiceSession: sessionId() };
+      const chunks = isLockedTutor ? namedSpeechChunks(text, language, options, speakers.current)
+        : splitIntoSpeechChunks(text, language, options.nativeLanguage, options.forceNativeLanguage);
       if (chunks.length === 0) {
         if (ownerRef.current) { ownerRef.current = false; setIsSpeaking(false); }
         onEnd?.();
@@ -1295,7 +1374,8 @@ export function useGoogleTTS() {
           onEnd?.();
         },
       });
-      if (wasActive && chunks[0] && !options.livePlayback?.deviceVoice) {
+      if (wasActive && chunks[0] && !options.livePlayback?.deviceVoice &&
+          (!chunks[0].speaker || chunks[0].speaker.server)) {
         void prefetchChunkToCache(chunks[0], gender, options);
       }
       runNextQueuedSpeech();
@@ -1305,6 +1385,7 @@ export function useGoogleTTS() {
 
   return {
     prepare,
+    resetVoiceSession,
     isSpeaking,
     isSupported: true as const,
     speak,
