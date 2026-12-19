@@ -92,7 +92,7 @@ export function spokenPractice(reply: string, student: string): string {
   if (!gap.test(reply) && !echo) return reply;
   if (/\b(?:quiz|gap|blanks?|fill in|missing word|cloze)\b|खाली जगह|रिक्त स्थान/iu.test(student))
     return reply.replace(/_+|\[\s*(?:blank|word)?\s*\]/gi, " blank ").replace(/ +/g, " ").trim();
-  const sentences = reply.match(/[^.!?।]+[.!?।]+/gu) ?? [];
+  const sentences: string[] = reply.match(/[^.!?।]+[.!?।]+/gu) ?? [];
   return sentences.find(s => s.includes("?") && !gap.test(s) &&
     !/\b(?:repeat|try again|can you finish|can you complete)\b/i.test(s))?.trim() ?? "";
 }
