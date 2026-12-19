@@ -10,7 +10,7 @@ import readline from "node:readline";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-gemini-visual-v15";
+const TTS_BUILD = "guru-gemini-visual-v16";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -1026,7 +1026,7 @@ router.post("/tts", async (req, res) => {
     const models = [...new Set([
       // Keep the tutor's voice fixed, but let a recovered Lite endpoint
       // handle the next turn after a temporary quota or availability issue.
-      ...(visual ? ["gemini-3.8-flash-tts"] : []),
+      ...(visual ? ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"] : []),
       process.env["GEMINI_TTS_MODEL"]?.trim(), "gemini-3.8-flash-lite-tts",
       lockedSession?.model, "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
     ].filter((m): m is string => !!m && /^gemini-[a-z0-9.-]+$/.test(m)))];
@@ -1049,7 +1049,7 @@ router.post("/tts", async (req, res) => {
       if (!wantStream || committed || finished || res.destroyed || readyTimer) return;
       readyTimer = setTimeout(() => {
         if (!finished && !committed && !res.destroyed) backupWins.abort();
-      }, Math.max(0, startedAt + (visual ? 1380 : 800) - Date.now()));
+      }, Math.max(0, startedAt + (visual ? 1520 : 800) - Date.now()));
     };
     const acceptEdgePcm = (data: Buffer) => {
       if (finished || committed || res.destroyed || res.writableEnded) return;
@@ -1089,6 +1089,10 @@ router.post("/tts", async (req, res) => {
           return true;
         }
         const project=visual && model==="gemini-3.8-flash-tts" && vertexNextTry<Date.now() ? cloudProject():"";
+        // A slow Flash request must leave time for Flash-Lite in the same
+        // teacher's voice. Auth, alternate keys and retries share this budget.
+        const modelDeadline = visual && model === "gemini-3.8-flash-tts" && keys.length
+          ? startedAt + 630 : deadline;
         const candidates=project?[...order.slice(0,1),-1,...order.slice(1)]:order;
         for (const keyIndex of candidates) {
           const vertex=keyIndex===-1;
@@ -1097,15 +1101,25 @@ router.post("/tts", async (req, res) => {
           if (res.destroyed) return true;
           const remaining = deadline - Date.now();
           if (backupWins.signal.aborted || remaining < 120 || attempts >= attemptLimit) break search;
-          if (attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
+          const firstAudioBudget = Math.min(remaining, modelDeadline - Date.now());
+          if (firstAudioBudget < 100 || attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
           attempts++;
           const first = new AbortController();
-          const timer = setTimeout(() => first.abort(), remaining);
+          const timer = setTimeout(() => first.abort(), firstAudioBudget);
           const label = `${model}:${geminiVoice}(${character})`;
           const route = { model, mode, keyIndex:vertex?undefined:keyIndex, touched: Date.now() };
           let received = false;
           try {
-            const access=vertex?{project,token:await getCloudTtsToken()}:undefined;
+            const signal = AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]);
+            // The shared token refresh may finish in the background for a
+            // later request. Never let it stall this learner's playback.
+            const access = vertex ? {project, token: await Promise.race([
+              getCloudTtsToken(),
+              new Promise<never>((_, reject) => {
+                if (signal.aborted) reject(signal.reason);
+                else signal.addEventListener("abort", () => reject(signal.reason), {once:true});
+              }),
+            ])} : undefined;
             const wav = await streamGeminiAudioEndpoint(model, cleaned, geminiVoice,
               visual ? "Warm, unhurried and clear, like teaching pronunciation. Emphasize the key phrase with natural pauses."
               : effectiveScriptLang === "English"
@@ -1129,7 +1143,7 @@ router.post("/tts", async (req, res) => {
                 res.setHeader("X-Accel-Buffering", "no");
               }, data => {
                 if (committed && !res.writableEnded && !res.destroyed) res.write(data);
-              }, AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : 3200)]), interactions,access);
+              }, signal, interactions, access);
             if (res.destroyed) return true;
             saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
             if (committed) res.end();
