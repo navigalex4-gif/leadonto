@@ -254,6 +254,7 @@ const verbs: Rules<Action> = [
   ["think", /think\w*|thought|dream\w*|imagin\w*|ponder\w*|remember\w*|understood|realiz\w*|idea\w*/],
 ];
 const objectWords: Rules<Prop> = [
+  ["custom", /violins?|fiddles?/],
   ["icecream", /ice[ -]?creams?|gelato/],
   ["cricket", /cricket|wicket\w*|bat/],
   ["ball", /balls?|basketball|football|soccer|tennis|volleyball/],
@@ -300,7 +301,7 @@ const objectWords: Rules<Prop> = [
   ["trophy", /troph\w*|award\w*|prize\w*|medal\w*/],
   ["guitar", /guitars?/],
   ["mic", /mic|microphone\w*|speech|presentation/],
-  ["camera", /cameras?|photograph\w*/],
+  ["camera", /cameras?|photograph\w*|photos?/],
   ["shoe", /shoe\w*|sneakers?|boots?/],
   ["hat", /hats?|caps?/],
   ["glasses", /glasses|spectacles|sunglasses/],
@@ -614,6 +615,12 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
     other = animal[1]?.id;
   const propWord = things.find((o) => o.index >= (actionWord?.index ?? 0)) ?? things[0];
   let prop: Prop = propWord?.id ?? (rain && action !== "react" ? "umbrella" : (defaults[action] ?? "none"));
+  if (
+    /^(?:bus|train|car|plane|bicycle|boat)$/.test(prop) &&
+    /\b(?:takes?|took|rides?|rode|boards?|boarded|riding|taking)\b/i.test(phrase) &&
+    !urgent
+  )
+    action = "travel";
   if (action === "spill" && prop !== "cup") prop = "cup";
   if (action === "wait" && !things.length) prop = "clock";
   const second = things.find((o) => o.id !== prop)?.id;
@@ -657,6 +664,8 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
       : night
         ? "night"
         : (["park", "home", "city", "forest", "mountains"] as const)[(seed >>> 9) % 5]!);
+  if (!place && action === "travel" && /^(?:bus|train|car|bicycle)$/.test(prop))
+    stage = prop === "train" ? "station" : "city";
   if (!place && /\b(?:exam|homework|classmates?|test)\b/i.test(text)) stage = "school";
   if (!place && /\b(?:speech|colleague|presentation|laptop|report|office)\b/i.test(text)) stage = "office";
   if (!place && /\b(?:keys?|sofa|bed|after work)\b/i.test(text)) stage = "home";
@@ -673,11 +682,77 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
       ) &&
       !feelings.length
     );
+  // Compose a recognisable instrument locally as well as supporting
+  // free-form remote shapes. A bow is animated independently of the body.
+  const stamp: Stamp | undefined =
+    prop === "custom"
+      ? [
+          [0, 10, 50, 73, 27, 24],
+          [0, 3, 50, 45, 21, 17],
+          [1, 3, 35, 45, 30, 38],
+          [1, 0, 45, 9, 10, 52],
+          [0, 10, 50, 8, 8, 6],
+          [1, 4, 39, 65, 22, 4],
+          [2, 0, 44, 74, 56, 74, 52, 95, 48, 95],
+          [1, 1, 49, 11, 2, 66],
+          [0, 0, 31, 66, 2, 7],
+          [0, 0, 69, 66, 2, 7],
+        ]
+      : undefined;
   const pivot = lesson.link?.reason || "";
   const cue = pivot ? lesson.link!.result : "";
   const payoff = pivot ? "because " + pivot : "";
+  if (action === "travel" && prop === "bus" && second === "money" && /\bsave money\b/i.test(phrase))
+    return {
+      seed,
+      actor,
+      action,
+      prop,
+      second,
+      place: stage,
+      mood: "determined",
+      end: "proud",
+      cue: "The bus costs less.",
+      payoff: "Now I can save the difference.",
+      phrase,
+      focus,
+      exact: true,
+    };
+  if (action === "listen" && /\bempathy\b/i.test(focus) && /\bsad\b/i.test(phrase))
+    return {
+      seed,
+      actor,
+      action,
+      prop: "heart",
+      place: place ?? "home",
+      mood: "sad",
+      end: "calm",
+      cue: "That sounds hard.",
+      payoff: "I’m here. I’m listening.",
+      phrase,
+      focus,
+      exact: true,
+    };
+  const lucky = /^serendipity$/i.test(focus) && /\bcoin\b/i.test(phrase) && /\bkeys\b/i.test(phrase);
+  if (lucky)
+    return {
+      seed,
+      actor,
+      action: "find",
+      prop: "money",
+      second: "key",
+      place: "home",
+      mood: "curious",
+      end: "delighted",
+      cue: "Where are my keys?",
+      payoff: "A gold coin! What a lucky find!",
+      phrase,
+      focus,
+      exact: false,
+    };
   return {
     seed,
+    stamp,
     actor,
     other,
     prop,
@@ -736,9 +811,10 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
   }
   const main = matches(species, local.phrase)[0]?.id;
   const specific = matches(objectWords, local.phrase)[0];
-  const keep = local.exact && local.action !== "think";
+  const keep = (local.exact || !!(local.cue && local.payoff)) && local.action !== "think";
+  if (local.stamp && v.prop !== "custom") return;
   const action = keep ? local.action : (v.action as Action);
-  const sameAction = action === v.action;
+  const sameAction = action === v.action && (!specific || !keep || v.prop === local.prop);
   return {
     ...local,
     ai: true,
@@ -747,8 +823,8 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
     place: matches(placeWords, local.phrase)[0]?.id ?? (v.place as Stage),
     mood: matches(moodWords, local.phrase)[0]?.id ?? (v.mood as Mood),
     end: keep ? local.end : (v.end as Mood),
-    prop: specific && keep ? local.prop : (v.prop as Prop),
-    stamp,
+    prop: (specific || local.cue) && keep ? local.prop : (v.prop as Prop),
+    stamp: stamp ?? local.stamp,
     cue: local.cue || (sameAction ? (v.cue as string) : ""),
     payoff: local.payoff || (sameAction ? (v.payoff as string) : ""),
   };
@@ -840,4 +916,136 @@ export function requestedCartoon(student: string, history: ConversationTurn[]): 
       example: line,
     },
   };
+}
+
+// Only explicit, short targets use the dictionary. "What does that mean?"
+// must continue to point to the teacher's last sentence.
+export function definitionFocus(input: string) {
+  const q = input
+    .normalize("NFC")
+    .trim()
+    .replace(/[?.!।]+$/gu, "")
+    .replace(/[“”"‘’]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:please |could you |can you )+/i, "")
+    .replace(
+      /\s+(?:in (?:hindi|english|bengali|tamil|telugu|kannada|malayalam|marathi|punjabi|gujarati|odia|assamese|urdu)|(?:using|with) (?:a |an )?(?:picture|gif|cartoon|animation))$/i,
+      "",
+    );
+  const word = (
+    q.match(/^what does (.+?) mean$/i)?.[1] ??
+    q.match(/^(?:(?:what is (?:the )?)?meaning of|define|explain) (.+)$/i)?.[1] ??
+    q.match(/^(.+?) का (?:मतलब|अर्थ)(?: क्या है| बताओ| बताइए)?$/u)?.[1] ??
+    q.match(
+      /^(?:show (?:me )?)?(?:(?:an?|the) )?(?:gif|picture|animation|cartoon) (?:of|for|about) (?:the word )?([a-z'-]+)$/i,
+    )?.[1] ??
+    ""
+  )
+    .replace(/^(?:the )?(?:word|phrase|idiom) /i, "")
+    .trim()
+    .toLowerCase();
+  return /^[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,3}$/.test(word) &&
+    word.length >= 2 &&
+    word.length <= 52 &&
+    !/^(?:that|this|it|those|the last|your|my|me|again|please|how|why|what|which|a gif|in hindi|in english|the meaning|the sentence|the word|the example|a picture|a cartoon)\b/i.test(
+      word,
+    )
+    ? word
+    : "";
+}
+
+export function wordScene(term: string, meaning: string, example: string): ConversationTurn {
+  const title = term[0]!.toUpperCase() + term.slice(1);
+  const gloss = meaning.trim().replace(/[.!।]+$/u, "");
+  const stop = /[\u0900-\u097F]/u.test(gloss) ? "।" : ".";
+  return {
+    role: "ai",
+    text: title + ". " + gloss + stop + " " + example,
+    visual: {
+      title,
+      scene: "definition",
+      cartoon: true,
+      subject: example,
+      meaning: gloss + stop,
+      example,
+    },
+  };
+}
+export function instantWord(student: string, language: string) {
+  if (language !== "English" && language !== "Hindi") return;
+  const term = definitionFocus(student);
+  if (!term) return;
+  const hindi = language === "Hindi";
+  switch (term) {
+    case "serendipity":
+      return wordScene(
+        term,
+        hindi ? "संयोग से कोई अच्छी चीज़ मिल जाना" : "Finding something good by chance",
+        "I found a gold coin while looking for my keys. Pure serendipity!",
+      );
+    case "nostalgia":
+      return wordScene(
+        term,
+        hindi
+          ? "बीते हुए अच्छे दिनों की याद में खुशी और थोड़ी उदासी"
+          : "A warm, slightly sad feeling about the past",
+        "My old school photo filled me with nostalgia.",
+      );
+    case "frugal":
+      return wordScene(
+        term,
+        hindi ? "सोच-समझकर पैसे खर्च करने वाला" : "Careful with money and avoiding waste",
+        "My frugal friend takes the bus to save money.",
+      );
+    case "empathy":
+      return wordScene(
+        term,
+        hindi ? "किसी और की भावनाओं को समझना और महसूस करना" : "Understanding and sharing someone else's feelings",
+        "She showed empathy by listening to her sad friend.",
+      );
+    case "clumsy":
+      return wordScene(
+        term,
+        hindi ? "जिससे चीज़ें अक्सर गिर जाती हैं" : "Often dropping things or bumping into them",
+        "I felt clumsy when I spilled my tea.",
+      );
+    case "generous":
+      return wordScene(
+        term,
+        hindi ? "खुशी से दूसरों को देने वाला" : "Happy to give or share",
+        "My generous friend shared her pizza with me.",
+      );
+  }
+  return;
+}
+export async function illustratedWord(base: string, term: string, language: string, timeout: number) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const result = await fetch(base + "/api/ai/illustrated-word", {
+      method: "POST",
+      credentials: "include",
+      signal: ctrl.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ term, language }),
+    });
+    if (result.status !== 200) return;
+    const data = await result.json();
+    if (
+      data?.term === term &&
+      typeof data.example === "string" &&
+      data.example.toLowerCase().includes(term) &&
+      typeof data.meaning === "string" &&
+      data.meaning.trim() &&
+      data.example.length <= 160 &&
+      data.meaning.length <= 180
+    )
+      return wordScene(term, data.meaning, data.example);
+  } catch {
+    /* The ordinary teacher and language routes remain available. */
+  } finally {
+    clearTimeout(timer);
+  }
+  return;
 }

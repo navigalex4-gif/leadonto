@@ -956,7 +956,15 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
         0.96,
         3 * b,
         -1,
-        action === "argue" ? "angry" : give && impact < 0.5 ? "surprised" : "delighted",
+        action === "argue"
+          ? "angry"
+          : action === "listen" && prop === "heart"
+            ? impact < 0.5
+              ? "sad"
+              : "relieved"
+            : give && impact < 0.5
+              ? "surprised"
+              : "delighted",
         give ? "give" : action === "listen" ? "talk" : "meet",
         f + 0.45,
         colors === red ? blue : red,
@@ -1027,6 +1035,7 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
         if (prop === "kite") a.line(ink, 2, x + 27, y - 60, px, py + 22);
       }
       if (action === "travel") {
+        if (p.second === "money" && impact > 0.15) a.thing("money", 70, 100 - 40 * impact, 1.2 * impact, 5 * w, p);
         scale = 0.83;
         y = 159;
         tilt = 1.4 * b;
@@ -1042,7 +1051,7 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
       py = action === "find" ? 170 - 47 * progress : action === "wait" && travel ? 141 : 89 + 7 * w;
       size = 1.65;
       if (action === "find") {
-        a.oval(px + 16, 164, 50 * (1 - progress), 24, leaf);
+        if (prop !== "money" || p.second !== "key") a.oval(px + 16, 164, 50 * (1 - progress), 24, leaf);
         if (impact > 0.5) spark = true;
       }
       if (action === "wait" && prop === "clock") {
@@ -1091,7 +1100,18 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
         px = 235;
         py = 155 - 47 * Math.abs(b);
         tilt = 23 * w;
-        if (prop === "cricket") {
+        if (prop === "custom" && /\b(?:violin|fiddle)s?\b/i.test(p.phrase)) {
+          px = 200;
+          py = 125 + 2 * w;
+          tilt = 46 + 4 * w;
+          rot = 4 * w;
+          size = 1.49;
+        } else if (prop === "guitar") {
+          px = 189;
+          py = 130;
+          tilt = 27 + 5 * w;
+          size = 1.44;
+        } else if (prop === "cricket") {
           px = 209;
           py = 111;
           tilt = 92 * progress;
@@ -1159,7 +1179,41 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
     a.box(0, 117, 384, 99, 0, "#46bddf");
     for (let i = 0; i < 8; i++) a.oval(i * 56 + 9 * w, 123, 31, 12, "#46bddf");
   }
-  if (draw) a.thing(z, px, py, size, tilt, p);
+  const lucky = action === "find" && prop === "money" && p.second === "key";
+  if (lucky && impact < 0.6) {
+    a.oval(208, 78, 6, 6, milk);
+    a.oval(224, 65, 9, 9, milk);
+    a.oval(272, 47, 42, 34, milk, ink, 2.2);
+    a.thing("key", 272, 47, 1.04, 10 * w, p);
+  }
+  if (lucky) {
+    const radius = 31 * impact;
+    if (radius > 0.4) {
+      a.oval(px, py, radius, radius, gold, brown, 3);
+      a.oval(px, py, radius * 0.78, radius * 0.78, "#ffe172", orange, 2);
+      a.star(px, py, radius * 0.57, orange);
+    }
+  } else if (draw) a.thing(z, px, py, size, tilt, p);
+  if (
+    action === "play" &&
+    (prop === "guitar" || (prop === "custom" && /\b(?:violin|fiddle)s?\b/i.test(p.phrase)))
+  ) {
+    if (prop === "custom") {
+      const xx = px - 8 + 15 * b,
+        yy = py + 8 + 15 * b;
+      a.line(ink, 5, xx - 38, yy - 38, xx + 36, yy + 36);
+      a.line(milk, 1.8, xx - 34, yy - 38, xx + 35, yy + 31);
+      a.oval(xx - 32, yy - 32, 8, 7, actor === "panda" ? ink : fur[actor], ink, 2);
+    }
+    for (let i = 0; i < 3; i++) {
+      const beat = (t * 2 + i / 3) % 1,
+        nx = 266 + 54 * beat + 8 * Math.sin(beat * tau),
+        ny = 111 - 83 * beat;
+      const color = [navy, red, teal][i]!;
+      a.oval(nx, ny, 7, 5, color);
+      a.line(color, 3, nx + 5, ny, nx + 5, ny - 20, nx + 14, ny - 16);
+    }
+  }
   if (spark)
     for (let i = 0; i < 7; i++)
       a.star(

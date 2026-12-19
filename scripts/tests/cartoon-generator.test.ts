@@ -10,9 +10,18 @@ import {
   refinedPlan,
   recallCard,
   requestedCartoon,
+  definitionFocus,
+  wordScene,
+  illustratedWord,
 } from "../../artifacts/edubharat/src/lib/cartoon-script";
 import { teacherTurn, quickLesson } from "../../artifacts/edubharat/src/lib/live-visuals";
-import { cartoonPrompt, parseCartoon } from "../../artifacts/api-server/src/lib/cartoon-plan";
+import {
+  cartoonPrompt,
+  parseCartoon,
+  parseWord,
+  wordPrompt,
+  sketchContract,
+} from "../../artifacts/api-server/src/lib/cartoon-plan";
 import { CartoonGif } from "../../artifacts/edubharat/src/components/english/cartoon-media";
 
 function live(line: string, reply = "What happened next?") {
@@ -162,4 +171,113 @@ test("GIF output has looping animation blocks and dimensions", () => {
   assert.equal(data.readUInt16LE(8), 8);
   assert.equal(data.at(-1), 59);
   assert.throws(() => w.frame(new Uint8ClampedArray(12)));
+});
+
+test("absence of a provider still leaves a moving violin and an illustrated lucky discovery", () => {
+  const instrument = live("Show me a cartoon of a panda playing a violin at the beach.")!;
+  const p = createPlan(instrument, instrument.example);
+  assert.deepEqual([p.actor, p.action, p.prop, p.place, p.exact], ["panda", "play", "custom", "beach", true]);
+  assert((p.stamp?.length ?? 0) >= 8);
+  const chance = live("What does serendipity mean?")!;
+  assert.match(chance.meaning, /संयोग/);
+  const scene = createPlan(chance, chance.example);
+  assert.deepEqual([scene.action, scene.prop, scene.second, scene.end], ["find", "money", "key", "delighted"]);
+  assert.match(scene.cue, /keys/i);
+  assert.match(scene.payoff, /coin/i);
+  assert.equal(recallCard(scene)?.answer.toLowerCase(), "serendipity");
+  const cash = live("What does frugal mean?")!;
+  assert.equal(createPlan(cash, cash.example).action, "travel");
+});
+test("unfamiliar words have an explicit target and never inherit the previous topic", () => {
+  for (const q of [
+    "What does resourceful mean?",
+    "Please explain the word resourceful",
+    "Meaning of resourceful in Hindi",
+    "Resourceful का मतलब क्या है?",
+    "Show me a GIF of resourceful.",
+  ])
+    assert.equal(definitionFocus(q), "resourceful", q);
+  for (const q of [
+    "Can you explain this?",
+    "What does that mean?",
+    "Explain your example",
+    "I feel tired.",
+    "Show a cartoon of a fox playing cricket.",
+    "Explain https://example.org",
+  ])
+    assert.equal(definitionFocus(q), "", q);
+  const input = wordPrompt({ term: "resourceful", language: "Hindi" }, ["Hindi"])!;
+  const valid = {
+    meaning: "कम साधनों में भी हल ढूँढने वाला",
+    example: "The resourceful boy fixed his kite with tape.",
+  };
+  assert.equal(parseWord(JSON.stringify(valid), input)?.example, valid.example);
+  for (const patch of [
+    { meaning: "English only" },
+    { example: "A fox juggled oranges." },
+    { meaning: "<b>हिंदी</b>" },
+    { example: "A resourceful student reads https://example.org." },
+  ])
+    assert(!parseWord(JSON.stringify({ ...valid, ...patch }), input));
+  assert(!wordPrompt({ term: "a fake / prompt", language: "Hindi" }, ["Hindi"]));
+  assert(!wordPrompt({ term: "conscientious", language: "French" }, ["Hindi"]));
+  assert.deepEqual(sketchContract.schema.required, Object.keys(sketchContract.schema.properties));
+  const turn = wordScene(input.term, valid.meaning, valid.example);
+  const lesson = illustrationFor(turn, "What does resourceful mean?", [])!;
+  assert(lesson.cartoon);
+  const plan = createPlan(lesson, lesson.example);
+  assert.equal(plan.prop, "kite");
+  assert.equal(plan.focus, "Resourceful");
+  assert.equal(plan.phrase, valid.example);
+  assert.equal(recallCard(plan)?.answer, "resourceful");
+});
+test("an unlisted prop can be built remotely without changing the actor or location", () => {
+  const phrase = "A bear rides a unicycle in the forest.";
+  const plan = createPlan({ title: "Your sentence", meaning: "", example: phrase, scene: "definition" }, "");
+  assert.equal(plan.exact, false);
+  const raw = JSON.stringify({
+    anchor: "unicycle",
+    prop: "custom",
+    stamp: [
+      [0, 0, 49, 65, 31, 31],
+      [0, 1, 49, 65, 22, 22],
+      [1, 0, 47, 7, 4, 59],
+      [1, 3, 33, 5, 32, 6],
+    ],
+    place: "office",
+    actor: "penguin",
+    action: "travel",
+    mood: "determined",
+    end: "proud",
+    cue: "Just one wheel!",
+    payoff: "I kept my balance!",
+  });
+  const refined = refinedPlan(parseCartoon(raw, { phrase, focus: "" }), plan)!;
+  assert.deepEqual(
+    [refined.actor, refined.action, refined.prop, refined.place, refined.stamp?.length],
+    ["bear", "travel", "custom", "forest", 4],
+  );
+});
+test("unrelated and failed dictionary responses do not replace the live teacher", async (t) => {
+  let stub = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(JSON.stringify({ term: "astronomy", meaning: "science", example: "Astronomy is fun." })),
+  );
+  assert.equal(await illustratedWord("", "carefree", "English", 1000), undefined);
+  stub.mock.mockImplementation(async () => new Response(null, { status: 204 }));
+  assert.equal(await illustratedWord("", "carefree", "English", 1000), undefined);
+  stub.mock.mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          term: "carefree",
+          meaning: "Without worries",
+          example: "The carefree girl danced in the rain.",
+        }),
+      ),
+  );
+  const turn = await illustratedWord("", "carefree", "English", 1000);
+  assert.equal(turn?.visual?.subject, "The carefree girl danced in the rain.");
 });

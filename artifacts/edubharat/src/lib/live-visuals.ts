@@ -1,4 +1,4 @@
-import { requestedCartoon } from "./cartoon-script";
+import { requestedCartoon, instantWord } from "./cartoon-script";
 import { addReason, clarification, findPicture, focusLesson, pictureRequest, reasonLesson, type LessonPicture, type ReasonLink } from "./conversation-focus";
 import { WORD_MAP, type WordPowerEntry } from "./word-power";
 
@@ -451,6 +451,8 @@ export function quickLesson(student: string, language: string, history: Conversa
   const last = history.findLast(turn => turn.role === "ai");
   const direct=requestedCartoon(student,history);
   if(direct)return direct;
+  const instant=instantWord(student,/\bin hindi\b/i.test(student)?"Hindi":/\bin english\b/i.test(student)?"English":language);
+  if(instant)return instant;
   const followUp = followExample(student,last);
   if (followUp) return followUp;
   if (language !== "Hindi") return;

@@ -12,7 +12,7 @@ import {
   type SupportedNativeLanguage,
 } from "../lib/native-language-policy";
 
-import { cartoonPrompt, parseCartoon } from "../lib/cartoon-plan";
+import { cartoonPrompt, parseCartoon, sketchContract, parseWord, wordPrompt, wordContract } from "../lib/cartoon-plan";
 
 const router: IRouter = Router();
 
@@ -1268,36 +1268,104 @@ router.post("/ai/english-tools", async (req, res) => {
   }
 });
 
-// Lightweight, optional scene planning. No conversation history, external media,
- // model-supplied drawing code or access to the voice queue.
-let activeCartoons=0;
-router.post("/ai/cartoon", async (req,res) => {
-  const input=cartoonPrompt(req.body ?? {});
-  res.setHeader("Cache-Control","no-store");
-  if (!input) { res.status(400).json({error:"A learning phrase is required"}); return; }
-  if (activeCartoons>=5) { res.sendStatus(204); return; }
-  const ctrl=new AbortController();
-  const cancel=()=>ctrl.abort();
-  const timer=setTimeout(cancel,6000);
-  res.once("close",cancel);
+// Optional illustration work never touches the audio queue. No raw provider
+// errors, external media links, conversation histories or code in the result.
+type IllustrationInput = { prompt: string; system: string };
+type IllustrationProvider = "groq" | "mistral" | "claude";
+async function illustrationJson(
+  provider: IllustrationProvider, input: IllustrationInput,
+  schema: typeof sketchContract, tokens: number, signal: AbortSignal,
+) {
+  if (provider === "claude") {
+    const client = getAnthropic();
+    if (!client) return "";
+    const msg = await client.messages.create({
+      model: ANTHROPIC_MODEL_CHAIN[0], max_tokens: tokens,
+      system: input.system, messages: [{ role: "user", content: input.prompt }],
+    }, { signal, maxRetries: 0 });
+    return msg.content.map(b => b.type === "text" ? b.text : "").join("");
+  }
+  const groq = provider === "groq";
+  const model = groq ? GROQ_MODEL : MISTRAL_MODEL;
+  const strict = groq && model.startsWith("openai/gpt-oss-");
+  const response = await fetch(groq
+    ? "https://api.groq.com/openai/v1/chat/completions"
+    : "https://api.mistral.ai/v1/chat/completions", {
+    method: "POST", signal,
+    headers: {
+      Authorization: "Bearer " + (groq ? getGroqApiKey() : getMistralApiKey()),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model, max_tokens: tokens, temperature: 0.32,
+      messages: [{ role: "system", content: input.system }, { role: "user", content: input.prompt }],
+      ...(strict ? { reasoning_effort: "low" } : {}),
+      response_format: strict ? { type: "json_schema", json_schema: schema } : { type: "json_object" },
+    }),
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error("Illustration service unavailable"), { status: response.status });
+  }
+  const json = await response.json() as { choices?: { message?: { content?: string } }[] };
+  return json.choices?.[0]?.message?.content ?? "";
+}
+let activeCartoons = 0;
+async function illustrationResponse<T>(
+  res: Response, input: IllustrationInput, schema: typeof sketchContract,
+  parse: (raw: string) => T | undefined,
+) {
+  res.setHeader("Cache-Control", "no-store");
+  if (activeCartoons >= 6) { res.status(204).end(); return; }
+  const ctrl = new AbortController();
+  const cancel = () => ctrl.abort();
+  const dictionary = schema === wordContract;
+  const timer = setTimeout(cancel, dictionary ? 4750 : 6100);
+  res.once("close", cancel);
   activeCartoons++;
+  const attempts: string[] = [];
   try {
-    for(const get of [requestMistralStream,requestGroqStream]) {
-      if(ctrl.signal.aborted)break;
+    for (const provider of ["groq", "mistral", "claude"] as const) {
+      if (ctrl.signal.aborted || !isQualityProviderConfigured(provider)) continue;
       try {
-        const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(3600)]);
-        const raw=await get(input.prompt,input.system,480,()=>{},signal);
-        const plan=parseCartoon(raw,input);
-        if(plan&&!ctrl.signal.aborted) { res.json(plan);return; }
-      }catch { /* A fast local drawing is already visible. */ }
+        const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(
+          provider === "claude" ? 4700 : dictionary ? 1150 : 2650,
+        )]);
+        const raw = await illustrationJson(provider, input, schema, dictionary ? 600 : 1300, signal);
+        const plan = parse(raw);
+        if (plan && !ctrl.signal.aborted) {
+          res.setHeader("X-Cartoon-Plan", provider);
+          res.json(plan);
+          return;
+        }
+        attempts.push(provider + "-format");
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        attempts.push(provider + "-" + (Number.isInteger(status) ? status : "unavailable"));
+      }
     }
-    if(!res.destroyed)res.status(204).end();
-  }finally {
+    if (!res.destroyed) {
+      res.setHeader("X-Cartoon-Plan", attempts.join(",") || "local");
+      res.status(204).end();
+    }
+  } finally {
     activeCartoons--;
     clearTimeout(timer);
-    res.off("close",cancel);
+    res.off("close", cancel);
     ctrl.abort();
   }
+}
+
+router.post("/ai/cartoon", async (req, res) => {
+  const input = cartoonPrompt(req.body ?? {});
+  if (!input) { res.status(400).json({ error: "A learning phrase is required" }); return; }
+  await illustrationResponse(res, input, sketchContract, raw => parseCartoon(raw, input));
+});
+
+router.post("/ai/illustrated-word", async (req, res) => {
+  const input = wordPrompt(req.body ?? {}, SUPPORTED_NATIVE_LANGUAGES);
+  if (!input) { res.status(400).json({ error: "A word and helper language are required" }); return; }
+  await illustrationResponse(res, input, wordContract, raw => parseWord(raw, input));
 });
 
 // Return data only, never generated HTML, SVG, executable code, or external URLs.

@@ -52,7 +52,7 @@ import {
   shouldUseSlowerPace,
 } from "@/lib/live-coaching";
 import { quickLesson, visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
-import { illustrationFor } from "@/lib/cartoon-script";
+import { illustrationFor, definitionFocus, illustratedWord } from "@/lib/cartoon-script";
 import { addReason } from "@/lib/conversation-focus";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
@@ -1637,7 +1637,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     void (async () => {
       try {
         const userMsg = isSilenceProbe ? "" : typed ? phrase : spokenVisualRequest(collapseRepeatedSpeech(phrase));
-        const quick = !isSilenceProbe && levelCheckQuestionIdx === null
+        let quick = !isSilenceProbe && levelCheckQuestionIdx === null
           ? quickLesson(userMsg, uiLang, convHistoryRef.current) : undefined;
         const directLanguageCommand = !isSilenceProbe && isDirectHelperLanguageCommand(userMsg);
         const languageRequest = !isSilenceProbe
@@ -1646,6 +1646,15 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
         // Only add normal phrases to visible conversation history
         if (!isSilenceProbe) {
           setConvHistory(h => [...h, { role: "user", text: userMsg }]);
+        }
+        // Ask for a concrete usage example before an isolated unfamiliar
+        // expression is treated as a general translation of the previous turn.
+        const targetWord = !quick && !isSilenceProbe && levelCheckQuestionIdx === null
+          ? definitionFocus(userMsg) : "";
+        if (targetWord && !resolveRequestedLesson(userMsg, convHistoryRef.current)) {
+          const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
+          quick = await illustratedWord(base, targetWord, languageRequest ?? uiLang, typed ? 5200 : 1350);
+          if (turnGeneration !== liveTurnGenerationRef.current) return;
         }
         // Build AI context. A six-message window made the model forget the topic
         // within a few turns and fall back on generic acknowledgements, so keep
@@ -1903,7 +1912,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
               translationLanguage as TranslationLanguage,
               explanationRequested ? "explain" : "translate",
               learnerForm,
-            ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current ? 1400 : 8000))]);
+            ), new Promise<string>(resolve => setTimeout(() => resolve(""), liveChatRef.current && !typed ? 1400 : 8000))]);
             structuredLanguageSucceeded = response.trim().length > 0;
           } catch (error) {
             console.warn("[English Guru] structured translation failed", error);
