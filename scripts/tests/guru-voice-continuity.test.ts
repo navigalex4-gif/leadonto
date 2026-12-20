@@ -374,7 +374,8 @@ test("a different language's quota and a rejected Vertex model cannot silence a 
         [
           String(url).split("/projects/")[1]?.split("/")[0],
           model,
-          body.generationConfig.speechConfig.voiceConfig.voice,
+          body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig?.voiceName ??
+            body.generationConfig.speechConfig.voiceConfig.voice,
           auth,
         ].join(" "),
       );
@@ -472,4 +473,339 @@ test("a cached greeting stays available for replay without locking a new session
   assert.deepEqual(await speak(id, phrase, { visual: true }), teacher);
   assert.deepEqual(await speak("cached-picture-2", phrase), asClip(flashPriya));
   assert.equal(attempts, 1);
+});
+
+async function speakStandard(
+  text: string,
+  opts: {
+    session?: string;
+    teacher?: string;
+    stream?: boolean;
+    fast?: boolean;
+  } = {},
+) {
+  const res = Object.assign(new EventEmitter(), {
+    headers: {} as Record<string, string>,
+    statusCode: 200,
+    writableEnded: false,
+    bytes: 0,
+    setHeader(name: string, value: string) {
+      this.headers[name] = value;
+    },
+    write(buf: Buffer) {
+      this.bytes += buf.length;
+    },
+    end(buf?: Buffer) {
+      if (buf) this.write(buf);
+      this.writableEnded = true;
+      this.emit("finish");
+    },
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    json() {
+      this.end();
+    },
+  });
+  await post(
+    {
+      body: {
+        text,
+        voiceSession: opts.session,
+        voiceStyle: opts.teacher ?? "priya",
+        language: "English",
+      },
+      query: {
+        stream: opts.stream ? "1" : undefined,
+        fast: opts.fast ? "1" : undefined,
+      },
+    },
+    res,
+  );
+  if (res.statusCode === 200) assert.ok(res.bytes > 512);
+  return {
+    status: res.statusCode,
+    voice: res.headers["X-TTS-Voice"],
+    model: res.headers["X-TTS-Model"],
+    provider: res.headers["X-TTS-Provider"],
+    mode: res.headers["X-TTS-Mode"],
+    fallback: res.headers["X-TTS-Fallback"],
+  };
+}
+
+test("non-guru fast stream skips 401 keys and falls back across 3.8 models before Edge", async (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    globalThis.fetch = interactionMock;
+    process.env = before;
+  });
+  process.env.GEMINI_API_KEY = "demo-credential-invalid-stream-401";
+  process.env.GEMINI_FALLBACK_API_KEY = "demo-credential-valid-stream-key";
+  let invalidKeyHits = 0;
+  const calledModels: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const key = new Headers(init?.headers).get("x-goog-api-key") ?? "";
+    const u = String(url);
+    if (key === "demo-credential-invalid-stream-401") {
+      invalidKeyHits++;
+      return Response.json(
+        {
+          error: {
+            code: 401,
+            status: "UNAUTHENTICATED",
+            message: "API key not valid",
+            details: [{ reason: "ACCESS_TOKEN_TYPE_UNSUPPORTED" }],
+          },
+        },
+        { status: 401 },
+      );
+    }
+    const model = u.split("/models/")[1]?.split(":")[0] ?? "";
+    calledModels.push(model);
+    if (model === "gemini-3.8-flash-tts") {
+      return new Response("", {
+        status: 429,
+        headers: { "Retry-After": "60" },
+      });
+    }
+    const reply = {
+      candidates: [{ content: { parts: [{ inlineData: { data } }] } }],
+    };
+    return new Response("data: " + JSON.stringify(reply) + "\n\n");
+  };
+
+  const first = await speakStandard("Welcome to streaming voice playback.", {
+    session: "std-stream-session-1",
+    stream: true,
+    fast: true,
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.provider, "gemini");
+  assert.equal(first.model, "gemini-3.8-flash-lite-tts:Kore(priya)");
+
+  const second = await speakStandard("Second streaming turn stays fast.", {
+    session: "std-stream-session-2",
+    stream: true,
+    fast: true,
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.provider, "gemini");
+  assert.equal(second.model, "gemini-3.8-flash-lite-tts:Kore(priya)");
+  assert.equal(invalidKeyHits, 1);
+  assert.ok(calledModels.includes("gemini-3.8-flash-tts"));
+  assert.ok(calledModels.includes("gemini-3.8-flash-lite-tts"));
+});
+
+test("preferredGlobalRoute never pins 3.1 or 2.5 ahead of 3.8", async (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    globalThis.fetch = interactionMock;
+    process.env = before;
+  });
+  process.env.GEMINI_API_KEY = "demo-credential-global-route-check";
+  let simulateTemp38Outage = true;
+  const req2Models: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/v1beta/models?")) {
+      return Response.json({
+        models: [
+          {
+            name: "models/gemini-3.8-flash-tts",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-3.8-flash-lite-tts",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-3.1-flash-tts-preview",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-2.5-flash-preview-tts",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
+      });
+    }
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const model = body.model || u.split("/models/")[1]?.split(":")[0] || "";
+    if (!simulateTemp38Outage) req2Models.push(model);
+    if (simulateTemp38Outage && /^gemini-3\.8/.test(model)) {
+      return new Response("temporary overload", { status: 503 });
+    }
+    const reply = {
+      candidates: [{ content: { parts: [{ inlineData: { data } }] } }],
+    };
+    if (u.includes(":streamGenerateContent")) {
+      return new Response("data: " + JSON.stringify(reply) + "\n\n");
+    }
+    return Response.json(reply);
+  };
+
+  const degraded = await speakStandard(
+    "Temporary 3.8 outage lands on 3.1.",
+    { session: "global-route-session-1" },
+  );
+  assert.equal(degraded.status, 200);
+  assert.equal(degraded.provider, "gemini");
+  assert.equal(degraded.model, "gemini-3.1-flash-tts-preview:Kore(priya)");
+
+  simulateTemp38Outage = false;
+  const recovered = await speakStandard(
+    "Recovered next turn still starts with 3.8.",
+    { session: "global-route-session-2" },
+  );
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.provider, "gemini");
+  assert.match(recovered.model!, /^gemini-3\.8-/);
+  assert.ok(!req2Models.includes("gemini-3.1-flash-tts-preview"));
+});
+
+test("guru interactions 429 falls back to streamGenerateContent on 3.8 instead of Edge", async (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    globalThis.fetch = interactionMock;
+    process.env = before;
+  });
+  process.env.GEMINI_API_KEY = "demo-credential-interactions-429";
+  const hitUrls: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    hitUrls.push(u);
+    if (u.endsWith("/interactions")) {
+      return new Response("", {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      });
+    }
+    const body = JSON.parse(String(init?.body));
+    assert.equal(
+      body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig
+        .voiceName,
+      "Kore",
+    );
+    assert.ok(body.contents[0].parts[0].speechMetadata.style);
+    const reply = {
+      candidates: [{ content: { parts: [{ inlineData: { data } }] } }],
+    };
+    return new Response("data: " + JSON.stringify(reply) + "\n\n");
+  };
+
+  const clip = await speak(
+    "regression-streamgen-fallback-1",
+    "Let us practice with Gemini 3.8 streaming fallback.",
+    { stream: true },
+  );
+  assert.equal(clip.status, 200);
+  assert.equal(clip.provider, "gemini");
+  assert.equal(clip.voice, litePriya);
+  assert.ok(hitUrls.some((u) => u.endsWith("/interactions")));
+  assert.ok(
+    hitUrls.some((u) =>
+      u.includes("models/gemini-3.8-flash-lite-tts:streamGenerateContent?alt=sse"),
+    ),
+  );
+});
+
+test("guru skips 401 invalid key across requests and disables Vertex across models on billing 403", async (t) => {
+  const before = { ...process.env };
+  t.after(() => {
+    globalThis.fetch = interactionMock;
+    process.env = before;
+  });
+
+  // Part 1: 401 invalid key is suppressed across requests while valid fallback succeeds.
+  process.env.GEMINI_API_KEY = "demo-credential-guru-bad-401";
+  process.env.GEMINI_FALLBACK_API_KEY = "demo-credential-guru-good-key";
+  let badKeyHits = 0;
+  globalThis.fetch = async (url, init) => {
+    const key = new Headers(init?.headers).get("x-goog-api-key") ?? "";
+    if (key === "demo-credential-guru-bad-401") {
+      badKeyHits++;
+      return Response.json(
+        {
+          error: {
+            code: 401,
+            status: "UNAUTHENTICATED",
+            message: "API key not valid",
+          },
+        },
+        { status: 401 },
+      );
+    }
+    return interactionMock(url, init);
+  };
+  const clip1 = await speak("regression-401-1", "First recovery turn.", {
+    stream: true,
+  });
+  const clip2 = await speak("regression-401-2", "Second recovery turn.", {
+    stream: true,
+  });
+  assert.deepEqual(clip1, asClip(litePriya));
+  assert.deepEqual(clip2, asClip(litePriya));
+  assert.equal(badKeyHits, 1);
+
+  // Part 2: Vertex 403 billing-disabled suppresses subsequent Vertex attempts across models.
+  const account = {
+    client_email: "vertex-billing-off@example.invalid",
+    project_id: "billing-off-project",
+    private_key: generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    }).privateKey.export({ type: "pkcs8", format: "pem" }),
+  };
+  process.env.GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON = JSON.stringify(account);
+  process.env.GEMINI_API_KEY = "demo-credential-billing-rate-limited";
+  process.env.GEMINI_FALLBACK_API_KEY = "demo-credential-billing-backup";
+  let vertexHits = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://oauth2.googleapis.com/")) {
+      return Response.json({ access_token: "vertex-billing-tok" });
+    }
+    if (u.startsWith("https://aiplatform.googleapis.com/")) {
+      vertexHits++;
+      return Response.json(
+        {
+          error: {
+            code: 403,
+            status: "PERMISSION_DENIED",
+            message: "This API method requires billing to be enabled.",
+          },
+        },
+        { status: 403 },
+      );
+    }
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const key = new Headers(init?.headers).get("x-goog-api-key") ?? "";
+    const model = body.model || u.split("/models/")[1]?.split(":")[0] || "";
+    if (
+      key === "demo-credential-billing-rate-limited" ||
+      (key === "demo-credential-billing-backup" &&
+        model === "gemini-3.8-flash-tts")
+    ) {
+      return new Response("", {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      });
+    }
+    return interactionMock(url, init);
+  };
+
+  const visual1 = await speak(
+    "regression-vertex-billing-1",
+    "Describe the first scene.",
+    { visual: true, stream: true },
+  );
+  process.env.GEMINI_TTS_MODEL = "gemini-3.9-flash-tts";
+  const visual2 = await speak(
+    "regression-vertex-billing-2",
+    "Describe the second scene.",
+    { visual: true, stream: true },
+  );
+  assert.deepEqual(visual1, asClip(litePriya));
+  assert.deepEqual(visual2, asClip("gemini-3.9-flash-tts:Kore(priya)"));
+  assert.equal(vertexHits, 1);
 });

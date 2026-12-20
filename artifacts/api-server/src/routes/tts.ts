@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "guru-narration-v18";
+const TTS_BUILD = "gemini-38-tts-v19";
 const FALLBACK_GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-tts",
   "gemini-3.8-flash-lite-tts",
@@ -28,13 +28,35 @@ let discoveredTtsModelsCache: { models: string[]; fetchedAt: number } | null = n
 let discoveryInFlight: Promise<string[]> | null = null;
 const endpointCooldownUntil = new Map<string, number>();
 // Rejecting a credential is independent of the requested model. Suppress
-// repeated failed authentication across all Guru model attempts.
+// repeated failed authentication across all Gemini TTS routes.
 const guruAuthRetryAt = new Map<string, number>();
+const invalidApiKeyUntil = new Map<string, number>();
+const vertexKeyDisabledUntil = new Map<string, number>();
+let vertexBillingDisabledUntil = 0;
 let preferredGlobalRoute: { model: string; mode: TtsTransportMode; at: number } | null = null;
+
+function isModernGeminiTtsModel(model: string): boolean {
+  return /^gemini-(?:3\.[89]|[4-9]|\d{2,})(?:[.-]|$)/i.test(model);
+}
+
+function isApiKeyInvalid(key: string): boolean {
+  return (invalidApiKeyUntil.get(key) ?? 0) > Date.now() || (guruAuthRetryAt.get(key) ?? 0) > Date.now();
+}
+
+function markApiKeyInvalid(key: string, durationMs = 15 * 60_000): void {
+  const until = Date.now() + durationMs;
+  invalidApiKeyUntil.set(key, Math.max(invalidApiKeyUntil.get(key) ?? 0, until));
+  guruAuthRetryAt.set(key, Math.max(guruAuthRetryAt.get(key) ?? 0, until));
+}
+
+function setPreferredGlobalRoute(model: string, mode: TtsTransportMode): void {
+  if (!isModernGeminiTtsModel(model)) return;
+  if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model, mode, at: Date.now() };
+}
 
 function getPreferredGlobalRoute(): { model: string; mode: TtsTransportMode } | null {
   if (!preferredGlobalRoute) return null;
-  if (Date.now() - preferredGlobalRoute.at > GLOBAL_ROUTE_TTL_MS) {
+  if (Date.now() - preferredGlobalRoute.at > GLOBAL_ROUTE_TTL_MS || !isModernGeminiTtsModel(preferredGlobalRoute.model)) {
     preferredGlobalRoute = null;
     return null;
   }
@@ -59,7 +81,9 @@ function scoreTtsModel(name: string): number {
 async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Promise<string[]> {
   const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
   const buildList = (discovered: string[]) => {
-    const merged = discovered.length ? [...discovered, ...(pinned ? [pinned] : [])] : [...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
+    const merged = discovered.length
+      ? [...discovered, ...FALLBACK_GEMINI_TTS_MODELS, ...(pinned ? [pinned] : [])]
+      : [...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
     return [...new Set(merged)];
   };
 
@@ -73,12 +97,17 @@ async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Pr
   if (!discoveryInFlight) {
     discoveryInFlight = (async () => {
       for (const apiKey of keys) {
+        if (isApiKeyInvalid(apiKey)) continue;
         try {
           const available: Array<{ name?: string; supportedGenerationMethods?: string[] }> = [];
           let pageToken = "";
           for (let page = 0; page < 10; page++) {
             const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`;
             const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+            if (res.status === 401) {
+              markApiKeyInvalid(apiKey);
+              break;
+            }
             if (!res.ok) break;
             const data = await res.json() as { models?: typeof available; nextPageToken?: string };
             available.push(...(data.models ?? []));
@@ -264,10 +293,12 @@ function isEndpointCoolingDown(model: string, mode: string, key: string): boolea
   return (endpointCooldownUntil.get(endpointCooldownKey(model, mode, key)) ?? 0) > Date.now();
 }
 
-// Retain only the status and the provider's retry window. Error bodies can
-// include account details or the learner's transcript.
+// Retain only the status, safe failure flags, and the provider's retry window.
+// Error bodies can include account details or the learner's transcript.
 class SpeechHttpError extends Error {
   readonly waitMs: number;
+  readonly billingDisabled: boolean;
+  readonly invalidApiKey: boolean;
   constructor(readonly status: number, retryAfter: string | null, body: string) {
     super("Speech HTTP " + status);
     const seconds = retryAfter?.trim();
@@ -275,16 +306,26 @@ class SpeechHttpError extends Error {
       ? Number(seconds) * 1000 : (Date.parse(seconds) - Date.now()) || 0;
     const hint = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
     this.waitMs = Math.ceil(Math.max(0, headerMs, Number(hint?.[1] ?? 0) * 1000));
+    this.billingDisabled = status === 403 && /requires billing|BILLING_DISABLED|API has not been used|disabled/i.test(body);
+    this.invalidApiKey = status === 401 || /API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(body);
   }
 }
 
 function markEndpointCooldown(model: string, mode: string, key: string, statusOrMsg: unknown): void {
   const text = statusOrMsg instanceof Error ? statusOrMsg.message : String(statusOrMsg ?? "");
-  const isRateLimit = /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(text);
-  const isUnsupported = /\b(?:400|403|404)\b|not found|not supported|INVALID_ARGUMENT|PERMISSION_DENIED/i.test(text);
-  const wait = statusOrMsg instanceof SpeechHttpError ? statusOrMsg.waitMs : 0;
+  const httpErr = statusOrMsg instanceof SpeechHttpError ? statusOrMsg : undefined;
+  const isRateLimit = httpErr?.status === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(text);
+  const isAuthErr = Boolean(httpErr?.invalidApiKey) || /\b401\b|UNAUTHENTICATED|API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(text);
+  const isUnsupported = isAuthErr || /\b(?:400|403|404)\b|not found|not supported|INVALID_ARGUMENT|PERMISSION_DENIED/i.test(text);
+  const wait = httpErr ? httpErr.waitMs : 0;
+  if (isAuthErr && key !== "vertex") {
+    markApiKeyInvalid(key);
+  }
+  if (key === "vertex" && httpErr?.billingDisabled) {
+    vertexBillingDisabledUntil = Math.max(vertexBillingDisabledUntil, Date.now() + 15 * 60_000);
+  }
   // An invalid transcript must not disable a working model for other speakers.
-  if (statusOrMsg instanceof SpeechHttpError && statusOrMsg.status === 400) return;
+  if (httpErr && httpErr.status === 400) return;
   if (!isRateLimit && !isUnsupported && !wait) return;
   const duration = isUnsupported ? 15 * 60_000 : wait || 45_000;
   const id = endpointCooldownKey(model, mode, key);
@@ -318,14 +359,14 @@ async function streamGeminiAudioEndpoint(
     headers: { "Content-Type": "application/json", ...(vertex?{Authorization:"Bearer "+vertex.token}:{"x-goog-api-key":apiKey}) },
     body: JSON.stringify(vertex ? {
       contents:[{role:"user",parts:[{text,speechMetadata:{style}}]}],
-      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{voice}}}
+      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}
     } : interactions ? {
       model, stream: true, store: false,
       input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
       response_format: { type: "audio", mime_type: "audio/l16" },
       generation_config: { speech_config: [{ voice }] },
     } : {
-      contents: [{ parts: [{ text, ...(useStyle && style ? { speech_metadata: { style } } : {}) }] }],
+      contents: [{ parts: [{ text, ...(useStyle && style ? { speechMetadata: { style } } : {}) }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: {
@@ -425,7 +466,10 @@ async function generateInteractionAudio(model: string, text: string, style: stri
     }),
     signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) throw new Error(`Gemini interactions HTTP ${response.status}`);
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new SpeechHttpError(response.status, response.headers.get("retry-after"), detail);
+  }
   type AudioPart = { type: string; data?: string };
   const result = await response.json() as { steps?: { type: string; content?: AudioPart[] }[] };
   const parts = result.steps?.filter(step => step.type === "model_output").flatMap(step => step.content ?? []);
@@ -449,7 +493,7 @@ async function callGeminiTtsEndpoint(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: transcriptPrompt, ...(style ? { speech_metadata: { style } } : {}) }] }],
+      contents: [{ parts: [{ text: transcriptPrompt, ...(style ? { speechMetadata: { style } } : {}) }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: {
@@ -460,10 +504,15 @@ async function callGeminiTtsEndpoint(
     signal: AbortSignal.timeout(12_000),
   });
 
-  const payload = (await response.json().catch(() => null)) as any;
+  const rawBody = await response.text().catch(() => "");
+  let payload: any = null;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    payload = null;
+  }
   if (!response.ok) {
-    const msg = payload?.error?.message ?? `${model} HTTP ${response.status}`;
-    throw new Error(msg);
+    throw new SpeechHttpError(response.status, response.headers.get("retry-after"), rawBody);
   }
 
   const encoded = payload?.candidates?.[0]?.content?.parts?.find((p: any) => p?.inlineData?.data)?.inlineData?.data;
@@ -496,9 +545,9 @@ async function generateGemini(
 
   const modesForModel = (model: string): TtsTransportMode[] => {
     if (locked) return [locked.mode];
-    const is38 = /^gemini-3\.8/i.test(model);
-    const defaultModes: TtsTransportMode[] = is38
-      ? ["generateContent_styled", "interactions", "generateContent_plain"]
+    const modern = isModernGeminiTtsModel(model);
+    const defaultModes: TtsTransportMode[] = modern
+      ? ["generateContent_styled", "generateContent_plain", "interactions"]
       : ["generateContent_plain"];
     const hint = activeRoute?.model === model ? activeRoute.mode : undefined;
     return hint ? [...new Set([hint, ...defaultModes])] : defaultModes;
@@ -512,11 +561,11 @@ async function generateGemini(
         : keys.map((_, idx) => idx);
       for (const keyIndex of keyOrder) {
         const apiKey = keys[keyIndex]!;
-        if (invalidKeys.has(apiKey) || isEndpointCoolingDown(model, mode, apiKey)) continue;
+        if (invalidKeys.has(apiKey) || isApiKeyInvalid(apiKey) || isEndpointCoolingDown(model, mode, apiKey)) continue;
         try {
           if (mode === "interactions") {
             const audio = await generateInteractionAudio(model, transcriptPrompt, style, voice, apiKey);
-            if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model, mode, at: Date.now() };
+            setPreferredGlobalRoute(model, mode);
             return { audio, model, mode, keyIndex };
           }
           const glUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -527,26 +576,38 @@ async function generateGemini(
             model,
             mode === "generateContent_styled" ? style : undefined,
           );
-          if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model, mode, at: Date.now() };
+          setPreferredGlobalRoute(model, mode);
           return { audio, model, mode, keyIndex };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           failures.push(`${model}[${mode}]: ${msg}`);
-          markEndpointCooldown(model, mode, apiKey, msg);
-          if (mode !== "interactions" && apiKey.startsWith("AQ.") && /API key not valid|API_KEY_INVALID|not supported|permission|403|404/i.test(msg)) {
+          markEndpointCooldown(model, mode, apiKey, err);
+          const isAuthFailure = (err instanceof SpeechHttpError && err.invalidApiKey)
+            || /API key not valid|API_KEY_INVALID|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(msg);
+          if (isAuthFailure) {
+            invalidKeys.add(apiKey);
+            markApiKeyInvalid(apiKey);
+            continue;
+          }
+          const canTryVertexKey = mode !== "interactions"
+            && apiKey.startsWith("AQ.")
+            && (vertexKeyDisabledUntil.get(apiKey) ?? 0) <= Date.now()
+            && ((err instanceof SpeechHttpError && (err.status === 403 || err.status === 404))
+              || /not supported|permission|403|404/i.test(msg));
+          if (canTryVertexKey) {
             const vertexUrl = `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
             try {
               const audio = await callGeminiTtsEndpoint(vertexUrl, transcriptPrompt, voice, model, mode === "generateContent_styled" ? style : undefined);
+              setPreferredGlobalRoute(model, mode);
               return { audio, model, mode, keyIndex };
             } catch (vertexErr) {
               const vMsg = vertexErr instanceof Error ? vertexErr.message : String(vertexErr);
               failures.push(`${model} (vertex): ${vMsg}`);
-              if (/API key not valid|API_KEY_INVALID/i.test(vMsg)) invalidKeys.add(apiKey);
+              if (vertexErr instanceof SpeechHttpError && (vertexErr.invalidApiKey || vertexErr.billingDisabled)) {
+                vertexKeyDisabledUntil.set(apiKey, Date.now() + 15 * 60_000);
+              }
               continue;
             }
-          }
-          if (/API key not valid|API_KEY_INVALID/i.test(msg)) {
-            invalidKeys.add(apiKey);
           }
         }
       }
@@ -998,7 +1059,10 @@ router.post("/tts", async (req, res) => {
       res.once("close", finish);
     }
   }
+  const newerCachedModels = (discoveredTtsModelsCache?.models ?? [])
+    .filter((m) => scoreTtsModel(m) > scoreTtsModel("gemini-3.8-flash-tts"));
   const guruModels = !guru ? [] : [...new Set([
+    ...newerCachedModels,
     ...(visual ? ["gemini-3.8-flash-tts"] : []),
     process.env["GEMINI_TTS_MODEL"]?.trim(), "gemini-3.8-flash-lite-tts",
     "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
@@ -1017,7 +1081,7 @@ router.post("/tts", async (req, res) => {
     if (!pinned && sessionKey) {
       const model = guruModels.find(m => expected === `${m}:${geminiVoice}(${character})`);
       if (model) {
-        const mode = /^gemini-3\.8/.test(model) ? "interactions" : "generateContent_plain";
+        const mode = isModernGeminiTtsModel(model) ? "interactions" : "generateContent_plain";
         pinned = { provider: "gemini", voiceLabel: expected, route: { model, mode, touched: now }, touched: now };
       } else if (expected === guruEdgeLabel) {
         pinned = { provider: "edge", voiceLabel: expected, touched: now };
@@ -1118,7 +1182,7 @@ router.post("/tts", async (req, res) => {
     const models = pinned?.provider === "edge" ? [] : lockedSession ? [lockedSession.model] : guruModels;
     const order = keys.map((_, i) => i).sort((a, b) => Number(b === lockedSession?.keyIndex) - Number(a === lockedSession?.keyIndex));
     const startedAt = Date.now();
-    const deadline = startedAt + (lockedSession ? (visual ? 3500 : 2650) : wantStream ? 1850 : 2050);
+    const deadline = startedAt + (lockedSession ? (visual ? 3500 : 2650) : wantStream ? 2600 : 3100);
     let releaseCaption: (() => void) | undefined;
     let retryIn = 0;
     const failuresByRoute = new Set<string>();
@@ -1138,7 +1202,7 @@ router.post("/tts", async (req, res) => {
       if (!wantStream || committed || finished || res.destroyed || readyTimer) return;
       readyTimer = setTimeout(() => {
         if (!finished && !committed && !res.destroyed) backupWins.abort();
-      }, Math.max(0, startedAt + (visual ? 1520 : 800) - Date.now()));
+      }, Math.max(0, startedAt + (visual ? 2100 : 1800) - Date.now()));
     };
     const acceptEdgePcm = (data: Buffer) => {
       if (finished || committed || res.destroyed || res.writableEnded) return;
@@ -1159,25 +1223,38 @@ router.post("/tts", async (req, res) => {
       standby = loadEdge(wantStream ? acceptEdgePcm : undefined).catch(() => undefined);
       void standby.then(clip => { if (clip) offerBackup(); });
     };
-    const warmup = pinned ? undefined : setTimeout(prepareBackup, wantStream ? 120 : 750);
+    const warmup = pinned ? undefined : setTimeout(prepareBackup, wantStream ? 350 : 900);
     const close = new AbortController();
     const cancel = () => close.abort();
     res.once("close", cancel);
     try {
-      // Reserve a try for each remaining model when several credentials
-      // share a quota. A failing Lite key pool must not starve Flash/2.5.
-      const attemptLimit = Math.max(5, models.length);
-      search: for (const [modelIndex, model] of models.entries()) {
-        const interactions = /^gemini-3\.8/.test(model);
-        const mode: TtsTransportMode = interactions ? "interactions" : "generateContent_plain";
+      type GuruStage = { model: string; mode: TtsTransportMode; allowVertex: boolean };
+      const stages: GuruStage[] = lockedSession
+        ? [{ model: lockedSession.model, mode: lockedSession.mode, allowVertex: true }]
+        : [
+            ...models.filter(isModernGeminiTtsModel).map((model): GuruStage => ({ model, mode: "interactions", allowVertex: true })),
+            ...models.filter(isModernGeminiTtsModel).map((model): GuruStage => ({ model, mode: "generateContent_styled", allowVertex: false })),
+            ...models.filter((m) => !isModernGeminiTtsModel(m)).map((model): GuruStage => ({ model, mode: "generateContent_plain", allowVertex: false })),
+          ];
+      // Reserve attempts across stages so an exhausted interactions quota or
+      // invalid credential never starves modern Gemini streamGenerateContent.
+      const attemptLimit = Math.max(8, stages.length * 2);
+      search: for (const [stageIndex, stage] of stages.entries()) {
+        const { model, mode, allowVertex } = stage;
+        const interactions = mode === "interactions";
         const cacheId = `guru:${model}:${mode}:${character}:${geminiVoice}:${spokenLanguage}:${cleaned}`;
-        const project = (visual || lockedSession) && /^gemini-3\.8-flash(?:-lite)?-tts$/.test(model)
+        const project = allowVertex && (visual || lockedSession) && isModernGeminiTtsModel(model) && vertexBillingDisabledUntil <= Date.now()
           ? cloudProject() : "";
         const candidates = project ? [...order.slice(0, 1), -1, ...order.slice(1)] : [...order];
         const routeKey = (index: number) => index === -1 ? "vertex" : keys[index]!;
         const readyAt = (index: number) => {
           const key = routeKey(index);
+          if (key === "vertex") {
+            return Math.max(vertexBillingDisabledUntil,
+              endpointCooldownUntil.get(endpointCooldownKey(model, "guru_" + mode, key)) ?? 0);
+          }
           return Math.max(guruAuthRetryAt.get(key) ?? 0,
+            invalidApiKeyUntil.get(key) ?? 0,
             endpointCooldownUntil.get(endpointCooldownKey(model, "guru_" + mode, key)) ?? 0);
         };
         // A cached greeting must not bind a new learner to a model that cannot
@@ -1203,7 +1280,7 @@ router.post("/tts", async (req, res) => {
           };
         }
         const modelDeadline = !lockedSession && visual && model === "gemini-3.8-flash-tts" && keys.length
-          ? startedAt + 630 : deadline;
+          ? startedAt + 1450 : deadline;
         // Try independent routes first. A final attempt can recover a brief
         // outage or a short quota window without ever changing the voice.
         let retry: { index: number; at: number } | undefined;
@@ -1231,8 +1308,8 @@ router.post("/tts", async (req, res) => {
           if (backupWins.signal.aborted || remaining < 120 || attempts >= attemptLimit) break search;
           // Reserve time for a second route if the first one never responds.
           const firstAudioBudget = Math.min(remaining, modelDeadline - Date.now(),
-            lockedSession && !attempts ? (visual ? 1850 : 1450) : remaining);
-          if (firstAudioBudget < 100 || attempts >= attemptLimit - (models.length - modelIndex - 1)) break;
+            lockedSession && !attempts ? (visual ? 1850 : 1450) : !lockedSession ? 1450 : remaining);
+          if (firstAudioBudget < 100 || attempts >= attemptLimit - (stages.length - stageIndex - 1)) break;
           attempts++;
           const first = new AbortController();
           const timer = setTimeout(() => first.abort(), firstAudioBudget);
@@ -1254,7 +1331,7 @@ router.post("/tts", async (req, res) => {
               "Warm conversational Indian English, clear and natural, like a private tutor." +
                 (spokenLanguage === "English" ? "" : " Speak naturally in " + spokenLanguage +
                   " and Indian English, keeping the same voice and reading both languages as written."),
-              apiKey, false, () => {
+              apiKey, mode === "generateContent_styled", () => {
                 clearTimeout(timer);
                 received = true;
                 if (!wantStream || res.destroyed) return;
@@ -1272,8 +1349,9 @@ router.post("/tts", async (req, res) => {
                 res.setHeader("X-Accel-Buffering", "no");
               }, data => {
                 if (committed && !res.writableEnded && !res.destroyed) res.write(data);
-              }, signal, interactions, access);
+              }, signal, interactions && !vertex, access);
             if (res.destroyed) return true;
+            setPreferredGlobalRoute(model, mode);
             saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
             if (committed) res.end();
             else {
@@ -1289,12 +1367,13 @@ router.post("/tts", async (req, res) => {
             }
             markEndpointCooldown(model, "guru_" + mode, apiKey, err);
             const code = err instanceof Error ? err.message.match(/HTTP (\d{3})/)?.[1] : undefined;
-            reason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
-            failuresByRoute.add((vertex ? "vertex-" : "api-") + reason);
+            const stepReason = first.signal.aborted || backupWins.signal.aborted ? "timeout" : code ?? (received ? "interrupted" : "unavailable");
+            if (stepReason !== "401" || reason === "unavailable") reason = stepReason;
+            failuresByRoute.add((vertex ? "vertex-" : "api-") + stepReason);
             if (vertex && code && !res.headersSent) res.setHeader("X-Visual-Gemini-Cloud", code);
             if (code === "401") {
               if (vertex) cloudTokens.delete("vertex");
-              else guruAuthRetryAt.set(apiKey, Date.now() + 5 * 60_000);
+              else markApiKeyInvalid(apiKey, 5 * 60_000);
             }
             if (!lastTry && (!code || /^5/.test(code) || code === "429" || (vertex && code === "401"))) {
               considerRetry(keyIndex, Math.max(readyAt(keyIndex), Date.now() + 180));
@@ -1379,71 +1458,78 @@ router.post("/tts", async (req, res) => {
       ? [lockedSession.keyIndex, ...keys.map((_, idx) => idx).filter((idx) => idx !== lockedSession.keyIndex)]
       : keys.map((_, idx) => idx);
     const streamTimeoutMs = keys.length > 1 ? 8_000 : 12_000;
-    const modelsToTry = fastTts ? orderedModels.slice(0, 1) : orderedModels;
-    const keysToTry = fastTts ? keyOrder.slice(0, 1) : keyOrder;
+    const modelsToTry = lockedSession ? orderedModels : fastTts ? orderedModels.slice(0, 2) : orderedModels;
+    const keysToTry = keyOrder.filter((idx) => !isApiKeyInvalid(keys[idx]!));
 
     for (const streamModel of modelsToTry) {
-      const streamMode: TtsTransportMode = lockedSession?.mode === "generateContent_plain" || !/^gemini-3\.8/i.test(streamModel)
-        ? "generateContent_plain"
-        : "generateContent_styled";
-      for (const keyIndex of keysToTry) {
-        const apiKey = keys[keyIndex]!;
-        if (isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
-        if (res.destroyed) return true;
-        const budgetMs = fastTts ? 900 : 1750;
-        const remaining = budgetMs - (Date.now() - reqStartedAt);
-        if (remaining < 300) return false;
-        let headersSent = false;
-        // A stalled upstream may spend its entire timeout before producing its first sample.
-        // Advance to the next route quickly, but allow the rest of a speaking clip to finish.
-        const abort = new AbortController();
-        const cancel = () => abort.abort();
-        const firstSample = setTimeout(cancel, Math.min(fastTts ? 850 : 1650, remaining));
-        res.once("close", cancel);
-        const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
-        try {
-          const wavAudio = await streamGeminiAudioEndpoint(
-            streamModel,
-            cleaned,
-            geminiVoice,
-            style,
-            apiKey,
-            streamMode === "generateContent_styled",
-            () => {
-              clearTimeout(firstSample);
-              headersSent = true;
-              remember({ provider: "gemini", voiceLabel, route: { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() } });
-              res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
-              res.setHeader("Cache-Control", "no-store");
-              res.setHeader("X-TTS-Provider", "gemini");
-              res.setHeader("X-TTS-Model", voiceLabel);
-              res.setHeader("X-TTS-Voice", voiceLabel);
-              res.setHeader("X-TTS-Mode", `stream_${streamMode}`);
-              res.setHeader("X-TTS-Build", TTS_BUILD);
-              res.setHeader("X-TTS-TTFB", `${Date.now() - reqStartedAt}ms`);
-            },
-            (pcmChunk) => {
-              if (!res.writableEnded) res.write(pcmChunk);
-            },
-            AbortSignal.any([abort.signal, AbortSignal.timeout(streamTimeoutMs)]),
-          );
-          if (!getPreferredGlobalRoute()) preferredGlobalRoute = { model: streamModel, mode: streamMode, at: Date.now() };
-          const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
-          saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
-          if (!res.writableEnded) res.end();
-          return true;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, msg);
+      const modern = isModernGeminiTtsModel(streamModel);
+      const streamModes: TtsTransportMode[] = lockedSession?.mode === "generateContent_plain" || !modern
+        ? ["generateContent_plain"]
+        : ["generateContent_styled", "generateContent_plain"];
+      for (const streamMode of streamModes) {
+        for (const keyIndex of keysToTry) {
+          const apiKey = keys[keyIndex]!;
+          if (isApiKeyInvalid(apiKey) || isEndpointCoolingDown(streamModel, `stream_${streamMode}`, apiKey)) continue;
           if (res.destroyed) return true;
-          if (headersSent) {
-            // A clean EOF would silently accept a truncated reply on the client.
-            if (!res.writableEnded) res.destroy();
+          const budgetMs = fastTts ? 2_400 : 3_200;
+          const remaining = budgetMs - (Date.now() - reqStartedAt);
+          if (remaining < 300) return false;
+          let headersSent = false;
+          // A stalled upstream may spend its entire timeout before producing its first sample.
+          // Advance to the next route quickly, but allow the rest of a speaking clip to finish.
+          const abort = new AbortController();
+          const cancel = () => abort.abort();
+          const firstSample = setTimeout(cancel, Math.min(fastTts ? 1_450 : 2_200, remaining));
+          res.once("close", cancel);
+          const voiceLabel = `${streamModel}:${geminiVoice}(${character || voiceGender})`;
+          try {
+            const wavAudio = await streamGeminiAudioEndpoint(
+              streamModel,
+              cleaned,
+              geminiVoice,
+              style,
+              apiKey,
+              streamMode === "generateContent_styled",
+              () => {
+                clearTimeout(firstSample);
+                headersSent = true;
+                remember({ provider: "gemini", voiceLabel, route: { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() } });
+                res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
+                res.setHeader("Cache-Control", "no-store");
+                res.setHeader("X-TTS-Provider", "gemini");
+                res.setHeader("X-TTS-Model", voiceLabel);
+                res.setHeader("X-TTS-Voice", voiceLabel);
+                res.setHeader("X-TTS-Mode", `stream_${streamMode}`);
+                res.setHeader("X-TTS-Build", TTS_BUILD);
+                res.setHeader("X-TTS-TTFB", `${Date.now() - reqStartedAt}ms`);
+              },
+              (pcmChunk) => {
+                if (!res.writableEnded) res.write(pcmChunk);
+              },
+              AbortSignal.any([abort.signal, AbortSignal.timeout(streamTimeoutMs)]),
+            );
+            setPreferredGlobalRoute(streamModel, streamMode);
+            const resolvedKey = `gemini:${streamModel}:${streamMode}:${character || voiceGender}:${geminiVoice}:${effectiveScriptLang === "Hindi" && language === "Marathi" ? "Marathi" : effectiveScriptLang}:${style}:${cleaned}`;
+            saveCache(wavAudio, "audio/wav", "gemini", voiceLabel, resolvedKey, { model: streamModel, mode: streamMode, keyIndex, touched: Date.now() });
+            if (!res.writableEnded) res.end();
             return true;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            markEndpointCooldown(streamModel, `stream_${streamMode}`, apiKey, err);
+            if (res.destroyed) return true;
+            if (headersSent) {
+              // A clean EOF would silently accept a truncated reply on the client.
+              if (!res.writableEnded) res.destroy();
+              return true;
+            }
+            if (!(err instanceof SpeechHttpError && err.status === 400)) {
+              if (err instanceof SpeechHttpError && err.invalidApiKey) continue;
+              if (!fastTts && /\b429\b/.test(msg)) break; // Try next key on rate limit, keep trying if non-429
+            }
+          } finally {
+            clearTimeout(firstSample);
+            res.off("close", cancel);
           }
-        } finally {
-          clearTimeout(firstSample);
-          res.off("close", cancel);
         }
       }
     }

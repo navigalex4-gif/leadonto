@@ -978,7 +978,7 @@ function playChunkChain(
     (matchesGender(candidate, gender) && candidate.lang.toLowerCase().startsWith(
       (BROWSER_LANGUAGE_CODES[fallbackLanguage] ?? "en-IN").slice(0, 2).toLowerCase())))
     ? candidate : null;
-  const timeout = backup && playback ? Math.max(options.guruVoice ? 650 : 0, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
+  const timeout = backup && playback ? Math.max(options.guruVoice ? 2400 : 1200, playback.deadline - Date.now()) : options.firstAudioTimeoutMs ?? 15_000;
   const hangTimer = setTimeout(() => {
     if (_abort !== ctrl || myGen !== _speakGen) return;
     if (backup && playback) {

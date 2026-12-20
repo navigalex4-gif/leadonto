@@ -1562,7 +1562,7 @@ Return STRICT JSON only: {"replies":[{"en":"...","phonetic":"...","native":"..."
     // Measure the silence interval as well as recognition, generation and playback.
     const voiceEnd = !isSilenceProbe && !typed ? speechRef.current.lastVoicedAt() : 0;
     const transcriptAt = Date.now();
-    const livePlayback = voiceEnd ? { deadline: voiceEnd + 2450 } : undefined;
+    const livePlayback = voiceEnd ? { deadline: voiceEnd + 3600 } : undefined;
     const onAudioStart = voiceEnd ? () => {
       const elapsedMs = Date.now() - voiceEnd;
       console.info("[voice-latency] first-reply-audio", { elapsedMs, recognitionMs: transcriptAt - voiceEnd, underThreeSeconds: elapsedMs < 3000 });
