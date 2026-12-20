@@ -46,6 +46,12 @@ const post = router.stack.find((row: any) => row.route?.path === "/tts").route
 const data = Buffer.alloc(4096, 10).toString("base64");
 let models: string[] = [];
 globalThis.fetch = async (url, init) => {
+  if (String(url).includes("/v1beta/models?")) {
+    return Response.json({
+      models: ["gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview", "gemini-3.8-flash-lite-tts"]
+        .map(name => ({ name: "models/" + name, supportedGenerationMethods: ["generateContent"] })),
+    });
+  }
   if (String(url).startsWith("https://oauth2.googleapis.com/"))
     return Response.json({ access_token: "mock", expires_in: 3600 });
   const body = JSON.parse(String(init?.body));
@@ -71,6 +77,8 @@ async function speak(
     visual?: boolean;
     stream?: boolean;
     pin?: string;
+    plain?: boolean;
+    headers?: Record<string, string>;
   } = {},
 ) {
   const res = Object.assign(new EventEmitter(), {
@@ -107,7 +115,7 @@ async function speak(
         pinnedVoice: opts.pin,
       },
       query: {
-        voice: "guru",
+        voice: opts.plain ? undefined : "guru",
         stream: opts.stream ? "1" : "0",
         lesson: opts.visual ? "visual" : undefined,
       },
@@ -115,6 +123,7 @@ async function speak(
     res,
   );
   if (res.statusCode === 200) assert.ok(res.bytes > 512);
+  if (opts.headers) Object.assign(opts.headers, res.headers);
   return {
     status: res.statusCode,
     voice: res.headers["X-TTS-Voice"],
@@ -124,7 +133,7 @@ async function speak(
 test("the greeting, visual narration, queued speech and replay keep the exact tutor", async () => {
   const id = "voice-normal-123";
   const greeting = await speak(id, "How was your day?");
-  assert.equal(greeting.voice, "gemini-3.8-flash-lite-tts:Kore(priya)");
+  assert.equal(greeting.voice, "gemini-3.8-flash-tts:Kore(priya)");
   assert.deepEqual(
     await speak(id, "What happened next?", { visual: true, stream: true }),
     greeting,
@@ -172,7 +181,7 @@ test("a pinned model outage never substitutes another speaker or clears the lock
   const original = await speak(id, "First clip.", { stream: true });
   models = [];
   assert.equal((await speak(id, "outage next.")).status, 503);
-  assert.deepEqual([...new Set(models)], ["gemini-3.8-flash-lite-tts"]);
+  assert.deepEqual([...new Set(models)], ["gemini-3.8-flash-tts"]);
   assert.deepEqual(await speak(id, "Try again.", { visual: true }), original);
   assert.equal(
     (await speak(id, "Mismatch.", { pin: "en-IN-PrabhatNeural(rohit)" }))
@@ -256,7 +265,7 @@ function asClip(voice: string) {
 test("a transient 503 on a new visual caption retries once with the pinned model and voice", async (t) => {
   const id = "transient-picture-1";
   const original = await speak(id, "We had breakfast together.");
-  assert.equal(original.voice, litePriya);
+  assert.equal(original.voice, flashPriya);
   t.after(() => {
     globalThis.fetch = interactionMock;
   });
@@ -270,13 +279,13 @@ test("a transient 503 on a new visual caption retries once with the pinned model
     return interactionMock(url, init);
   };
   const line = "The plate is empty now.";
-  const clip = await speak(id, line, { visual: true, pin: litePriya });
+  const clip = await speak(id, line, { visual: true, pin: flashPriya });
   assert.deepEqual(clip, original);
   assert.deepEqual(
-    await speak(id, line, { visual: true, pin: litePriya }),
+    await speak(id, line, { visual: true, pin: flashPriya }),
     original,
   );
-  assert.deepEqual(attempts, Array(2).fill("gemini-3.8-flash-lite-tts:Kore"));
+  assert.deepEqual(attempts, Array(2).fill("gemini-3.8-flash-tts:Kore"));
 });
 test("overlapping playback and visual replay of the same pinned line share one request", async (t) => {
   t.after(() => {
@@ -331,7 +340,7 @@ test("a short quota wait recovers on the identical voice without using a differe
   assert.equal(times.length, 2);
   assert.ok(times[1]! - times[0]! >= 170);
 });
-test("a different language's quota and a rejected Vertex model cannot silence a pinned Flash-Lite visual", async (t) => {
+test("a throttled API and rejected Flash permission recover on Vertex Lite with the same speaker", async (t) => {
   const before = { ...process.env };
   t.after(() => {
     globalThis.fetch = interactionMock;
@@ -393,7 +402,7 @@ test("a different language's quota and a rejected Vertex model cannot silence a 
     visual: true,
     pin: flashPriya,
   });
-  assert.equal(flash.status, 503);
+  assert.deepEqual(flash, asClip(flashPriya));
   const hindi = await speak("limited-picture-3", "छाता ले आओ।", {
     lang: "Hindi",
     pin: litePriya,
@@ -408,7 +417,7 @@ test("a different language's quota and a rejected Vertex model cannot silence a 
   assert.deepEqual(keys, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]);
   assert.deepEqual(routed, [
     "dedicated-vertex gemini-3.8-flash-tts Kore Bearer dedicated",
-    ...Array(2).fill(
+    ...Array(3).fill(
       "dedicated-vertex gemini-3.8-flash-lite-tts Kore Bearer dedicated",
     ),
   ]);
@@ -465,10 +474,9 @@ test("a cached greeting stays available for replay without locking a new session
     }
     return interactionMock(url, init);
   };
-  assert.equal(
-    (await speak(id, "A new picture.", { visual: true, pin: litePriya }))
-      .status,
-    503,
+  assert.deepEqual(
+    await speak(id, "A new picture.", { visual: true, pin: litePriya }),
+    asClip(litePriya),
   );
   assert.deepEqual(await speak(id, phrase, { visual: true }), teacher);
   assert.deepEqual(await speak("cached-picture-2", phrase), asClip(flashPriya));
@@ -701,11 +709,11 @@ test("guru interactions 429 falls back to streamGenerateContent on 3.8 instead o
   );
   assert.equal(clip.status, 200);
   assert.equal(clip.provider, "gemini");
-  assert.equal(clip.voice, litePriya);
+  assert.equal(clip.voice, flashPriya);
   assert.ok(hitUrls.some((u) => u.endsWith("/interactions")));
   assert.ok(
     hitUrls.some((u) =>
-      u.includes("models/gemini-3.8-flash-lite-tts:streamGenerateContent?alt=sse"),
+      u.includes("models/gemini-3.8-flash-tts:streamGenerateContent?alt=sse"),
     ),
   );
 });
@@ -744,8 +752,8 @@ test("guru skips 401 invalid key across requests and disables Vertex across mode
   const clip2 = await speak("regression-401-2", "Second recovery turn.", {
     stream: true,
   });
-  assert.deepEqual(clip1, asClip(litePriya));
-  assert.deepEqual(clip2, asClip(litePriya));
+  assert.deepEqual(clip1, asClip(flashPriya));
+  assert.deepEqual(clip2, asClip(flashPriya));
   assert.equal(badKeyHits, 1);
 
   // Part 2: Vertex 403 billing-disabled suppresses subsequent Vertex attempts across models.
@@ -808,4 +816,119 @@ test("guru skips 401 invalid key across requests and disables Vertex across mode
   assert.deepEqual(visual1, asClip(litePriya));
   assert.deepEqual(visual2, asClip("gemini-3.9-flash-tts:Kore(priya)"));
   assert.equal(vertexHits, 1);
+});
+
+test("a partial catalog and an obsolete setting cannot downgrade the voice list", async (t) => {
+  const before = { ...process.env };
+  t.after(() => { process.env = before; });
+  process.env.GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+  const voices = router.stack.find((row: any) => row.route?.path === "/tts/voices").route.stack[0].handle;
+  let result: { models: string[] } | undefined;
+  await voices({}, { json: (value: { models: string[] }) => { result = value; } });
+  assert.deepEqual(result?.models, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]);
+});
+
+test("Interview Ace uses the same v1beta speech path in both audio formats with its own eight voices", async (t) => {
+  t.after(() => { globalThis.fetch = interactionMock; });
+  const calls: { url: string; body: any }[] = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    return interactionMock(url, init);
+  };
+  for (const [teacher, voice] of Object.entries({
+    ananya: "Zephyr", priya_coach: "Callirrhoe", meera_coach: "Despina", raj: "Fenrir",
+    vikram: "Enceladus", kabir: "Iapetus", sanjay: "Umbriel", aryan: "Algieba",
+  })) {
+    const id = "interview-flash-" + teacher;
+    for (const stream of [false, true]) {
+      const line = stream ? "What was your role?" : "Tell me about your project.";
+      const headers: Record<string, string> = {};
+      const clip = await speak(id, line, { teacher, plain: true, stream, headers });
+      assert.deepEqual(clip, asClip("gemini-3.8-flash-tts:" + voice + "(" + teacher + ")"));
+      assert.equal(headers["X-TTS-Model"], clip.voice);
+      assert.ok(headers["Content-Type"]?.startsWith(stream ? "audio/pcm" : "audio/wav"));
+      const call = calls.at(-1)!;
+      assert.equal(call.url, "https://generativelanguage.googleapis.com/v1beta/interactions");
+      assert.equal(call.body.store, false);
+      assert.equal(call.body.model, "gemini-3.8-flash-tts");
+      assert.equal(call.body.generation_config.speech_config[0].voice, voice);
+      assert.equal(call.body.input[0].content[0].text, line);
+      assert.match(call.body.input[0].content[0].annotations[0].style, /Indian English interviewer/);
+    }
+  }
+  assert.equal(calls.length, 16);
+});
+
+test("Flash quota cooldown preserves the teacher, reports Lite and releases replay locks", { timeout: 3000 }, async (t) => {
+  const before = { ...process.env };
+  t.after(() => { globalThis.fetch = interactionMock; process.env = before; });
+  process.env.GEMINI_API_KEY = "demo-credential-with-quota-issue";
+  const requests: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    const model = body.model;
+    requests.push(model + ":" + body.generation_config.speech_config[0].voice);
+    if (model === "gemini-3.8-flash-tts") {
+      return new Response("", { status: 429, headers: { "Retry-After": "180" } });
+    }
+    return interactionMock(url, init);
+  };
+  const id = "failover-same-teacher";
+  const line = "Please tell me what you learned.";
+  for (const stream of [true, false]) {
+    const headers: Record<string, string> = {};
+    const result = await speak(id, line, { stream, pin: flashPriya, headers });
+    assert.deepEqual(result, asClip(flashPriya));
+    assert.equal(headers["X-TTS-Model"], litePriya);
+    assert.equal(headers["X-TTS-Fallback"], "gemini-quota");
+    if (!stream) assert.equal(headers["X-TTS-Cache"], "HIT");
+  }
+  assert.deepEqual(await speak(id, "One more example.", { pin: flashPriya }), asClip(flashPriya));
+  assert.deepEqual(requests, [
+    "gemini-3.8-flash-tts:Kore", "gemini-3.8-flash-lite-tts:Kore", "gemini-3.8-flash-lite-tts:Kore",
+  ]);
+});
+
+test("when both Gemini models are throttled the selected speaker is never silently replaced", async (t) => {
+  const before = { ...process.env };
+  t.after(() => { globalThis.fetch = interactionMock; process.env = before; });
+  process.env.GEMINI_API_KEY = "demo-credential-both-throttled";
+  const requests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const model = JSON.parse(String(init?.body)).model;
+    requests.push(model);
+    return new Response("", { status: 429, headers: { "Retry-After": model.includes("lite") ? "30" : "180" } });
+  };
+  const headers: Record<string, string> = {};
+  const result = await speak("both-throttled-id", "Tell me about this picture.", { pin: flashPriya, headers });
+  assert.equal(result.status, 503);
+  assert.equal(headers["Retry-After"], "30");
+  assert.deepEqual(requests, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]);
+});
+
+test("a new session with only Vertex credentials can start on Gemini Flash", async (t) => {
+  // Start after all permission cooldowns and cached OAuth tokens from previous tests expire.
+  const freshTime = Date.now() + 65 * 60_000;
+  t.mock.method(Date, "now", () => freshTime);
+  const before = { ...process.env };
+  t.after(() => { globalThis.fetch = interactionMock; process.env = before; });
+  delete process.env.GEMINI_API_KEY;
+  process.env.GOOGLE_VERTEX_SERVICE_ACCOUNT_JSON = JSON.stringify({
+    project_id: "dedicated-vertex",
+    client_email: "vertex@example.invalid",
+    private_key: generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    }).privateKey.export({ type: "pkcs8", format: "pem" }),
+  });
+  const requests: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("oauth2.googleapis.com")) return interactionMock(url, init);
+    requests.push(String(url));
+    const message = { candidates: [{ content: { parts: [{ inlineData: { data } }] } }] };
+    return new Response("data: " + JSON.stringify(message) + "\r\n\r\n");
+  };
+  const result = await speak("vertex-greeting-1", "A fresh start on Vertex.", { teacher: "raj", plain: true });
+  assert.deepEqual(result, asClip("gemini-3.8-flash-tts:Fenrir(raj)"));
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0]?.includes("/gemini-3.8-flash-tts:streamGenerateContent"));
 });

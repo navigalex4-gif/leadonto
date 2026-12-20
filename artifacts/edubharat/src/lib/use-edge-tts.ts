@@ -541,7 +541,7 @@ function acceptSpeaker(chunk: SpeechChunk, tutor: string, provider: string | nul
   const locale = BROWSER_LANGUAGE_CODES[chunk.language];
   const helper = HELPER_EDGE_VOICES[chunk.language]?.[MALE_STYLES.has(tutor) ? 1 : 0];
   const edge = chunk.language === "English" ? TUTOR_EDGE_VOICES[tutor] : `${locale}-${helper}Neural`;
-  const cloud = chunk.language === "English" ? "en-IN-Wavenet-" + GURU_CLOUD_VOICES[tutor]
+  const cloud = chunk.language === "English" && GURU_CLOUD_VOICES[tutor] ? "en-IN-Wavenet-" + GURU_CLOUD_VOICES[tutor]
     : `${locale}-Chirp3-HD-${TUTOR_GEMINI_VOICES[tutor]}`;
   const valid = provider === "google-cloud" ? label === `${cloud}(${tutor})`
     : provider === "edge" ? label === `${edge}(${tutor})`
@@ -703,7 +703,7 @@ function fetchChunkBlob(
   stream = false,
 ): Promise<Response> {
   const params = new URLSearchParams();
-  if (options.guruVoice) params.set("voice", "guru");
+  if (options.guruVoice || LOCKED_TUTOR_VOICES.has(options.voiceStyle ?? "")) params.set("voice", "guru");
   if (options.visualLesson) params.set("lesson", "visual");
   if (stream) params.set("stream", "1");
   if (stream || options.livePlayback) params.set("fast", "1");
@@ -766,24 +766,19 @@ function prefetchChunkToCache(
 // Use the same script decision for live replies, replays and visual narration.
 // The helper preference disambiguates scripts shared by multiple languages.
 function namedSpeechChunks(text: string, language: string, options: GoogleSpeakOptions, speakers: Map<string, GuruSpeaker>): SpeechChunk[] {
-  if (options.guruVoice) {
-    return splitSentenceChunks(text).map(sentence => {
-      const hint = options.nativeLanguage ?? language;
-      const script = GURU_SCRIPT_ORDER.find(({ re }) => re.test(sentence))?.language;
-      const spoken = script === "Hindi" && hint === "Marathi" ? "Marathi"
-        : script === "Bengali" && hint === "Assamese" ? "Assamese" : script ?? "English";
-      const key = options.voiceStyle + ":" + spoken;
-      let speaker = speakers.get(key);
-      if (!speaker) {
-        speaker = {};
-        speakers.set(key, speaker);
-      }
-      return { text: sentence, language: spoken, speaker };
-    });
-  }
-  return !options.nativeLanguage && !/[\u0900-\u0D7F\u0600-\u06FF]/u.test(text)
-    ? splitSentenceChunks(text.trim()).map(sentence => ({ text: sentence, language }))
-    : [{ text: text.trim(), language }];
+  return splitSentenceChunks(text).map(sentence => {
+    const hint = options.nativeLanguage ?? language;
+    const script = GURU_SCRIPT_ORDER.find(({ re }) => re.test(sentence))?.language;
+    const spoken = script === "Hindi" && hint === "Marathi" ? "Marathi"
+      : script === "Bengali" && hint === "Assamese" ? "Assamese" : script ?? "English";
+    const key = options.voiceStyle + ":" + spoken;
+    let speaker = speakers.get(key);
+    if (!speaker) {
+      speaker = {};
+      speakers.set(key, speaker);
+    }
+    return { text: sentence, language: spoken, speaker };
+  });
 }
 
 async function playPcmStreamResponse(
@@ -1076,6 +1071,7 @@ function playChunkChain(
     if (deferNext) prefetchNextChunk(chunks, index + 1, gender, options);
     console.info("[TTS] selected voice", {
       provider: res.headers.get("X-TTS-Provider"),
+      model: res.headers.get("X-TTS-Model"),
       voice: selectedVoice,
       cache: res.headers.get("X-TTS-Cache"),
       mode: res.headers.get("X-TTS-Mode"),

@@ -11,13 +11,11 @@ import { setTimeout as delay } from "node:timers/promises";
 const router = Router();
 const execFileAsync = promisify(execFile);
 
-const TTS_BUILD = "gemini-38-tts-v19";
-const FALLBACK_GEMINI_TTS_MODELS = [
-  "gemini-3.8-flash-tts",
-  "gemini-3.8-flash-lite-tts",
-  "gemini-3.1-flash-tts-preview",
-  "gemini-2.5-flash-preview-tts",
-] as const;
+const TTS_BUILD = "gemini-38-tts-v20";
+const FLASH = "gemini-3.8-flash-tts";
+const LITE = "gemini-3.8-flash-lite-tts";
+const CURRENT_MODELS = [FLASH, LITE];
+const LEGACY_BACKUP = "gemini-3.1-flash-tts-preview";
 
 type TtsTransportMode = "interactions" | "generateContent_styled" | "generateContent_plain";
 type TutorSessionLock = { model: string; mode: TtsTransportMode; keyIndex?: number; touched: number };
@@ -35,8 +33,28 @@ const vertexKeyDisabledUntil = new Map<string, number>();
 let vertexBillingDisabledUntil = 0;
 let preferredGlobalRoute: { model: string; mode: TtsTransportMode; at: number } | null = null;
 
+// A partial catalog or an obsolete deployment setting must never downgrade
+// live speech to a preview model. Compare version components numerically.
+function speechVersion(model: string) {
+  const match = /^gemini-(\d+)(?:\.(\d+))?-flash(-lite)?-tts$/.exec(model);
+  if (!match) return null;
+  const major = Number(match[1]), minor = Number(match[2] ?? 0);
+  if (major < 3 || (major === 3 && minor < 8)) return null;
+  return { major, minor, lite: !!match[3] };
+}
+
+function orderedSpeechModels(discovered: string[]) {
+  const configured = process.env["GEMINI_TTS_MODEL"]?.trim() ?? "";
+  const candidates = new Set([...CURRENT_MODELS, ...discovered, configured]);
+  return [...candidates].filter(model => speechVersion(model)).sort((a, b) => {
+    const left = speechVersion(a)!, right = speechVersion(b)!;
+    return right.major - left.major || right.minor - left.minor ||
+      Number(b === configured) - Number(a === configured) || Number(left.lite) - Number(right.lite);
+  });
+}
+
 function isModernGeminiTtsModel(model: string): boolean {
-  return /^gemini-(?:3\.[89]|[4-9]|\d{2,})(?:[.-]|$)/i.test(model);
+  return speechVersion(model) !== null;
 }
 
 function isApiKeyInvalid(key: string): boolean {
@@ -63,30 +81,8 @@ function getPreferredGlobalRoute(): { model: string; mode: TtsTransportMode } | 
   return preferredGlobalRoute;
 }
 
-function scoreTtsModel(name: string): number {
-  const verMatch = name.match(/^gemini-(\d+)(?:\.(\d+))?/i);
-  const major = verMatch ? parseInt(verMatch[1]!, 10) : 0;
-  const minor = verMatch?.[2] ? parseInt(verMatch[2], 10) : 0;
-  let score = major * 1000 + minor * 100;
-
-  if (!/-(?:preview|exp)(?:-|$)/i.test(name)) score += 30;
-  if (/-flash-tts/i.test(name)) score += 15;
-  else if (/-pro-tts/i.test(name)) score += 10;
-  else if (/-flash-lite-tts/i.test(name)) score += 6;
-  else if (/flash/i.test(name)) score += 12;
-
-  return score;
-}
-
 async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Promise<string[]> {
-  const pinned = process.env["GEMINI_TTS_MODEL"]?.trim();
-  const buildList = (discovered: string[]) => {
-    const merged = discovered.length
-      ? [...discovered, ...FALLBACK_GEMINI_TTS_MODELS, ...(pinned ? [pinned] : [])]
-      : [...(pinned ? [pinned] : []), ...FALLBACK_GEMINI_TTS_MODELS];
-    return [...new Set(merged)];
-  };
-
+  const buildList = (discovered: string[]) => [...orderedSpeechModels(discovered), LEGACY_BACKUP];
   const now = Date.now();
   if (discoveredTtsModelsCache && now - discoveredTtsModelsCache.fetchedAt < MODEL_DISCOVERY_TTL_MS) {
     return buildList(discoveredTtsModelsCache.models);
@@ -102,8 +98,10 @@ async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Pr
           const available: Array<{ name?: string; supportedGenerationMethods?: string[] }> = [];
           let pageToken = "";
           for (let page = 0; page < 10; page++) {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}${pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""}`;
-            const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
+            const url = new URL("https://generativelanguage.googleapis.com/v1beta/models");
+            url.searchParams.set("pageSize", "100");
+            if (pageToken) url.searchParams.set("pageToken", pageToken);
+            const res = await fetch(url, { headers: { "x-goog-api-key": apiKey }, signal: AbortSignal.timeout(4_000) });
             if (res.status === 401) {
               markApiKeyInvalid(apiKey);
               break;
@@ -120,7 +118,7 @@ async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Pr
               && /^models\/gemini-.*-tts/i.test(m.name ?? ""),
             )
             .map((m) => m.name!.replace(/^models\//i, ""))
-            .sort((a, b) => scoreTtsModel(b) - scoreTtsModel(a));
+            .filter(isModernGeminiTtsModel);
 
           if (ttsModels.length > 0) {
             discoveredTtsModelsCache = { models: ttsModels, fetchedAt: Date.now() };
@@ -130,7 +128,9 @@ async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Pr
           // Try next key or fall back to static list
         }
       }
-      return [];
+      const models = discoveredTtsModelsCache?.models ?? [];
+      discoveredTtsModelsCache = { models, fetchedAt: Date.now() };
+      return models;
     })().finally(() => {
       discoveryInFlight = null;
     });
@@ -147,7 +147,7 @@ async function getLatestGeminiTtsModels(keys: string[], allowNetwork = true): Pr
 
 
 // Cache generated Gemini audio in RAM so teacher intros, handoffs, & repeated turns return in <5ms
-// A teacher's model AND endpoint mode stay fixed for the duration of an active client session.
+// Session pins identify speakers. A blocked model can use its 3.8 sibling with the same voice.
 const tutorSessions = new Map<string, TutorSessionLock>();
 const TUTOR_SESSION_TTL = 30 * 60 * 1000;
 type AudioClip = { audio: Buffer; contentType: string; provider: string; voiceLabel: string; route?: TutorSessionLock };
@@ -359,7 +359,7 @@ async function streamGeminiAudioEndpoint(
     headers: { "Content-Type": "application/json", ...(vertex?{Authorization:"Bearer "+vertex.token}:{"x-goog-api-key":apiKey}) },
     body: JSON.stringify(vertex ? {
       contents:[{role:"user",parts:[{text,speechMetadata:{style}}]}],
-      generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:voice}}}}
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { voice } } }
     } : interactions ? {
       model, stream: true, store: false,
       input: [{ type: "user_input", content: [{ type: "text", text, annotations: [{ type: "speech_metadata", style }] }] }],
@@ -399,7 +399,7 @@ async function streamGeminiAudioEndpoint(
     if (rawJson === "[DONE]") return;
     let payload: {
       event_type?: string;
-      error?: unknown;
+      error?: { code?: number };
       delta?: { type?: string; data?: string };
       candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>;
     };
@@ -408,7 +408,11 @@ async function streamGeminiAudioEndpoint(
     } catch {
       return;
     }
-    if (payload.error || payload.event_type === "error") throw new Error("Gemini stream failed");
+    if (payload.error || payload.event_type === "error") {
+      const code = Number(payload.error?.code);
+      if (code >= 400 && code < 600) throw new SpeechHttpError(code, null, rawJson);
+      throw new Error("Gemini stream failed");
+    }
     const parts = payload.event_type === "step.delta" && payload.delta?.type === "audio"
       ? [{ inlineData: { data: payload.delta.data } }]
       : payload?.candidates?.[0]?.content?.parts ?? [];
@@ -530,7 +534,7 @@ async function generateGemini(
   locked?: { model: string; mode: TtsTransportMode; keyIndex?: number },
 ): Promise<{ audio: Buffer; model: string; mode: TtsTransportMode; keyIndex: number }> {
   const keys = getCandidateApiKeys();
-  const availableModels = locked ? [] : await getLatestGeminiTtsModels(keys);
+  const availableModels = locked ? [] : await getLatestGeminiTtsModels(keys, false);
   // Start with the session-locked model (or the last known healthy global route)
   // so Q1 and Q2 never needlessly probe failing endpoints or switch voice timbre.
   const activeRoute = getPreferredGlobalRoute();
@@ -1018,7 +1022,9 @@ router.post("/tts", async (req, res) => {
   const style = `${indianAccentGuidance}Tone: Warm, confident, articulate, conversational.${typeof speechStyle === "string" && speechStyle.trim() ? ` ${speechStyle.trim().slice(0, 160)}` : ""}`.trim();
   // Every named teacher and interviewer keeps one Gemini voice and one model across turns.
   const lockedTutorVoice = Object.hasOwn(CHARACTER_VOICE, character);
-  const guru = req.query.voice === "guru" && guruVoices.has(character);
+  // Interview Ace also sends complete clips during prefetch and replay.
+  const interviewer = lockedTutorVoice && !guruVoices.has(character);
+  const guru = lockedTutorVoice && req.query.provider !== "edge" && (interviewer || req.query.voice === "guru");
   const visual = guru && req.query.lesson === "visual";
   if (visual) res.setHeader("X-TTS-Lesson", "visual");
   // The helper language can share a script with another language. Pure English
@@ -1059,15 +1065,11 @@ router.post("/tts", async (req, res) => {
       res.once("close", finish);
     }
   }
-  const newerCachedModels = (discoveredTtsModelsCache?.models ?? [])
-    .filter((m) => scoreTtsModel(m) > scoreTtsModel("gemini-3.8-flash-tts"));
-  const guruModels = !guru ? [] : [...new Set([
-    ...newerCachedModels,
-    ...(visual ? ["gemini-3.8-flash-tts"] : []),
-    process.env["GEMINI_TTS_MODEL"]?.trim(), "gemini-3.8-flash-lite-tts",
-    "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts",
-  ].filter((m): m is string => !!m && /^gemini-[a-z0-9.-]+$/.test(m)))];
-  const cloudName = !guru ? undefined : spokenLanguage === "English"
+  const guruModels = guru
+    ? (await getLatestGeminiTtsModels(getCandidateApiKeys(), false)).filter(isModernGeminiTtsModel)
+    : [];
+  if (res.destroyed) return;
+  const cloudName = !guru ? undefined : spokenLanguage === "English" && !interviewer
     ? "en-IN-Wavenet-" + guruVoices.get(character)
     : CLOUD_LOCALES[spokenLanguage] + "-Chirp3-HD-" + geminiVoice;
   const guruEdgeName = guru ? (spokenLanguage === "English" ? EDGE_PERSONA_CONFIG[character]?.enVoice
@@ -1102,7 +1104,8 @@ router.post("/tts", async (req, res) => {
     if (guru) {
       if (guruSpeakers.size >= 5000 && !guruSpeakers.has(sessionKey)) guruSpeakers.delete(guruSpeakers.keys().next().value!);
       // Do not retain the audio itself or the learner's text in session state.
-      guruSpeakers.set(sessionKey, { provider: clip.provider, voiceLabel: clip.voiceLabel, route: clip.route, touched: Date.now() });
+      const identity = pinned ?? clip;
+      guruSpeakers.set(sessionKey, { provider: identity.provider, voiceLabel: identity.voiceLabel, route: identity.route, touched: Date.now() });
       voiceChosen?.();
       return;
     }
@@ -1176,7 +1179,7 @@ router.post("/tts", async (req, res) => {
   };
 
   // A different provider can win the first utterance only. A pinned Gemini
-  // voice can retry another credential/endpoint for that exact model.
+  // speaker can recover from a quota block while retaining its prebuilt voice.
   const tryGuru = async (): Promise<boolean> => {
     const keys = getCandidateApiKeys();
     const models = pinned?.provider === "edge" ? [] : lockedSession ? [lockedSession.model] : guruModels;
@@ -1223,7 +1226,7 @@ router.post("/tts", async (req, res) => {
       standby = loadEdge(wantStream ? acceptEdgePcm : undefined).catch(() => undefined);
       void standby.then(clip => { if (clip) offerBackup(); });
     };
-    const warmup = pinned ? undefined : setTimeout(prepareBackup, wantStream ? 350 : 900);
+    const warmup = pinned || !wantStream ? undefined : setTimeout(prepareBackup, 1050);
     const close = new AbortController();
     const cancel = () => close.abort();
     res.once("close", cancel);
@@ -1232,10 +1235,15 @@ router.post("/tts", async (req, res) => {
       const stages: GuruStage[] = lockedSession
         ? [{ model: lockedSession.model, mode: lockedSession.mode, allowVertex: true }]
         : [
-            ...models.filter(isModernGeminiTtsModel).map((model): GuruStage => ({ model, mode: "interactions", allowVertex: true })),
-            ...models.filter(isModernGeminiTtsModel).map((model): GuruStage => ({ model, mode: "generateContent_styled", allowVertex: false })),
-            ...models.filter((m) => !isModernGeminiTtsModel(m)).map((model): GuruStage => ({ model, mode: "generateContent_plain", allowVertex: false })),
+            ...models.map((model): GuruStage => ({ model, mode: "interactions", allowVertex: true })),
+            ...models.map((model): GuruStage => ({ model, mode: "generateContent_styled", allowVertex: false })),
           ];
+      if (lockedSession && CURRENT_MODELS.includes(lockedSession.model)) {
+        stages.push({
+          model: lockedSession.model === FLASH ? LITE : FLASH,
+          mode: lockedSession.mode, allowVertex: true,
+        });
+      }
       // Reserve attempts across stages so an exhausted interactions quota or
       // invalid credential never starves modern Gemini streamGenerateContent.
       const attemptLimit = Math.max(8, stages.length * 2);
@@ -1243,7 +1251,13 @@ router.post("/tts", async (req, res) => {
         const { model, mode, allowVertex } = stage;
         const interactions = mode === "interactions";
         const cacheId = `guru:${model}:${mode}:${character}:${geminiVoice}:${spokenLanguage}:${cleaned}`;
-        const project = allowVertex && (visual || lockedSession) && isModernGeminiTtsModel(model) && vertexBillingDisabledUntil <= Date.now()
+        // Existing clients use X-TTS-Voice as their session pin. Always
+        // expose the actual model in X-TTS-Model, including for cache hits.
+        const label = `${model}:${geminiVoice}(${character})`;
+        const sessionLabel = pinned?.voiceLabel ?? label;
+        const modelHeaders: Record<string, string> = { "X-TTS-Model": label };
+        if (lockedSession && model !== lockedSession.model) modelHeaders["X-TTS-Fallback"] = "gemini-quota";
+        const project = allowVertex && isModernGeminiTtsModel(model) && vertexBillingDisabledUntil <= Date.now()
           ? cloudProject() : "";
         const candidates = project ? [...order.slice(0, 1), -1, ...order.slice(1)] : [...order];
         const routeKey = (index: number) => index === -1 ? "vertex" : keys[index]!;
@@ -1268,7 +1282,7 @@ router.post("/tts", async (req, res) => {
         const hit = AUDIO_CACHE.get(cacheId);
         if (hit && !res.destroyed) {
           remember(hit);
-          sendAudio(res, hit.audio, hit.contentType, hit.provider, hit.voiceLabel, { "X-TTS-Cache": "HIT" });
+          sendAudio(res, hit.audio, hit.contentType, hit.provider, sessionLabel, { ...modelHeaders, "X-TTS-Cache": "HIT" });
           return true;
         }
         if (lockedSession && !recordingCaption.has(cacheId)) {
@@ -1279,7 +1293,7 @@ router.post("/tts", async (req, res) => {
             finish();
           };
         }
-        const modelDeadline = !lockedSession && visual && model === "gemini-3.8-flash-tts" && keys.length
+        const modelDeadline = !lockedSession && stageIndex === 0 && models.length > 1
           ? startedAt + 1450 : deadline;
         // Try independent routes first. A final attempt can recover a brief
         // outage or a short quota window without ever changing the voice.
@@ -1313,11 +1327,11 @@ router.post("/tts", async (req, res) => {
           attempts++;
           const first = new AbortController();
           const timer = setTimeout(() => first.abort(), firstAudioBudget);
-          const label = `${model}:${geminiVoice}(${character})`;
           const route = { model, mode, keyIndex: vertex ? undefined : keyIndex, touched: Date.now() };
           let received = false;
+          let firstAudioMs = 0;
           try {
-            const signal = AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(wantStream ? 12000 : Math.max(3200, remaining))]);
+            const signal = AbortSignal.any([first.signal, close.signal, backupWins.signal, AbortSignal.timeout(12_000)]);
             // The shared token refresh may finish in the background for a
             // later request. Never let it stall this learner's playback.
             const access = vertex ? {project, token: await Promise.race([
@@ -1328,12 +1342,14 @@ router.post("/tts", async (req, res) => {
               }),
             ])} : undefined;
             const wav = await streamGeminiAudioEndpoint(model, cleaned, geminiVoice,
-              "Warm conversational Indian English, clear and natural, like a private tutor." +
+              (interviewer ? "Professional, conversational Indian English interviewer, clear and natural."
+                : "Warm conversational Indian English, clear and natural, like a private tutor.") +
                 (spokenLanguage === "English" ? "" : " Speak naturally in " + spokenLanguage +
                   " and Indian English, keeping the same voice and reading both languages as written."),
               apiKey, mode === "generateContent_styled", () => {
                 clearTimeout(timer);
                 received = true;
+                firstAudioMs = Date.now() - reqStartedAt;
                 if (!wantStream || res.destroyed) return;
                 clearTimeout(warmup);
                 committed = true;
@@ -1341,8 +1357,8 @@ router.post("/tts", async (req, res) => {
                 res.setHeader("Content-Type", "audio/pcm;rate=24000;channels=1;bits=16");
                 res.setHeader("Cache-Control", "no-store");
                 res.setHeader("X-TTS-Provider", "gemini");
-                res.setHeader("X-TTS-Voice", label);
-                res.setHeader("X-TTS-Model", label);
+                res.setHeader("X-TTS-Voice", sessionLabel);
+                for (const [name, value] of Object.entries(modelHeaders)) res.setHeader(name, value);
                 res.setHeader("X-TTS-Mode", vertex?"stream_vertex":"stream_" + mode);
                 res.setHeader("X-TTS-Build", TTS_BUILD);
                 res.setHeader("X-TTS-TTFB", (Date.now() - reqStartedAt) + "ms");
@@ -1352,11 +1368,16 @@ router.post("/tts", async (req, res) => {
               }, signal, interactions && !vertex, access);
             if (res.destroyed) return true;
             setPreferredGlobalRoute(model, mode);
+            console.info("[tts] " + JSON.stringify({
+              model, voice: geminiVoice, mode: vertex ? "vertex" : mode,
+              feature: interviewer ? "interview" : visual ? "visual" : "teacher",
+              firstAudioMs, bytes: wav.length, attempts,
+            }));
             saveCache(wav, "audio/wav", "gemini", label, cacheId, route);
             if (committed) res.end();
             else {
               remember({ provider: "gemini", voiceLabel: label, route });
-              sendAudio(res, wav, "audio/wav", "gemini", label, { "X-TTS-Mode": vertex ? "vertex" : mode, "X-TTS-Timing": (Date.now() - startedAt) + "ms" });
+              sendAudio(res, wav, "audio/wav", "gemini", sessionLabel, { ...modelHeaders, "X-TTS-Mode": vertex ? "vertex" : mode, "X-TTS-Timing": (Date.now() - startedAt) + "ms" });
             }
             return true;
           } catch (err) {
@@ -1382,8 +1403,15 @@ router.post("/tts", async (req, res) => {
             clearTimeout(timer);
           }
         }
-        if (lockedSession && candidates.length) {
-          retryIn = Math.max(0, Math.ceil((Math.min(...candidates.map(readyAt)) - Date.now()) / 1000));
+        if (lockedSession) {
+          // A transient 5xx or rejected transcript stays on the selected model.
+          // Only move to the sibling if every route is actually cooling down.
+          const earliest = Math.min(...candidates.map(readyAt));
+          if (!Number.isFinite(earliest) || earliest <= Date.now()) break;
+          const wait = Math.ceil((earliest - Date.now()) / 1000);
+          retryIn = retryIn ? Math.min(retryIn, wait) : wait;
+          releaseCaption?.();
+          releaseCaption = undefined;
         }
       }
       if (res.destroyed) return true;
@@ -1394,7 +1422,10 @@ router.post("/tts", async (req, res) => {
         });
         return false;
       }
-      if (!pinned) res.setHeader("X-TTS-Fallback", "gemini-" + reason);
+      if (!pinned) {
+        res.setHeader("X-TTS-Fallback", "gemini-" + reason);
+        console.warn("[tts] Gemini fallback " + JSON.stringify({ attempts, routes: [...failuresByRoute] }));
+      }
       prepareBackup();
       // Once this stream has won, send its buffered beginning and append
       // subsequent packets directly. The completed MP3 is retained for replay.
@@ -1621,7 +1652,7 @@ router.post("/tts", async (req, res) => {
 });
 
 router.get("/tts/voices", async (_req, res) => {
-  const models = await getLatestGeminiTtsModels(getCandidateApiKeys());
+  const models = (await getLatestGeminiTtsModels(getCandidateApiKeys())).filter(isModernGeminiTtsModel);
   res.json({
     build: TTS_BUILD,
     provider: "gemini-auto-latest",

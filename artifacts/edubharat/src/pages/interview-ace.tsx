@@ -1045,6 +1045,7 @@ function InterviewAceContent() {
       }, {
         ...opts,
         firstAudioTimeoutMs,
+        streamAudio: true,
         speechStyle: INTERVIEW_VOICE_STYLE,
         // Keep interviewer replies brisk and conversational so the candidate
         // gets the next question within the live-turn budget.
@@ -1697,6 +1698,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
       return;
     }
     resetStream();
+    synth.resetVoiceSession();
     const candidateName = profile.name || "there";
     const firstName = candidateName.split(" ")[0];
     // Every interview begins with a basic introduction before domain testing.
@@ -1809,7 +1811,7 @@ Judge relevance to question, technical accuracy, clarity of thought, and English
     const pitchVariation = coach.gender === "male" ? 0.9 : 1.05;
     setCoachSpeaking(true);
     speakCoach(safeOpening, { voiceGender: coach.gender, voiceStyle: coach.voiceStyle, pitch: pitchVariation });
-  }, [typeMeta, experience, duration, coach, stream, resetStream, speakCoach, profile.name, user, authLoading, toast, spokenInterviewRoleLabel, displayCoachName, interviewRoleLabel, companyType, difficulty, round, helperLanguage]);
+  }, [typeMeta, experience, duration, coach, stream, resetStream, synth.resetVoiceSession, speakCoach, profile.name, user, authLoading, toast, spokenInterviewRoleLabel, displayCoachName, interviewRoleLabel, companyType, difficulty, round, helperLanguage]);
 
   const toggleRecording = useCallback(() => {
     if (autoListenEnabled) {
