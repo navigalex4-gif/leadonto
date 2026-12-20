@@ -166,3 +166,10 @@ test("use a relevant English recast and match the goal instead of the word learn
     first,
   );
 });
+
+test("a nonvisual recast preserves the learner's original action or feeling", () => {
+  const input="My sister made me laugh.";
+  const v=visual(input,"I bet she’s funny. You could say, “My sister cracked me up.” What did she do?");
+  assert.equal(v?.subject,input);
+  assert.equal(createPlan(v!,input).action,"react");
+});

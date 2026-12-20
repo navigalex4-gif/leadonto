@@ -1899,16 +1899,16 @@ Use up to three short spoken sentences. No labels, formatting or scripted praise
             });
           },
             {
-              endpoint: liveChatRef.current
-                ? "/api/ai/conversation?provider=muse&fast=1"
-                : "/api/ai/conversation?provider=muse",
+              // Typed and mic turns share one streaming provider order. A
+              // blocked provider must not leave the typed UI waiting 14s.
+              endpoint: "/api/ai/conversation?provider=muse&fast=1",
               maxTokens: nativeInputDetected ? 196 : liveChatRef.current ? 110 : 140,
               // Account for recognition time too. Leave room for the first
               // playable sentence when the conversation provider is slow.
-              firstContentMs: liveChatRef.current
-                ? (voiceEnd ? Math.max(1_350, Math.min(1_900, voiceEnd + 2_150 - Date.now())) : 1_950)
-                : undefined,
-              timeoutMs: liveChatRef.current ? 4_500 : 14_000,
+              firstContentMs: voiceEnd
+                ? Math.max(1_350, Math.min(1_900, voiceEnd + 2_150 - Date.now()))
+                : 1_950,
+              timeoutMs: 4_500,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected,
             },
@@ -1918,7 +1918,7 @@ Use up to three short spoken sentences. No labels, formatting or scripted praise
           if (!response.trim() && spokenFirstText) response = spokenFirstText;
         }
         // A native-language turn must not silently degrade into a vague English
-        // recovery. Give Claude one bounded retry with an explicit native-output
+        // recovery. Give the backup chain one short retry with an explicit language
         // contract before using the local, actionable fallback.
         if (
           turnKind === "conversation"
@@ -1935,7 +1935,8 @@ Use up to three short spoken sentences. No labels, formatting or scripted praise
             {
               endpoint: "/api/ai/conversation?fast=1",
               maxTokens: 150,
-               timeoutMs: 7_000,
+              firstContentMs: 900,
+              timeoutMs: 2_200,
               responseLanguage: responseHelperLanguage,
               nativeInputDetected: true,
             },

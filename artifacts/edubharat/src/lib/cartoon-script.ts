@@ -479,7 +479,7 @@ export function illustrationFor(
     /\b(?:gif|cartoon|image|animation|animated|photo|picture|illustrate|visuali[sz]e|animate)\b|चित्र|जिफ|एनिमेशन|तस्वीर|कार्टून/iu.test(
       student,
     );
-  const example = exampleLine(reply);
+  const recast = exampleLine(reply);
   const actual = student.trim();
   const statementLine =
     cleanStatement(actual) &&
@@ -489,6 +489,10 @@ export function illustrationFor(
       ? actual
       : "";
   const local = statementLine && signals(statementLine);
+  // A non-visual paraphrase (e.g. "cracked me up") must not erase a
+  // drawable action or emotion that the learner just expressed.
+  const example = local && !explicit && !asked && !old?.contrast && !old?.link &&
+    (!old || old.context) && !signals(recast) ? "" : recast;
   const detail = example || (local ? statementLine : "") || (cleanStatement(reply) && signals(reply) ? reply : "");
   if (!old && !force && !explicit && !asked && !detail) return;
   if (!old && !force && !asked && !detail && !statementLine) return;
