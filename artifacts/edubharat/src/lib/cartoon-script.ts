@@ -198,7 +198,7 @@ const moodWords: Rules<Mood> = [
   ["sad", /sad\w*|unhappy|disappointed|disappoint\w*|heartbroken|lonely|upset|gloomy|cry\w*|उदास/],
   ["calm", /peaceful|calm\w*|relax\w*|tranquil|serene|शांत/],
   ["determined", /determin\w*|persev\w*|diligent\w*|resilien\w*|persist\w*/],
-  ["delighted", /delight\w*|cheerful|glad|happy|happiness|joyful|joy|grateful|खुश/],
+  ["delighted", /delight\w*|cheerful|glad|happy|happiness|joyful|joy|grateful|laugh(?:s|ed|ing|ter)?|giggl(?:e|es|ed|ing)|chuckl(?:e|es|ed|ing)|हँसी|हंसना|खुश/],
 ];
 const verbs: Rules<Action> = [
   ["juggle", /juggl\w*/],
@@ -411,7 +411,7 @@ const avoid =
 const simple =
   /^(?:i(?: am|'m|’m) (?:fine|a student|from\b)|my name is\b|i live in\b|what is your name\b|how are you\b)/i;
 const help =
-  /\b(?:show|draw|make|generate|illustrate|animate|explain|meaning|translate|gif|picture|cartoon|illustration|visual|photo|image|diagram|animation|what does|what is|how do|can you|tell me|please|could you)\b|दिखा|बताओ|समझा|अर्थ|मतलब/iu;
+  /^(?:show|draw|make|generate)\b|\b(?:illustrate|animate|explain|meaning|translate|gif|picture|cartoon|illustration|visual|photo|image|diagram|animation|what does|what is|how do|can you|tell me|please|could you)\b|दिखा|बताओ|समझा|अर्थ|मतलब/iu;
 const wordRequest =
   /\b(?:what does|(?:the )?meaning of|define|explain|(?:cartoon|animation|gif|photo|picture|image|visual) (?:for|of|about|showing))\s+(?:the (?:word|phrase|sentence|idiom) )?["“‘']?(.+?)(?:["”’']? mean\b.*|["”’']? (?:in hindi|with (?:an? )?(?:gif|animation|cartoon))\b.*|[?.!।]*)$/iu;
 const generic =
@@ -459,6 +459,15 @@ export function illustrationFor(
 ): Illustrated | undefined {
   const reply = turn.text.trim();
   const old = turn.visual;
+  // Use the taught phrase, never the question that follows it. Keep personal
+  // details out of visual prompts and generated media.
+  if (!force && !help.test(student) && !clarification(reply) &&
+      /(?:\b(?:i(?: am|['’]m) a student|mai[n]? (?:ek )?student h(?:u|oo)|mein (?:ek )?student h(?:u|oo))|मैं (?:एक )?(?:छात्र|विद्यार्थी|स्टूडेंट))/iu.test(student) &&
+      /(?:\bstudent\b|\bstudy(?:ing)?\b|subject|course|पढ़|छात्र)/iu.test(reply) &&
+      !/\b(?:because|instead of|means|not|never|but|yesterday|felt|nervous|excited|worried)\b/i.test(student)) {
+    const example="I’m a student.";
+    return {title:"Introducing yourself",scene:"definition",example,subject:example,meaning:"",cartoon:true};
+  }
   if (
     !reply ||
     clarification(reply) ||
@@ -481,20 +490,7 @@ export function illustrationFor(
       : "";
   const local = statementLine && signals(statementLine);
   const detail = example || (local ? statementLine : "") || (cleanStatement(reply) && signals(reply) ? reply : "");
-  if (
-    !old &&
-    !force &&
-    !explicit &&
-    !asked &&
-    !detail &&
-    !(
-      statementLine.split(/\s+/).length >= 5 &&
-      !/\b(?:understand|know|hear|mean|again|say|explain|english please|repeat|my name|speak slowly)\b/i.test(
-        statementLine,
-      )
-    )
-  )
-    return;
+  if (!old && !force && !explicit && !asked && !detail) return;
   if (!old && !force && !asked && !detail && !statementLine) return;
   const target = asked && asked.length < 42 && asked.split(/\s+/).length < 5 ? asked : "";
   const custom = !!old?.context && !old.contrast && !/Where is the ball/i.test(old.title);
@@ -592,6 +588,8 @@ export function illustrationFor(
     (explicit && format === "gif" && item.picture?.sheet === "places");
   item.take = n;
   item.subject = (item.link ? item.example : line || item.meaning || reply).slice(0, 220);
+  if (generate && !force && !explicit && !asked && !item.link && !item.picture && !item.contrast &&
+      generic.test(item.title) && (!signals(item.subject) || (item.subject.endsWith("?") && !example))) return;
   if (generate) item.cartoon = true;
   if (explicit) item.format = format;
   return item;
@@ -813,6 +811,13 @@ export function createPlan(lesson: Illustrated, line: string, variation = 0): Ca
           [0, 0, 69, 66, 2, 7],
         ]
       : undefined;
+  if (!bad && /\b(?:make|making|earn|earning|earned) (?:some |extra |more )?money\b/i.test(phrase) &&
+      !urgent && !things.some(hit=>hit.id!=="money"))
+    return { seed, actor, action:"work", prop:"laptop", second:"money", place:place??"office",
+      mood:"determined", end:"proud", cue:"Do the work.", payoff:"Get paid.", phrase, focus, exact:true };
+  if (!bad && /^i(?: am|['’]m) a student[.!]?$/i.test(phrase))
+    return { seed, actor:"person", action:"read", prop:"book", place:"school", mood:"curious",
+      end:"delighted", cue:"", payoff:"", phrase, focus, exact:true };
   if (!bad && /\b(?:join(?:ed|ing)?|attend(?:ed|ing)?) (?:a |the |this |our )?meeting\b/i.test(phrase))
     return {
       seed,
@@ -1015,6 +1020,9 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
     !(local.focus + " " + local.phrase).toLowerCase().includes((v.anchor as string).trim().toLowerCase())
   )
     return;
+  // A substring like "me" or "the" is not evidence for a scene.
+  const anchor = (v.anchor as string).trim().toLowerCase();
+  if (!asset && (anchor.length < 3 || /^(?:who|how|can|was|the|for|and|you|your|that|this|what|they|from|with|about|she|his|her|its|makes?)$/i.test(anchor))) return;
   let stamp: Stamp | undefined;
   if (v.prop === "custom") {
     const art = v.stamp;
@@ -1062,10 +1070,16 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
     !!specific &&
     matches(verbs, local.phrase).some((hit) => hit.id === local.action) &&
     !/\b(?:never|not|didn.t|couldn.t|don.t|without)\b/i.test(local.phrase);
-  const keep = (local.exact || explicitAction || !!(local.cue && local.payoff)) && local.action !== "think";
+  const keep = local.exact || explicitAction || !!(local.cue && local.payoff);
+  // Preserve grounded scenes on remix. A different action/prop must not
+  // smuggle in a different place, facial expression or punchline either.
+  if (keep && (v.action !== local.action || v.prop !== local.prop)) return local;
+  if (!keep && v.prop !== local.prop && v.prop !== "none" && v.prop !== "custom" &&
+      !matches(objectWords,local.focus+" "+local.phrase).some(hit=>hit.id===v.prop)) return;
+  if (!keep && v.action !== local.action && matches(verbs,local.phrase).length) return;
   if (local.stamp && v.prop !== "custom") return;
   const action = keep ? local.action : (v.action as Action);
-  const sameAction = action === v.action && (!specific || !keep || v.prop === local.prop);
+  const sameAction = action === v.action && (!keep || v.prop === local.prop);
   return {
     ...local,
     ai: true,
@@ -1074,7 +1088,7 @@ export function refinedPlan(raw: unknown, local: CartoonPlan): CartoonPlan | und
     place: matches(placeWords, local.phrase)[0]?.id ?? (keep && local.cue ? local.place : (v.place as Stage)),
     mood: matches(moodWords, local.phrase)[0]?.id ?? (v.mood as Mood),
     end: keep ? local.end : (v.end as Mood),
-    prop: (specific || local.cue) && keep ? local.prop : (v.prop as Prop),
+    prop: keep ? local.prop : (v.prop as Prop),
     stamp: local.prop !== "custom" && keep && specific ? undefined : (stamp ?? local.stamp),
     cue: local.cue || (sameAction ? (v.cue as string) : ""),
     payoff: local.payoff || (sameAction ? (v.payoff as string) : ""),
@@ -1185,6 +1199,7 @@ export function definitionFocus(input: string) {
       "",
     );
   const word = (
+    q.match(/^(?:क्या\s+)?([a-z][a-z'-]*(?: [a-z][a-z'-]*){0,2})\s+(?:है |का )?(?:मतलब|अर्थ)(?: क्या है)?$/iu)?.[1] ??
     q.match(/^what does (.+?) mean$/i)?.[1] ??
     q.match(/^(?:(?:what is (?:the )?)?meaning of|define|explain) (.+)$/i)?.[1] ??
     q.match(/^(.+?) का (?:मतलब|अर्थ)(?: क्या है| बताओ| बताइए)?$/u)?.[1] ??
@@ -1229,6 +1244,9 @@ export function instantWord(student: string, language: string) {
   if (!term) return;
   const hindi = language === "Hindi";
   switch (term) {
+    case "bike":
+      return wordScene(term, hindi ? "Bike का मतलब साइकिल या मोटरसाइकिल हो सकता है" :
+        "A bike can be a bicycle or a motorcycle", "I ride my bicycle to school.");
     case "serendipity":
       return wordScene(
         term,

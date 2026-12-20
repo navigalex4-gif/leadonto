@@ -811,7 +811,7 @@ class Art {
               if (kind === "penguin") this.path([-5, 9, 11, 9, 3, 16], gold, ink, 1.6);
               else this.oval(3, 10, 4.5, 3, ink);
             }
-            if (worry || m === "excited" || ["eat", "talk", "sneeze", "argue"].includes(pose)) {
+            if (worry || m === "excited" || ["laugh", "eat", "talk", "sneeze", "argue"].includes(pose)) {
               this.oval(3, 21, 6 + (m === "excited" ? 4 : 0), 5 + 2 * beat, ink);
               this.oval(3, 23, 4, 2, pink);
             } else this.curve(ink, 2.9, -6, 19, 3, 19 + (sad || m === "angry" ? -8 : happy ? 14 : 4), 12, 19);
@@ -839,6 +839,7 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
     r = (1 - Math.cos(f)) * 0.5,
     b = Math.sin(3 * f);
   const { action, prop, actor, seed } = p;
+  const laughing = action==="react" && p.mood==="delighted" && /laugh|giggl|chuckl|हँसी|हंसना/iu.test(p.phrase);
   const angle = (seed >>> 11) % 4;
   const reset = ease((t - 0.88) / 0.12),
     progress = ease((t - 0.11) / 0.57) * (1 - reset),
@@ -856,7 +857,7 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
     ) &&
     p.prop !== "money" &&
     p.place !== "school" &&
-    m !== "confused"
+    m !== "confused" && !laughing
   ) {
     c.translate(384, 0);
     c.scale(-1, 1);
@@ -1122,6 +1123,8 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
       px = 209;
       py = 131 + 2 * b;
       tilt = 6 * w;
+      if (action === "work" && prop === "laptop" && p.second === "money" && impact > 0.05)
+        a.thing("money", 285, 131 - 51 * impact, impact, 6 * w, p);
       if (action === "work" && prop === "meal") {
         x = 127;
         a.box(69, 161, 253, 32, 6, brown, ink);
@@ -1293,7 +1296,14 @@ export function paintCartoon(c: CanvasRenderingContext2D, p: CartoonPlan, t: num
     a.thing(z, px, py, size, tilt, p);
     draw = false;
   }
-  who(actor, x, y, scale, rot, 1, m, rider ? "pedal" : action, f, colors);
+  if (laughing) {
+    const bounce = Math.sin(f*3);
+    y -= 8 * bounce * bounce;
+    rot = 7 * bounce;
+    a.text("Ha!", 100, 69 - 7 * bounce, 20, ink);
+    a.text("Ha!", 273, 55 + 8 * bounce, 23, ink);
+  }
+  who(actor, x, y, scale, rot, 1, m, laughing ? "laugh" : rider ? "pedal" : action, f, colors);
   if (action === "swim") {
     a.box(0, 117, 384, 99, 0, "#46bddf");
     for (let i = 0; i < 8; i++) a.oval(i * 56 + 9 * w, 123, 31, 12, "#46bddf");

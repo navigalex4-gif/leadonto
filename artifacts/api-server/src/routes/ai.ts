@@ -156,10 +156,26 @@ function applyLanguageQuality(
   system?: string | null,
   responseLanguage?: string | null,
   nativeInputDetected?: boolean | null,
+  liveCoach = false,
 ): string | null | undefined {
   const resolved = resolveLanguageMetadata(prompt, system, responseLanguage, nativeInputDetected);
   const effectiveResponseLanguage = resolved.responseLanguage;
   const effectiveNativeInputDetected = resolved.nativeInputDetected;
+
+  // applyNativeLanguagePolicy already includes the original system message.
+  // A second copy could truncate the actual language contract at the provider.
+  const nativePolicy = applyNativeLanguagePolicy(latestStudentText(prompt), system);
+  if (liveCoach) {
+    const language = effectiveResponseLanguage;
+    const rule = language === "English" ? "Respond in spoken English only."
+      : language && effectiveNativeInputDetected
+        ? `Respond to this specific message first in natural ${language} in its standard script. When useful, add a brief English example using their facts.`
+        : "Use simple spoken English, with help in the selected language when needed.";
+    return [nativePolicy, rule,
+      "Keep it concise. Resolve short answers using the preceding exchange. If still unclear after one clarification, give a concrete choice on the same subject. Never switch topics to fill silence or generate placeholders.",
+      language && language !== "English" && INDIAN_LANGUAGE_QUALITY_RULE,
+    ].filter(Boolean).join("\n\n");
+  }
 
   // When the client explicitly selected English and did not input native text,
   // enforce English-only responses and do not inject Indian-language triggers.
@@ -168,7 +184,6 @@ function applyLanguageQuality(
   }
 
   const requestedText = `${latestStudentText(prompt)}\n${system ?? ""}`;
-  const nativePolicy = applyNativeLanguagePolicy(latestStudentText(prompt), system);
   const explicitLanguagePolicy =
     effectiveResponseLanguage
     && effectiveResponseLanguage !== "English"
@@ -176,12 +191,11 @@ function applyLanguageQuality(
       ? `Highest-priority response contract: The selected helper-language response must be in ${effectiveResponseLanguage}. Use this language even if speech recognition transcribes the learner's words in a different Indian script. Reply first in two complete, useful sentences in natural ${effectiveResponseLanguage} using its standard native script. Address the learner's actual message and meaning. Do not reply in English first, do not give a generic acknowledgement, and do not invent a new question. You may add one short English practice sentence only after the ${effectiveResponseLanguage} explanation.`
       : null;
   if (!/(?:Hindi|Marathi|Tamil|Telugu|Bengali|Gujarati|Kannada|Malayalam|Punjabi|Odia|Assamese|Urdu| - | - | - | - |matra| - | - | - | - | - | - | - | - | - | - | - )/iu.test(requestedText)) {
-    return [system, COMMERCIAL_OUTPUT_QUALITY_RULE, nativePolicy, explicitLanguagePolicy].filter(Boolean).join("\n\n") || undefined;
+    return [nativePolicy, COMMERCIAL_OUTPUT_QUALITY_RULE, explicitLanguagePolicy].filter(Boolean).join("\n\n") || undefined;
   }
   return [
-    system,
-    COMMERCIAL_OUTPUT_QUALITY_RULE,
     nativePolicy,
+    COMMERCIAL_OUTPUT_QUALITY_RULE,
     explicitLanguagePolicy,
     INDIAN_LANGUAGE_QUALITY_RULE,
   ].filter(Boolean).join("\n\n") || undefined;
@@ -860,7 +874,7 @@ router.post("/ai/conversation", async (req, res) => {
   const parsed = parseAiRequest(req, res);
   if (!parsed) return;
   const { prompt, system: rawSystem, maxTokens, responseLanguage, nativeInputDetected } = parsed;
-  const system = applyLanguageQuality(prompt, rawSystem, responseLanguage, nativeInputDetected);
+  const system = applyLanguageQuality(prompt, rawSystem, responseLanguage, nativeInputDetected, true);
   setSseHeaders(res);
   const state = { wrote: false };
 
@@ -873,12 +887,15 @@ router.post("/ai/conversation", async (req, res) => {
       // after the learner has received the beginning of the answer.
       const ctrl = new AbortController();
       const cancel = () => ctrl.abort();
-      const first = setTimeout(cancel, fastTurn ? 630 : 2000);
+      // Do not cancel a healthy but slightly slower first token in favour
+      // of providers that are all cooling down.
+      const backupReady = (["groq","mistral","gemini","claude"] as const).some(isQualityProviderReady);
+      const first = setTimeout(cancel, fastTurn ? (backupReady ? 950 : 1450) : 2400);
       res.once("close",cancel);
       try {
         const upstream = await museChat(prompt,system??undefined,AbortSignal.any([ctrl.signal,AbortSignal.timeout(fastTurn?3800:8500)]),true,Math.max(320,convTokens));
         const reply = await readGroqStream(upstream,content=>{
-          if (!content || res.destroyed) return;
+          if (res.destroyed || (!state.wrote && !content.trim())) return;
           clearTimeout(first);
           if (!state.wrote && !res.headersSent) res.setHeader("X-Lesson-Coach","muse");
           state.wrote = true;

@@ -83,6 +83,8 @@ export function meaningSource(student: string, h: ConversationTurn[]) {
 // Blank spaces are silent when read aloud. Keep a useful spoken question
 // if the model tacks a worksheet onto it. Explicit quizzes still work.
 export function spokenPractice(reply: string, student: string): string {
+  const placeholder = /(?:[\[<{](?:your |a |an )?(?:name|job|occupation|profession|city|hobby|answer|topic|place|subject|reason|activity)[\]}>]|\bmy name is your name\b|\bi(?: am|.m) (?:an? )?your (?:job|profession|occupation)\b|मेरा नाम आपका नाम|मैं पेशा हूँ)/iu;
+  if(placeholder.test(reply)) return "";
   const gap = /(?:_{2,}|\[\s*(?:blank|word)?\s*\]|(?:^|\s)_{1}(?=\s|[.!?])|\bfill[ -](?:in[ -])?(?:the[ -])?(?:blanks?|gaps?)\b|खाली जगह भर)/iu;
   const said = normal(student);
   const echo = said.split(" ").length >= 4 && !student.includes("?") &&
@@ -105,7 +107,16 @@ export function genericDrill(response: string, input: string) {
 }
 export function freshPrompt(student: string, h: ConversationTurn[]) {
   const line = student.trim().replace(/[.?!।]+$/u, "");
-  if (!line || ack.test(normal(line)) || flowControl(line) || needHelp.test(line)) return nextQuestion(h);
+  if (flowControl(line) === "next") return nextQuestion(h);
+  if (!line || ack.test(normal(line)) || needHelp.test(line)) {
+    const prior=h.findLast(t=>t.role==="user" && !ack.test(normal(t.text)) && !needHelp.test(t.text) && !flowControl(t.text));
+    if (!prior) return nextQuestion(h);
+    return "Which part of “"+prior.text.slice(0,70)+"” would you like to practise?";
+  }
+  if (/^(?:hi|hey|hello|good morning)$/i.test(line)) return "Hi! How are you doing?";
+  if (/^(?:a|an|the) \S+$/i.test(line)) return "I heard “"+line+"”. How does that fit into what you meant?";
+  const work=/^i (?:work|study|speciali[sz]e) (?:in |at )?(.{2,48})$/i.exec(line)?.[1];
+  if (work) return "What does a typical day in "+work+" look like?";
   const topic = line.match(
     /^(?:(?:i (?:love|like|enjoy|play|study|work in|live in|am learning)|my hobby is) )?([a-z][a-z'-]*(?: [a-z'-]+){0,3})$/i,
   )?.[1];
@@ -121,7 +132,7 @@ export function freshPrompt(student: string, h: ConversationTurn[]) {
       topic,
     )
   )
-    choices.push("What interests you about " + topic + "?", "When did you first hear about " + topic + "?");
+    choices.push("How did you get into " + topic + "?", "What would you like to say about " + topic + "?");
   if (/^I (?:accidentally )?(?:spilled|spilt|fell|tripped|slipped|dropped|lost|broke|missed|forgot|hurt)\b/i.test(line))
     choices.push("Oh no! What did you do next?", "Was anyone there to help?");
   if (/^I (?:felt|feel|am feeling)\b/i.test(line)) choices.push("What made you feel that way?");
@@ -133,7 +144,9 @@ export function freshPrompt(student: string, h: ConversationTurn[]) {
     /^I (?:can|want to|would like to|plan to|hope to)\b/i.test(line)
   )
     choices.push("What would be your first step?", "How could a friend help you do that?");
-  return choices.find((q) => !asked(q, h)) ?? nextQuestion(h);
+  const fragment = line.split(/[,।.!?]/).filter(Boolean).at(-1)?.trim().slice(0,64) || line.slice(0,64);
+  choices.push("What did you mean by “"+fragment+"”?", "Could you give me an example of “"+fragment+"”?");
+  return choices.find((q) => !asked(q, h)) ?? "Let’s stay with “"+fragment+"”. Which part would you like help saying in English?";
 }
 function teacher(
   text: string,
@@ -217,7 +230,7 @@ export function coachingTurn(
   const hi = language === "Hindi";
   const cue = last?.text ?? "";
   const seen = (q: string) => asked(q, h);
-  const advance = (q: string) => (seen(q) ? nextQuestion(h) : q);
+  const advance = (q: string) => (seen(q) ? freshPrompt(student, h) : q);
   if (flowControl(student) === "next")
     return teacher(
       (hi && /आगे|aage/i.test(raw) ? "ठीक है, अब नया सवाल। " : "Let’s change topics. ") + nextQuestion(h),
@@ -380,7 +393,7 @@ export function coachingTurn(
           " " +
           advance("How would you say it about yourself?"),
       );
-    return teacher((hi ? "छोटा सा जवाब भी चलेगा। " : "A short answer is fine. ") + nextQuestion(h));
+    return teacher(freshPrompt("okay",h));
   }
   if (
     ack.test(line) &&
@@ -397,7 +410,7 @@ export function coachingTurn(
       );
     if (/what do you like to cook/i.test(cue) && !seen("tea or rice"))
       return teacher("Which is easier for you to make, tea or rice?");
-    return teacher(nextQuestion(h));
+    return teacher(freshPrompt("okay",h));
   }
   return;
 }

@@ -359,11 +359,15 @@ export function teacherTurn(text: string, live: boolean, student = ""): Conversa
 export function visualForConversation(reply: string, student: string): VisualLesson | undefined {
   const text = reply.trim();
   if (!text || clarification(text)) return;
-  const lesson = teacherExample(text, student);
+  // A teacher's follow-up is not a worked example, even after a Hindi lead-in.
+  // Keep quoted demonstrations, corrections, scenarios and explicit requests.
+  const followUp = !requestedVisual(student) && !/(?:[“"]|instead of|for example|try saying|you (?:can|could) say|means|imagine|role.play|उदाहरण|जैसे|कहिए|बोलिए)/iu.test(text);
+  const taught = followUp ? text.replace(/(?:^|(?<=[.!?।]))\s*[^.!?।]*\?\s*$/u,"").trim() : text;
+  const lesson = taught ? teacherExample(taught, student) : undefined;
   if (lesson?.contrast && /\binstead of\b/i.test(text)) return lesson;
   if (tableMotion(text) || (lesson && lesson.scene !== "definition" && lesson.scene !== "emotion" &&
       /\b(?:means|refers to|idiom|phrase|break the ice)\b/i.test(text))) return lesson;
-  const focus = focusLesson(text, student);
+  const focus = focusLesson(taught, student);
   if (focus) return focus;
   if (lesson?.title==="Colleague" || (!lesson && /\bcolleagues?\b/i.test(student))) {
     const stated = [reply,student].find(s=>/^(?:we|i|my|our|her|his|they|he|she|a)\b[^?!।.]{0,112}\bcolleagues?\b[^?!।.]{0,66}\.?$/i.test(s.trim()) && !/\b(?:means|explain|visual|picture|photo|gif|please show|definition)\b/i.test(s));
