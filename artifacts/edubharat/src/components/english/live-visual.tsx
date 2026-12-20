@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { ImagePlay, Pause, Play, RotateCcw } from "lucide-react";
 import { tableMotion, activityLesson, lessonForReply, type ConversationTurn, type VisualLesson } from "@/lib/live-visuals";
 import { ContextStoryboard } from "./context-storyboard";
-import { VisualPopup } from "./visual-popup";
 import "./live-visual.css";
+
+// The input and the teacher's words must be usable while the renderer loads.
+const VisualPopup = lazy(() => import("./visual-popup").then(m => ({default:m.VisualPopup})));
 
 function Person({ x, y, flip = false, coat = "#ea5636" }: { x: number; y: number; flip?: boolean; coat?: string }) {
   return <g transform={`translate(${x} ${y}) scale(${flip ? -1 : 1} 1)`}>
@@ -287,9 +289,11 @@ export function useLiveVisuals(latest: ConversationTurn | undefined, language: s
     return (
       <div className="lv-wrap w-full min-w-0 text-left">
         {open === turn ? (
-          <VisualPopup key={turn.text + turn.visual.title} lesson={turn.visual} language={language} text={turn.text}
-            close={() => setOpen(null)} actions={actions} sceneAvailable={hasScene(turn.visual)}
-            renderScene={(playing, version,clip)=><LessonScene key={version} lesson={turn.visual!} playing={playing} version={version} clip={clip} popup/>}/>
+          <Suspense fallback={<span className="text-sm text-slate-700">{turn.visual.example}</span>}>
+            <VisualPopup key={turn.text + turn.visual.title} lesson={turn.visual} language={language} text={turn.text}
+              close={() => setOpen(null)} actions={actions} sceneAvailable={hasScene(turn.visual)}
+              renderScene={(playing, version,clip)=><LessonScene key={version} lesson={turn.visual!} playing={playing} version={version} clip={clip} popup/>}/>
+          </Suspense>
         ) : (
           <button type="button" onClick={() => setOpen(turn)}
             className="inline-flex min-h-8 items-center gap-1.5 text-xs font-bold text-teal-800 underline underline-offset-2 hover:text-teal-950">

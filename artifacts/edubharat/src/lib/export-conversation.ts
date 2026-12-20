@@ -1,5 +1,3 @@
-import { jsPDF } from "jspdf";
-
 export type ChatTurn = { role: "user" | "ai"; text: string };
 
 function timestamp(): string {
@@ -25,6 +23,8 @@ export async function exportConversationPdf(
   const aiName = opts.aiName ?? "Tutor";
   const userName = opts.userName ?? "You";
 
+  // Keep the PDF runtime out of the first conversation paint.
+  const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();

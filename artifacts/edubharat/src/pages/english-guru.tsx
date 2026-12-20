@@ -52,7 +52,6 @@ import {
 } from "@/lib/live-coaching";
 import { visualForConversation, spokenVisualRequest, teacherTurn, activityLesson, requestedVisual, resolveRequestedLesson, sameVisual, type ConversationTurn } from "@/lib/live-visuals";
 import { illustrationFor, definitionFocus, illustratedWord } from "@/lib/cartoon-script";
-import { LessonShelf } from "@/components/english/lesson-studio";
 import { spokenPractice, flowControl, genericDrill, meaningSource, mediaRequest } from "@/lib/live-course";
 import { useLiveVisuals } from "@/components/english/live-visual";
 import { GuruLiveMission } from "@/components/english/guru-live-mission";
@@ -67,6 +66,7 @@ import {
   INSTANT_QUESTION_MEANINGS,
 } from "@/lib/english-guru-ui";
 
+const LessonShelf = lazy(() => import("@/components/english/lesson-studio").then(m => ({default:m.LessonShelf})));
 const EnglishGuruRedesign = lazy(() => import("@/pages/english-guru-redesign"));
 import {
   VoiceControlBar,
@@ -3253,7 +3253,9 @@ Use up to three short spoken sentences. No labels, formatting or scripted praise
 
           {/* ── CONVERSATION AND SUGGESTED REPLIES ── */}
           <section id="english-guru-live" className="flex flex-col flex-1 min-h-0">
-            <LessonShelf identity={String(user?.id ?? "guest")} />
+            <Suspense fallback={null}>
+              <LessonShelf identity={String(user?.id ?? "guest")} />
+            </Suspense>
             <Card className={`flex flex-col flex-1 overflow-hidden border-2 transition-all ${liveChat ? "border-green-400 bg-green-50/20 min-h-[54dvh]" : "border-slate-200/90 bg-white min-h-[44dvh]"}`}>
               <CardContent className="px-2.5 pt-1.5 pb-2 sm:px-4 sm:pt-2 sm:pb-2.5 space-y-1.5 flex min-h-0 flex-col flex-1">
 

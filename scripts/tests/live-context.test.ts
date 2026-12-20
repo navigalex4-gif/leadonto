@@ -43,6 +43,11 @@ test("a teacher question after a Hindi prefix does not become a learner example"
 });
 test("a genuine laugh has no sports props, even if a planner quotes the correct word", () => {
   const line = "My sister made me laugh.";
+  assert.match(recoverTurn(line, "English", history), /your sister.*laugh/i);
+  assert.match(
+    recoverTurn("My classmate made us smile.", "English", history),
+    /your classmate.*smile/i,
+  );
   const lesson = visual(line, "What did she say?")!;
   assert.ok(lesson);
   const p = createPlan(lesson, line);

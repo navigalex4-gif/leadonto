@@ -36,6 +36,7 @@ export function immediateTurn(
   if (lesson) return lesson;
   if (!rolePlay && !requestedVisual(input))
     return coachingTurn(input, language, h);
+  return undefined;
 }
 
 function introduction(input: string) {
@@ -176,6 +177,29 @@ function recoverOnce(
         "For example, “I study science.” Which subject would you put in that sentence?"
       );
   }
+  // The learner already expressed a clear feeling. Ask about its cause
+  // or consequence rather than asking for the definition of their sentence.
+  const reaction =
+    /^(?:my |our )([a-z'-]+) (?:made|makes) (?:me|us) (laugh|giggle|smile|cry)(?: .*)?$/i.exec(
+      raw,
+    );
+  if (reaction) {
+    const person = raw
+      .replace(/ (?:made|makes) .*/i, "")
+      .replace(/^my /i, "your ")
+      .replace(/^our /i, "your ");
+    if (reaction[2]?.toLowerCase() === "cry")
+      return "What happened between you and " + person + "?";
+    return (
+      "What did " +
+      person +
+      " do that made you " +
+      reaction[2]!.toLowerCase() +
+      "?"
+    );
+  }
+  if (/^(?:i|we) (?:laughed|giggled|smiled)(?: .*)?$/i.test(raw))
+    return "What was so funny?";
   if (/^(?:kaam|काम)$/iu.test(raw))
     return (
       (hi ? "काम को अंग्रेज़ी में work कहते हैं। " : "Kaam means work. ") +
